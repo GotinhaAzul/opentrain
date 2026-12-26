@@ -21,14 +21,18 @@ export function useCommands() {
 /** A file attached to a message: its path on the server and the person's own name for it. */
 export type SentFile = { path: string; name: string };
 
-export async function send(sid: string, text: string, commands: Command[], files: SentFile[] = [], api: Api = apiAt()) {
+/** `force`: stop the command the agent is running first. Otherwise the command goes on and the agent hears the
+ *  message at once; a reply it is only writing is replaced. */
+export async function send(sid: string, text: string, commands: Command[], files: SentFile[] = [], force = false,
+  api: Api = apiAt()) {
+  const interrupt = force ? "force" : true;
   const m = text.match(/^\/(\S+)\s*([\s\S]*)$/);
   if (files.length) {
-    await api.post(`/api/session/${sid}/prompt`, { text, files, interrupt: true });
+    await api.post(`/api/session/${sid}/prompt`, { text, files, interrupt });
   } else if (m && commands.some((c) => c.name === m[1])) {
-    await api.post(`/api/session/${sid}/command`, { name: m[1], arguments: m[2] });
+    await api.post(`/api/session/${sid}/command`, { name: m[1], arguments: m[2], ...(force ? { interrupt } : {}) });
   } else {
-    await api.post(`/api/session/${sid}/prompt`, { text, interrupt: true });
+    await api.post(`/api/session/${sid}/prompt`, { text, interrupt });
   }
 }
 
@@ -275,7 +279,7 @@ function AutoPill({ state, setOn, setMinutes }: {
 
 export function Composer({ onSend, model, setModel, effort, setEffort, redirect, waiting, onStop, placeholder, commands, autonomous,
   setAutonomous, autoMinutes, autoUntil, setAutoMinutes, auto }: {
-  onSend: (t: string, files: SentFile[]) => Promise<void> | void; model: string; setModel: (m: string) => void;
+  onSend: (t: string, files: SentFile[], force?: boolean) => Promise<void> | void; model: string; setModel: (m: string) => void;
   effort?: string; setEffort?: (e: string) => void;
   /** Autonomous mode for this chat (or the next one): shown as a switch when `setAutonomous` is given. */
   autonomous?: boolean; setAutonomous?: (on: boolean) => void;
@@ -283,7 +287,7 @@ export function Composer({ onSend, model, setModel, effort, setEffort, redirect,
   autoMinutes?: number | null; autoUntil?: number | null; setAutoMinutes?: (m: number | null) => void;
   /** The chat's whole Autoresearch state, when it has one (running, cut off, writing its report). */
   auto?: AutoState;
-  /** The turn is running and a send will interrupt it. An open question is `waiting` instead: the text answers it. */
+  /** The turn is running: a message can also stop what it runs. An open question is `waiting` instead: the text answers it. */
   redirect?: boolean; waiting?: boolean; onStop?: () => void;
   placeholder?: string; commands: Command[];
 }) {
@@ -346,15 +350,16 @@ export function Composer({ onSend, model, setModel, effort, setEffort, redirect,
 
   const focusEnd = () => requestAnimationFrame(() => ed.current?.focusEnd());
 
-  /** `own`: the draft in the box goes (cleared once sent), with its citations; a button's text leaves it alone. */
-  const submitText = async (raw: string, own = true) => {
+  /** `own`: the draft in the box goes (cleared once sent), with its citations; a button's text leaves it alone.
+   *  `force`: stop the running command first. */
+  const submitText = async (raw: string, own = true, force = false) => {
     const box = own && ed.current ? ed.current.value() : { md: raw, cites: [] as Cite[] };
     const t = box.md.trim();
     const files = own ? ready : [];
     if ((!t && !files.length && !box.cites.length) || sending || (own && uploading)) return;
     setSending(true);
     try {
-      await onSend(withCites(t, box.cites), files);
+      await onSend(withCites(t, box.cites), files, force);
       if (own) {
         setText(""); filled.current = null; setOffer(null);
         attached.forEach((i) => { if (i.preview) URL.revokeObjectURL(i.preview); });
@@ -399,6 +404,7 @@ export function Composer({ onSend, model, setModel, effort, setEffort, redirect,
     setOffer(null);
     focusEnd();
   };
+  const empty = !text.trim() && !ready.length && !ncites;
   const keepDraft = () => { setOffer(null); ed.current?.focusEnd(); };
 
   /** A key in the box, before the box itself: true when it was taken here (the box then does nothing with it). */
@@ -413,7 +419,7 @@ export function Composer({ onSend, model, setModel, effort, setEffort, redirect,
       }
     }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-      submitText(text);
+      submitText(text, true, !!redirect && (e.metaKey || e.ctrlKey));
       return true;
     }
     return false;
@@ -481,9 +487,11 @@ export function Composer({ onSend, model, setModel, effort, setEffort, redirect,
           <ModelPicker variant="quiet" named value={model} onChange={setModel} models={models} fallback={defaultModel} title="The model the agent runs on"
             effort={effort} onEffort={setEffort} />
           {onStop && <button type="button" className="btn sm ghost" onClick={onStop} title="Stop the current turn">Stop</button>}
-          <button type="button" className="btn primary sm" onClick={() => submitText(text)} disabled={(!text.trim() && !ready.length && !ncites) || sending || uploading}
-            title={redirect ? "Stop the current turn and send this instead" : waiting ? "Send your answer" : "Send"}>
-            {sending ? <span className="spinner" /> : null} {redirect ? "Send & redirect" : "Send"}
+          {redirect && !empty && <button type="button" className="btn sm ghost" onClick={() => submitText(text, true, true)} disabled={sending || uploading}
+            title="Stop the running command, then send this (⌘ or Ctrl + Enter)">Stop &amp; send</button>}
+          <button type="button" className="btn primary sm" onClick={() => submitText(text)} disabled={empty || sending || uploading}
+            title={redirect ? "Send now; a running command goes on" : waiting ? "Send your answer" : "Send"}>
+            {sending ? <span className="spinner" /> : null} Send
           </button>
           </div>
         </div>

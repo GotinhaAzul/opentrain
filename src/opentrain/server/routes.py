@@ -90,9 +90,20 @@ def _with_files(request: web.Request, text: str, said: Any, files: Any) -> tuple
     return (f"{text}\n\n{block}" if text else block), (text if said is None else said), [p for p, _ in kept]
 
 
+def _interrupt(b: dict) -> bool | str | None:
+    """How a message treats the work going on (``Runner.make_way``)."""
+    how = b.get("interrupt")
+    if how not in (None, False, True, "force"):
+        raise ApiError(400, 'interrupt must be true, false or "force"')
+    return how
+
+
 @routes.post("/api/session/{sid}/prompt")
 async def prompt(request: web.Request):
+    """``interrupt``: true replaces the reply being written and leaves a running tool call running (the chat's Send);
+    "force" stops the call too (its Stop & send); without it nothing is stopped (``Runner.make_way``)."""
     b = await body_of(request)
+    how = _interrupt(b)
     text = (b.get("text") or "").strip()
     said = b.get("said")  # what of text the person typed, when not all of it ("" for a button's own words)
     text, said, files = _with_files(request, text, said, b.get("files") or b.get("images"))
@@ -109,9 +120,7 @@ async def prompt(request: web.Request):
             said = text if said is None else said
             text += f"\n\n(This answers the open decision on {', '.join(closed)}: they wrote it instead of picking an option.)"
     runner = _runner(request)
-    # Chat submissions replace the active reply, except when answering an open ask.
-    if b.get("interrupt") and not runner._waiting_on_person(sid):
-        await runner.interrupt(sid)
+    await runner.make_way(sid, how)
     item = runner.prompt(sid, text, delivery=b.get("delivery", "steer"), files=files or None,
                                    agent=b.get("agent"), model=b.get("model"), said=said, approved=approved)
     return ok(item, 202)
@@ -542,6 +551,7 @@ async def run_command(request: web.Request):
     from opentrain.kernel.commands import load
 
     b = await body_of(request)
+    how = _interrupt(b)
     p = project_of(request)
     cmds = load(p.directory)
     name = (b.get("name") or "").lstrip("/")
@@ -549,6 +559,7 @@ async def run_command(request: web.Request):
         raise ApiError(404, f"no command /{name}; known: {', '.join('/' + n for n in sorted(cmds))}", "not_found")
     cmd = cmds[name]
     args = b.get("arguments") or ""
+    await p.services["runner"].make_way(request.match_info["sid"], how)
     item = p.services["runner"].prompt(request.match_info["sid"], cmd.expand(args), delivery=b.get("delivery", "steer"),
                                        agent=cmd.agent, model=cmd.model, said=f"/{name} {args}".strip())
     return ok({**item, "command": name}, 202)
@@ -639,8 +650,16 @@ async def session_autonomous(request: web.Request):
             raise ApiError(400, "minutes must be a number") from None
         if kw["minutes"] < 0:
             raise ApiError(400, "minutes must be 0 or more")
+    was = autonomy.is_on(p, sid)
     out = autonomy.set_mode(p, sid, on, **kw)
     runner = _runner(request)
+    if not on:  # a "now on" not yet read would tell the agent the opposite of the switch
+        for i in p.store.find("inbox", session_id=sid):
+            if i["status"] == "pending" and i.get("text") == autonomy.TURNED_ON:
+                p.store.update("inbox", i["id"], {"status": "dropped"})
+    elif not was and runner.busy(sid):  # an agent at work is told too: it reads it when this turn ends
+        p.store.update("session", sid, {"metadata": {"idle_turns": 0}})  # the click, not a stalled run: its turn runs
+        runner.prompt(sid, autonomy.TURNED_ON, delivery="queue", synthetic=True, hidden=True, said="")
     timed = on and bool(kw.get("minutes")) and bool(p.store.find("message", session_id=sid, limit=1))
     if on and not runner.busy(sid) and (any(out["settled"].values()) or timed
                                         or runner._plan_unfinished(sid, after_failure=True)):

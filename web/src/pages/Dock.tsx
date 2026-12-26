@@ -17,13 +17,13 @@ export function Dock({ models, about, setAbout, placeholder }: {
   const [autonomous, setAutonomous] = useAutonomousDefault();
   const [autoMinutes, setAutoMinutes] = useAutoMinutesDefault();
 
-  const start = async (text: string, files: SentFile[] = []) => {
+  const start = async (text: string, files: SentFile[] = [], force = false) => {
     const metadata = { ...(about ? { about } : {}), ...(autonomous ? { autonomous: true, ...(autoMinutes ? { auto_minutes: autoMinutes } : {}) } : {}) };
     const here = apiAt(), still = stillHere();
     const s = await here.post<Session>("/api/session", {
       ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(Object.keys(metadata).length ? { metadata } : {}),
     });
-    await send(s.id, text, commands, files, here);
+    await send(s.id, text, commands, files, force, here);
     reloadSessions();
     if (still()) go("c", s.id);
   };
