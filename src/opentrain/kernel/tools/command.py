@@ -614,15 +614,15 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
     image (``managed_job``); OpenTrain writes the Modal app. Every job gets an output folder (``OT_OUT``), its
     predictions file checked and recorded, and its lineage. ``base_model`` and ``kernels`` (a Modal job): the kernel
     check (``managed_job.kernel_spec``). ``wake_on_metrics``: metric names whose new lines wake the agent
-    (``job_facts``). ``view``: the graphs the agent designed for it (``kernel.views``); the tool requires it, a
-    ladder's own rung has none."""
+    (``job_facts``). ``view``: the graphs the agent designed for it (``kernel.views``); what
+    is wrong with them, or that there are none, is a note in the result."""
     from opentrain.kernel import managed_job as mj
     from opentrain.kernel import views
     from opentrain.kernel.jobs import fingerprint
     from opentrain.kernel.tools.data import filed_design
     from opentrain.kernel.tools.train import _jobs, _plan_link, _plan_step, _started
 
-    graphs = views.check(view, lambda j: ctx.project.store.get("job", j) is not None) if view is not None else None
+    graphs, undrawn = views.drawable(view, lambda j: ctx.project.store.get("job", j) is not None)
     key = mj.new_key()
     managed = bool(gpu or image or pip or apt)
     if kernels and str(kernels).strip().lower() not in mj.KERNEL_MODES:
@@ -944,6 +944,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
         started.output += " " + missing
     if paid and (builtin := builtin_note(ctx)):
         started.output += " " + builtin
+    started.output += views.notes_text(undrawn)
     return started
 
 

@@ -3013,8 +3013,8 @@ def tools() -> list[Tool]:
           "draw them here.",
           S({"title": {"type": "string", "description": "a few words, shown in Live and Runs"},
              "view": {**VIEW, "description": "the graphs, in order: one or several, each with its own axes, marks and "
-                      "layers. Nothing to draw: [{\"kind\": \"none\", \"note\": why}]. jobs charts redraws them "
-                      "while it runs"},
+                      "layers. Nothing to draw: [{\"kind\": \"none\", \"note\": why}]. The job starts "
+                      "whatever is wrong with them; jobs charts redraws them at any time"},
              "command": {"type": "string"}, "workdir": {"type": "string"},
              "cost_usd": {"type": "number", "description": "what you expect it to cost in all: the estimate the "
                           "person approves. Past it you and the person are told, and the job goes on"},
@@ -3065,7 +3065,7 @@ def tools() -> list[Tool]:
                                  "metric of a {\"metric\": ..., \"value\": ...} result line; \"*\" for all. "
                                  "Default: none wake you. Every such line is a job event either way, in "
                                  "job_status `metric_events`"}},
-            ["title", "view"]), _job_command),
+            ["title"]), _job_command, judges=("view",)),
         T("job_stop", "Stop a job. A training job ends at its next step and keeps what it trained as a version, where "
           "its trainer can (else it is cancelled); keep: false cancels it outright and leaves no version.",
           S({"job_id": {"type": "string"}, "keep": {"type": "boolean"}}, ["job_id"]), job_stop,

@@ -108,7 +108,7 @@ says so here.
 - A job that failed partway says so next to what it had measured. Jobs a subagent started show in its chat's Live.
 
 ### The agent draws the graphs of its jobs
-- `run command` takes `view`, and needs it: the graphs the person watches, designed by the agent. It picks the kind (line,
+- `run command` takes `view`: the graphs the person watches, designed by the agent. It picks the kind (line,
   area, points, bars, spread, histogram, table), what goes on each axis (any printed field, text too), the colours, what
   lies over what (layers, a second scale, another job's rows), one panel per value, reference lines, and how many graphs.
   OpenTrain chooses none of it. A job with nothing to draw says so and why.

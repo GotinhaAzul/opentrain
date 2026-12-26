@@ -93,7 +93,6 @@ def _custom_settings(ctx: ToolContext, s: dict[str, Any] | None, how: str) -> di
     """The custom rung's ``{command, weights, ...}``: what runs the design's ``how``, and where its weights land;
     checked whole, as its command job and its registration will check them."""
     from opentrain.evals.registry import RegistryError, check_outside
-    from opentrain.kernel import views
     from opentrain.kernel.tools.command import command_checks, paid_launch
 
     s = dict(s or {})
@@ -112,8 +111,6 @@ def _custom_settings(ctx: ToolContext, s: dict[str, Any] | None, how: str) -> di
     try:  # all the command job and the registration would refuse, said now, before any rung spends
         command_checks(ctx, s["command"], **{k: s.get(k) for k in COMMAND_CHECKED})
         check_outside(s["weights"], s.get("kind") or "auto")
-        if s.get("view") is not None:
-            views.check(s["view"], lambda j: ctx.project.store.get("job", j) is not None)
     except (ToolError, RegistryError) as exc:
         raise ToolError(f"settings.custom: {exc}") from None
     return s
@@ -124,6 +121,7 @@ async def dataset_ladder(ctx: ToolContext, name: str, rungs: list[str] | None = 
                          dev_rows: int | None = None,
                          settings: dict[str, Any] | None = None, skip_reason: str | None = None,
                          on_no_gain: str = "continue") -> ToolResult:
+    from opentrain.kernel import views
     from opentrain.kernel.plan import show
     from opentrain.kernel.tools import data as D
     from opentrain.kernel.tools.train import _plan_link, _plan_step
@@ -211,7 +209,10 @@ async def dataset_ladder(ctx: ToolContext, name: str, rungs: list[str] | None = 
            if designed in training[1:] else "")
         + (f". The filed design's method {designed} is not a rung of this climb" if designed and designed not in climb
            else "")
-        + ". You are woken once per rung with the table; "
+        + "."
+        + (views.notes_text(views.drawable(settings[CUSTOM].get("view"), lambda j: ctx.project.store.get("job", j)
+                                           is not None)[1], "The custom rung's") if CUSTOM in climb else "")
+        + " You are woken once per rung with the table; "
         "the ladder starts each rung itself, so start none of them yourself. End your turn.",
         title=f"ladder on {name}", metadata={"job_id": job["id"]})
 

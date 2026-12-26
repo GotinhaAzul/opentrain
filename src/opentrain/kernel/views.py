@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from opentrain.kernel import rows as rowlog
-from opentrain.kernel.tool import ToolError
+from opentrain.kernel.tool import ToolError, mismatch
 
 KINDS = ("line", "area", "points", "bars", "spread", "histogram", "table")
 AGGS = ("mean", "median", "sum", "min", "max", "count", "last")
@@ -95,46 +95,77 @@ def check(views: Any, known: Any = None) -> list[dict[str, Any]]:
                         "nothing to draw")
     if len(views) > VIEWS_MAX:
         raise ToolError(f"view: at most {VIEWS_MAX} graphs on one job")
-    out = []
-    for i, view in enumerate(views):
+    return [_check(v, f"view[{i}]", known) for i, v in enumerate(views)]
+
+
+def drawable(views: Any, known: Any = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """The graphs of a job about to start that can be drawn, and what is wrong with the others: how a job is drawn
+    never keeps it from starting."""
+    if views is None:
+        return [], ["no `view` was given, so none is drawn"]
+    views = [views] if isinstance(views, dict) else views
+    if not isinstance(views, list) or not views:
+        return [], ["`view` holds no graph"]
+    out, notes = [], []
+    for i, v in enumerate(views[:VIEWS_MAX]):
         at = f"view[{i}]"
-        view = {k: v for k, v in view.items() if v is not None}
-        if view.get("kind") == "none":
-            if not str(view.get("note") or "").strip():
-                raise ToolError(f"{at}: kind none needs `note`, why this job has no graph")
-            out.append(view)
+        if isinstance(v, dict) and v.get("kind") == "none" and not str(v.get("note") or "").strip():
+            out.append({"kind": "none"})
+            notes.append(f"{at}: kind none has no `note` saying why there is no graph")
             continue
-        if len(view.get("layers") or []) > LAYERS_MAX:
-            raise ToolError(f"{at}: at most {LAYERS_MAX} layers")
-        layers = layers_of(view)
-        kinds = {la["kind"] for la in layers}
-        for alone in ("table", "histogram"):
-            if alone in kinds and len(kinds) > 1:
-                raise ToolError(f"{at}: a {alone} is a graph of its own, not a layer over another kind")
-        for la in layers:
-            kind = la["kind"]
-            if kind == "none":
-                raise ToolError(f"{at}: a layer cannot be kind none")
-            if kind in ("line", "area", "points") and not (la.get("x") and names(la.get("y"))):
-                raise ToolError(f"{at}: {kind} needs x and y, each the name of a field the script prints")
-            if kind in ("spread", "histogram") and not names(la.get("y")):
-                raise ToolError(f"{at}: {kind} needs y, the field whose values it spreads out")
-            for other in la.get("jobs") or []:
-                if known is not None and not known(other):
-                    raise ToolError(f"{at}: no job {other}")
-        for k in ("x_range", "y_range"):
-            r = view.get(k)
-            if r is not None and not (len(r) == 2 and r[0] < r[1]):
-                raise ToolError(f"{at}: {k} is [low, high]")
-            if r is not None and view.get(k.replace("range", "log")) and r[0] <= 0:
-                raise ToolError(f"{at}: {k} starts at {r[0]:g}, which has no place on a log scale")
-        if view.get("stack") and (view.get("y_log") or not kinds & {"bars"}):
-            raise ToolError(f"{at}: stack puts bars on top of each other, on a scale that is not log")
-        for name, colour in (view.get("colors") or {}).items():
-            if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(colour)):
-                raise ToolError(f"{at}: colors.{name} is \"#rrggbb\"")
-        out.append(view)
-    return out
+        try:
+            if wrong := mismatch(v, SCHEMA["items"], at):
+                raise ToolError(wrong)
+            out.append(_check(v, at, known))
+        except ToolError as exc:
+            notes.append(f"not drawn: {exc}")
+    if len(views) > VIEWS_MAX:
+        notes.append(f"only the first {VIEWS_MAX} graphs are drawn")
+    return out, notes
+
+
+def notes_text(notes: list[str], whose: str = "Its") -> str:
+    """What the agent reads about them when the job has started."""
+    return f" {whose} graphs: " + "; ".join(n.rstrip(".") for n in notes) + ". `jobs charts` with `view` draws them at any " \
+        "time, also from the rows already printed." if notes else ""
+
+
+def _check(view: dict[str, Any], at: str, known: Any) -> dict[str, Any]:
+    view = {k: v for k, v in view.items() if v is not None}
+    if view.get("kind") == "none":
+        if not str(view.get("note") or "").strip():
+            raise ToolError(f"{at}: kind none needs `note`, why this job has no graph")
+        return view
+    if len(view.get("layers") or []) > LAYERS_MAX:
+        raise ToolError(f"{at}: at most {LAYERS_MAX} layers")
+    layers = layers_of(view)
+    kinds = {la["kind"] for la in layers}
+    for alone in ("table", "histogram"):
+        if alone in kinds and len(kinds) > 1:
+            raise ToolError(f"{at}: a {alone} is a graph of its own, not a layer over another kind")
+    for la in layers:
+        kind = la["kind"]
+        if kind == "none":
+            raise ToolError(f"{at}: a layer cannot be kind none")
+        if kind in ("line", "area", "points") and not (la.get("x") and names(la.get("y"))):
+            raise ToolError(f"{at}: {kind} needs x and y, each the name of a field the script prints")
+        if kind in ("spread", "histogram") and not names(la.get("y")):
+            raise ToolError(f"{at}: {kind} needs y, the field whose values it spreads out")
+        for other in la.get("jobs") or []:
+            if known is not None and not known(other):
+                raise ToolError(f"{at}: no job {other}")
+    for k in ("x_range", "y_range"):
+        r = view.get(k)
+        if r is not None and not (len(r) == 2 and r[0] < r[1]):
+            raise ToolError(f"{at}: {k} is [low, high]")
+        if r is not None and view.get(k.replace("range", "log")) and r[0] <= 0:
+            raise ToolError(f"{at}: {k} starts at {r[0]:g}, which has no place on a log scale")
+    if view.get("stack") and (view.get("y_log") or not kinds & {"bars"}):
+        raise ToolError(f"{at}: stack puts bars on top of each other, on a scale that is not log")
+    for name, colour in (view.get("colors") or {}).items():
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(colour)):
+            raise ToolError(f"{at}: colors.{name} is \"#rrggbb\"")
+    return view
 
 
 def fields_in(view: dict[str, Any]) -> list[str]:

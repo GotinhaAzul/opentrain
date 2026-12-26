@@ -500,10 +500,30 @@ def test_a_launch_says_what_the_person_sees_and_its_end_shows_it(env):
     assert env.jobs.get(jid)["views"] == view
 
 
-def test_the_tool_requires_a_graph_and_live_gets_what_it_draws(live):
+@pytest.mark.parametrize("given, said", [
+    ({}, "no `view` was given"), ({"view": []}, "holds no graph"), ({"view": "a line"}, "holds no graph"),
+    ({"view": [{"kind": "none"}]}, "kind none has no `note`"),
+    ({"view": [{"kind": "pie", "x": "a", "y": "b"}]}, "`view[0].kind` must be one of"),
+    ({"view": [{"kind": "line", "x": "a"}]}, "line needs x and y")])
+def test_a_job_starts_whatever_is_wrong_with_how_it_is_drawn(live, given, said):
+    """`pip list` was refused for having no graph: a turn lost over how something is drawn."""
     c = live.client(live.proj)
-    r = c.post("/api/outside/call", {"name": "job_command", "input": {"title": "x", "command": "true"}})
-    assert r["is_error"] and "view" in r["output"]
+    good = {"kind": "points", "x": "a", "y": "b"}
+    if isinstance(given.get("view"), list) and given["view"]:
+        given = {"view": [*given["view"], good]}  # one that cannot be drawn does not take the others along
+    r = c.post("/api/outside/call", {"name": "job_command", "input": {
+        "title": "x", "command": "echo OPENTRAIN_METRIC a=1 b=2", **given}})
+    assert not r["is_error"] and said in r["output"] and "charts" in r["output"]
+    jid = r["output"].split("job ")[1].split(" ")[0]
+    assert c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})["output"].count("succeeded")
+    drawn = [g for g in c.get(f"/api/job/{jid}/graphs")["graphs"] if g["kind"] != "none"]
+    assert len(drawn) == ("view" in given and given["view"][-1:] == [good])
+    r = c.post("/api/outside/call", {"name": "job_charts", "input": {"job_id": jid, "view": [good]}})
+    assert not r["is_error"] and len(c.get(f"/api/job/{jid}/graphs")["graphs"]) == 1
+
+
+def test_live_gets_what_a_launch_draws(live):
+    c = live.client(live.proj)
     r = c.post("/api/outside/call", {"name": "job_command", "input": {
         "title": "x", "command": "echo OPENTRAIN_METRIC a=1 b=2", "view": [{"kind": "points", "x": "a", "y": "b"}]}})
     jid = r["output"].split("job ")[1].split(" ")[0]
