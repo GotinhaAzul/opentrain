@@ -121,8 +121,10 @@ says so here.
 - The agent sees its graphs: once the first rows are in, again after the provider runs the job again, and at the end, with
   a picture and what they show as facts (a field never printed, every value 0, a line whose steps went back).
 - A graph that cannot be drawn never stops the job. The job starts and its result says what was not drawn and why.
-- After the provider runs a job again, sums, averages and counts take the latest start only, and the graph says so.
-- Redrawing a graph reads only the rows printed since the last time, so a long run stays fast to watch.
+- After the provider runs a job again, sums, averages and counts take, at each place on x, only the latest start that
+  printed anything there. Work done again counts once, and what an earlier start alone printed stays. The graph says how
+  many rows it leaves out and how to count them too.
+- A graph is drawn once for everyone who looks at it, and again only when a new row has come.
 - `jobs charts` shows the agent that picture at any time and redraws the graphs, running or ended, from every row already
   printed. A rerun's graph can take in the failed run's rows. Its old arguments (`live`, `metrics`, `why`, `x`) are gone.
 - A line never joins two loops, two starts or two jobs. A loop that counts again (the next model) no longer leaves the job

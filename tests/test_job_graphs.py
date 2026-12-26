@@ -6,6 +6,7 @@ import json
 import struct
 import time
 import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -250,6 +251,22 @@ def test_bars_sort_by_what_they_show_and_the_newest_steps_stay(env):
     assert _drawn(env, jid, {"kind": "bars", "x": "m", "y": "v", "agg": "mean", "sort": "value"})[0]["x"]["cats"] == ["b", "a"]
     jid, _ = _printed(env, _metric(*({"step": i, "v": i} for i in range(100))))
     assert _drawn(env, jid, {"kind": "bars", "x": "step", "y": "v"})[0]["x"]["cats"][-1] == "99"
+
+
+def test_bars_in_panels_sort_by_the_heights_drawn(env):
+    def tops(g):
+        got = {c: 0.0 for c in g["x"]["cats"]}
+        for x, v, *_ in (b for p in g["panels"] for s in p["series"] for b in s["bars"]):
+            got[g["x"]["cats"][int(x)]] += v
+        return got
+
+    view = {"kind": "bars", "x": "m", "y": "v", "agg": "mean", "color_by": "c", "split_by": "k", "stack": True, "sort": "value"}
+    said = [{"m": "b", "v": 6, "k": "p", "c": "x"}, {"m": "a", "v": 1, "k": "p", "c": "x"}, {"m": "a", "v": 9, "k": "q", "c": "x"},
+            {"m": "b", "v": 90, "c": "x"}]  # the last is on no panel
+    assert list(tops(_drawn(env, _printed(env, _metric(*said))[0], view)[0]).items()) == [("a", 10), ("b", 6)]
+    jid = _starts(env, [{"m": "a", "v": 100, "k": "p", "c": "x"}, {"m": "b", "v": 50, "k": "p", "c": "x"}],
+                  [{"m": "a", "v": 1, "k": "q", "c": "x"}])
+    assert list(tops(_drawn(env, jid, view)[0]).items()) == [("b", 50), ("a", 1)]
 
 
 def test_two_layers_of_one_number_on_other_rows_are_two_series_and_colours_go_by_value(env):
@@ -581,7 +598,7 @@ def test_a_start_that_went_on_keeps_what_the_one_before_it_printed(env):
     assert all(g["made_of"].endswith("(starts 1, 2); none is left out") for g in (bars, line, spread))
 
 
-def test_a_place_two_starts_printed_is_the_later_ones_for_each_colour_and_job(env):
+def test_a_place_two_starts_printed_is_the_later_ones_for_each_job(env):
     def epochs(k, *es, ms="ab"):
         return [{"epoch": e, "m": m, "val": k * e} for e in es for m in ms]
 
@@ -591,17 +608,68 @@ def test_a_place_two_starts_printed_is_the_later_ones_for_each_colour_and_job(en
     by_m, joined, best, every = _drawn(env, jid, {**view, "color_by": "m"}, {**view, "jobs": [first], "where": {"m": "a"}},
                                        {**view, "where": {"m": "a"}, "sort": "value"},
                                        {**view, "where": {"m": "a", "start": [1, 2, 3]}})
-    assert [[b[1] for b in s["bars"]] for s in _panel(by_m)] == [[1, 2, 30, 4000], [1, 2, 3]]
-    assert "2 rows of earlier starts are not counted" in by_m["made_of"] and '{"start": [1, 2, 3]}' in by_m["made_of"]
+    assert [[b[1] for b in s["bars"]] for s in _panel(by_m)] == [[1, 2, 30, 4000], [1, 2]]
+    assert "3 rows of earlier starts are not counted" in by_m["made_of"] and '{"start": [1, 2, 3]}' in by_m["made_of"]
     assert [b[1] for b in _panel(joined)[0]["bars"]] == [101, 202, 330, 4000]
     assert best["x"]["cats"] == ["4", "3", "2", "1"]
     assert [b[1] for b in _panel(every)[0]["bars"]] == [1, 2, 33, 4040]
 
 
+def _scored(*outcomes):
+    return [{"m": "A", "item": i, "res": r} for i, r in enumerate(outcomes)]
+
+
+def test_work_done_again_counts_once_though_it_came_out_otherwise(env):
+    """Five items, scored 3 P and 2 F, then run again and all P: seven outcomes were drawn for them."""
+    jid = _starts(env, _scored(*"PPPFF"), _scored(*"PPPPP"))
+    view = {"kind": "bars", "x": "m", "agg": "count"}
+    colours, panels, failed, one = _drawn(env, jid, {**view, "color_by": "res", "stack": True}, {**view, "split_by": "res"},
+                                          {**view, "where": {"res": "F"}}, {"kind": "bars", "agg": "count", "color_by": "res"})
+    said = "each `m` is of the latest start that printed it: {} (`where: {{\"start\": [1, 2]}}` counts them too)"
+    for g in (colours, one):
+        assert [(s["name"], s["bars"][0][1]) for s in _panel(g)] == [("P", 5)]
+    assert [p["title"] for p in panels["panels"]] == ["P"]
+    assert colours["made_of"] == panels["made_of"] == said.format("5 rows of earlier starts are not counted")
+    assert not _panel(failed) and failed["made_of"] == said.format("2 rows of earlier starts are not counted")
+    assert not any("no row matches" in f for f in failed["facts"])
+    odd, = _drawn(env, jid, {**view, "y": "note", "where": {"res": "F"}})  # it has no number to leave out
+    assert not any("no row matches" in f for f in odd["facts"])
+
+
+def test_a_graph_of_only_an_earlier_starts_rows_says_so(env):
+    jid = _starts(env, _scored(*"PF"), [{"m": "B", "res": "P"}])
+    g, = _drawn(env, jid, {"kind": "bars", "x": "m", "agg": "count", "where": {"res": "F"}})
+    assert _panel(g)[0]["bars"][0][1] == 1
+    assert g["made_of"] == "each `m` is of the latest start that printed it (starts 1, 2); none is left out"
+
+
+def test_what_a_start_that_went_on_within_a_place_leaves_out_is_said_with_the_way_back(env):
+    """Start 1 stopped in epoch 2 after items 1 to 3 and start 2 went on with 4 and 5, then with another model."""
+    def items(e, m, *ns):
+        return [{"epoch": e, "m": m, "n_ok": n} for n in ns]
+
+    jid = _starts(env, items(1, "a", 1, 2) + items(2, "a", 1, 2, 3), items(2, "a", 4, 5) + items(1, "b", 9))
+    view = {"kind": "bars", "x": "epoch", "y": "n_ok", "agg": "count", "color_by": "m"}
+    g, every = _drawn(env, jid, view, {**view, "where": {"start": [1, 2]}})
+    assert {s["name"]: [b[:2] for b in s["bars"]] for s in _panel(g)} == {"a": [[1, 2]], "b": [[0, 1]]}
+    assert g["made_of"] == ("each `epoch` is of the latest start that printed it: 5 rows of earlier starts are not "
+                            "counted (`where: {\"start\": [1, 2]}` counts them too)")
+    assert {s["name"]: [b[:2] for b in s["bars"]] for s in _panel(every)} == {"a": [[0, 2], [1, 5]], "b": [[0, 1]]}
+
+
+def test_only_rows_that_would_be_drawn_are_said_to_be_left_out(env):
+    first = _starts(env, [{"e": 1, "v": 1}], [{"e": 1}])
+    jid = _starts(env, [{"e": 1, "v": 5, "m": "a"}, {"e": 1, "m": "a"}, {"e": 1, "v": 5}], [{"e": 1, "v": 7, "m": "a"}])
+    view = {"kind": "bars", "x": "e", "y": "v", "agg": "sum"}
+    g, joined = _drawn(env, jid, {**view, "color_by": "m"}, {**view, "jobs": [first]})
+    assert "1 row of an earlier start is not counted (`where: {\"start\": [1, 2]}` counts it too)" in g["made_of"]
+    assert _panel(joined)[0]["bars"][0][1] == 7 and "3 rows of earlier starts" in joined["made_of"]
+
+
 def test_the_way_back_to_every_start_is_not_named_where_start_is_the_scripts_own(env):
     jid = _starts(env, [{"epoch": 1, "val": 1, "start": 7}], [{"epoch": 1, "val": 1, "start": 7}])
     g, = _drawn(env, jid, {"kind": "bars", "x": "epoch", "y": "val", "agg": "sum"})
-    assert _panel(g)[0]["bars"][0][1] == 1 and "1 row of earlier" in g["made_of"] and "where" not in g["made_of"]
+    assert _panel(g)[0]["bars"][0][1] == 1 and g["made_of"].endswith("1 row of an earlier start is not counted") and "where" not in g["made_of"]
 
 
 @pytest.mark.parametrize("text", ["nan", "none"])
@@ -640,17 +708,20 @@ def _grow(env, jid, a, b, start=1):
                     start=start)
 
 
-def test_a_redraw_reads_only_the_rows_that_came_since(env, monkeypatch):
+def test_a_graph_is_drawn_once_for_all_who_look_until_a_row_comes(env, monkeypatch):
     """Every viewer asks every 4 s: with 400,000 rows each ask took seconds, also when no row had come."""
     jid, _ = _printed(env, [])
     _grow(env, jid, 0, 3000)
-    _drawn(env, jid, *FOUR)
     read, number = [], views.number
     monkeypatch.setattr(views, "number", lambda v: read.append(v) or number(v))
-    _drawn(env, jid, *FOUR)
-    assert not read
+    one = _drawn(env, jid, *FOUR)
+    once = len(read)
+    assert once and _drawn(env, jid, *FOUR) == one and len(read) == once
     _grow(env, jid, 3000, 3002)
-    assert _drawn(env, jid, *FOUR)[1]["n"] == 3002 and len(read) < 100
+    read.clear()
+    with ThreadPoolExecutor(6) as many:
+        seen = list(many.map(lambda _: _drawn(env, jid, *FOUR), range(6)))
+    assert seen[0][1]["n"] == 3002 and all(s == seen[0] for s in seen) and once < len(read) < 2 * once
 
 
 def test_graphs_drawn_as_rows_come_are_the_ones_drawn_at_once(env):
@@ -689,15 +760,13 @@ def test_a_job_looked_at_once_does_not_keep_its_rows_in_memory(env):
     assert _held(rows._CACHE.clear, lambda: _drawn(env, jid, {"kind": "histogram", "y": "loss"})) < 500_000
 
 
-def test_graphs_kept_are_bounded_by_what_they_hold(env, monkeypatch):
+def test_graphs_kept_are_bounded(env, monkeypatch):
     jid, _ = _printed(env, [])
-    _grow(env, jid, 0, 5000)
-    line = {"kind": "line", "x": "k", "y": "loss"}  # about 1 MB each: every reading is kept
-    views._KEPT.clear()
-    _drawn(env, jid, line)
-    monkeypatch.setattr(views, "HELD_MAX", 3_000_000, raising=False)
-    views._KEPT.clear()
-    assert _held(lambda: None, lambda: _drawn(env, jid, *({**line, "title": str(i)} for i in range(12)))) < 5_000_000
+    _grow(env, jid, 0, 50)
+    monkeypatch.setattr(views, "KEPT_MAX", 3)
+    line = {"kind": "line", "x": "step", "y": "loss"}
+    _drawn(env, jid, *({**line, "title": str(i)} for i in range(12)))
+    assert len(views._KEPT) == 3
     read, number = [], views.number
     monkeypatch.setattr(views, "number", lambda v: read.append(v) or number(v))
     _drawn(env, jid, {**line, "title": "11"})  # the one looked at last is still there
