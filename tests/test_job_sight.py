@@ -618,3 +618,32 @@ def test_old_files_in_output_dir_do_not_count_as_saved(env, monkeypatch):
     os.utime(old, (1.0, 1.0))
     job_command(env.ctx, "pilot", "sleep 4", cost_usd=1.0, expected_minutes=5, output_dir="ckpts")
     assert "held 0 files" in told(env, "is empty")
+
+
+def test_jobs_that_together_pass_what_was_approved_warn_and_never_ask_or_stop(env):
+    """Four different jobs on one approved step: none is over its own estimate, together they are over the step's."""
+    p, sid, jobs = env.project, env.sid, []
+    for i in range(4):
+        step = plan.require(p, sid, "command", prefer="s1", named=True)  # never refused for money
+        j = p.store.create("job", {"session_id": sid, "kind": "command", "title": f"arm {i}", "state": "running",
+                                   "estimate_usd": 1.5, "cost_usd": 0.0})
+        plan.link(p, sid, step, j["id"])
+        assert plan.covers(p, sid, "spend", {"usd": 1.5}, step)["ok"]
+        jobs.append(j["id"])
+    for n, jid in enumerate(jobs, 1):
+        p.store.update("job", jid, {"cost_usd": 1.4})
+        env.jobs._warn(jid, p.store.get("job", jid), {"cost_usd": 1.4}, time.time())
+        assert len(env.told) == (1 if n == 4 else 0)  # $4.20 of $5.00, then $5.60
+    assert "$5.60 over 4 runs, more than the $5.00 the person approved" in env.told[0]
+    assert all(p.store.get("job", j)["state"] == "running" for j in jobs)
+
+
+def test_a_job_that_ends_says_when_its_step_passed_what_was_approved(env):
+    p, sid = env.project, env.sid
+    for cost in (3.0, 2.5):
+        step = plan.require(p, sid, "command", prefer="s1", named=True)
+        j = p.store.create("job", {"session_id": sid, "kind": "command", "title": "arm", "state": "succeeded", "cost_usd": cost})
+        plan.link(p, sid, step, j["id"])
+        env.jobs._notify(j["id"], None)
+    assert "approved" not in env.told[0]
+    assert "$5.50 over 2 runs, more than the $5.00 the person approved" in env.told[1]

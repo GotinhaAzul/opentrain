@@ -1068,15 +1068,22 @@ class Jobs:
         where = weights_line(self.project.state, j.get("result"), j.get("version")) if j["state"] == "succeeded" else None
         return [where] if where else []
 
-    @staticmethod
-    def _spent_lines(j: dict[str, Any]) -> list[str]:
+    def _spent_lines(self, j: dict[str, Any]) -> list[str]:
         if not j.get("cost_usd"):
             return []
         from opentrain.kernel import cost
 
         rec = cost.record(j)
         kind = cost.booked(rec)[1]
-        return [f"Cost: ${j['cost_usd']:.2f}" + (f" ({kind}: {cost.how(rec, kind)})" if j.get("cost") else "")]
+        said = [f"Cost: ${j['cost_usd']:.2f}" + (f" ({kind}: {cost.how(rec, kind)})" if j.get("cost") else "")]
+        from opentrain.kernel.plan import spend_now
+
+        step = spend_now(self.project, j)  # {} for a job alone in its step
+        est, total = step.get("plan_estimate_usd"), float(j["cost_usd"]) + float(step.get("plan_prior_usd") or 0)
+        if est and total > est:
+            said.append(f"Its plan step has now cost ${total:.2f} over {step['plan_runs']} runs, more than the ${est:.2f} "
+                        "the person approved for it: tell them.")
+        return said
 
     def _cost_lines(self, j: dict[str, Any]) -> list[str]:
         """What the work measured to cost and what is left buys (``costs.job_lines``), at most once among the job

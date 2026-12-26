@@ -744,17 +744,18 @@ def over_estimate(est: Any, cost: Any, stops_at: Any = None) -> list[dict[str, s
 
 def over_plan_step(job: dict[str, Any], cost: Any, stops_at: Any = None) -> list[dict[str, str]]:
     """Another job of a planned step, against what the person approved for that step: what all its jobs have cost
-    together (``plan_prior_usd``: the others, ``plan.spend_now``)."""
+    together (``plan_prior_usd``: the others, ``plan.spend_now``). Said from the first dollar over it, since no job
+    alone may ever pass its own estimate; it never stops a job or asks again."""
     est, prior = job.get("plan_estimate_usd"), float(job.get("plan_prior_usd") or 0.0)
     if not (isinstance(est, (int, float)) and est > 0 and isinstance(cost, (int, float))):
         return []
     total = prior + float(cost)
-    m = _passed(OVER, total / est)
+    m = _passed((1.0, *OVER), total / est)
     if m is None or f"plan_step_over_{m:g}x" in (job.get("plan_step_said") or ()):  # one of its other jobs said it
         return []
     runs = int(job.get("plan_runs") or 1)
     return [{"kind": f"plan_step_over_{m:g}x",
-             "text": f"this planned step has now cost ${total:.2f} over {runs} runs, more than {m:g}x the "
+             "text": f"this planned step has now cost ${total:.2f} over {runs} runs, more than {f'{m:g}x ' if m > 1 else ''}the "
                      f"${est:.2f} the person approved for it, and this run keeps going{_until(stops_at)}. Tell the "
                      "person, with why it took several runs and whether it is improving, so they can decide"}]
 
