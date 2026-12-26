@@ -63,12 +63,16 @@ def test_a_reworded_view_is_the_same_input_and_stays_held(tmp_path):
     _eval(jobs, sid, {**args, "command": "python train.py --lr 1e-5"})  # what runs changed: it starts
 
 
-def test_a_reworded_view_on_a_ladder_step_is_the_same_input(tmp_path):
+def test_a_reworded_view_on_a_ladders_custom_rung_is_the_same_input(tmp_path):
     project = Project(tmp_path, state=tmp_path / "state")
     sid = project.create_session(metadata={})["id"]
     jobs = Jobs(project, loop=None)
-    step = {"title": "sft 4b", "command": "python train.py", "view": [{"kind": "line", "x": "step", "y": ["loss"]}]}
-    _eval(jobs, sid, {"steps": [step]})
-    _eval(jobs, sid, {"steps": [{**step, "view": [{"kind": "none", "note": "nothing to draw yet"}]}]})
+    custom = {"command": "python train.py", "view": [{"kind": "line", "x": "step", "y": ["loss"]}]}
+
+    def ladder(custom):
+        return {"dataset": "picks", "rungs": ["custom"], "settings": {"custom": custom}}
+
+    _eval(jobs, sid, ladder(custom))
+    _eval(jobs, sid, ladder({**custom, "view": [{"kind": "none", "note": "nothing to draw yet"}]}))
     with pytest.raises(ToolError, match="input has not changed"):
-        _eval(jobs, sid, {"steps": [{**step, "view": None}]})
+        _eval(jobs, sid, ladder({**custom, "view": None}))
