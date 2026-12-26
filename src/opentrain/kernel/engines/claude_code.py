@@ -19,6 +19,7 @@ import os
 import shutil
 import sys
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from opentrain.kernel import llm
@@ -52,6 +53,12 @@ USAGE_KEYS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreat
 
 def _billing(init: dict[str, Any]) -> str:
     return "subscription" if init.get("apiKeySource") == "none" else "api"
+
+
+def _strings(x: Any) -> list[str]:
+    if isinstance(x, str):
+        return [x]
+    return [s for v in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ()) for s in _strings(v)]
 
 
 class ClaudeCodeProvider:
@@ -94,6 +101,42 @@ class ClaudeCodeProvider:
             parts.insert(0, f"<system-reminder>\n{EARLIER}\n</system-reminder>")
         return "\n\n".join(parts) or "Continue.", ids
 
+    def _record(self, session: str) -> Path | None:
+        """The CLI's own file of the session: what it resumes from, so what the model will see again."""
+        home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        return next(Path(home, "projects").glob(f"*/{session}.jsonl"), None)
+
+    @staticmethod
+    def _heard(entry: dict[str, Any]) -> Any:
+        """What an entry of that file told the model (a prompt, a call's result), or None. Not Claude Code's
+        ``queue-operation``, which holds a prompt it may never have sent."""
+        return (entry.get("message") or {}).get("content") if entry.get("type") == "user" else None
+
+    def _size(self, session: str | None) -> int:
+        f = self._record(session) if session else None
+        return f.stat().st_size if f else 0
+
+    def _delivered(self, runner: Runner, turn: Turn, session: str | None, since: int, ending: str, read: bool) -> bool:
+        """Whether a turn that was cut left its prompt (it ends with ``ending``) in the session, read from what the
+        CLI added to its file past ``since``. No event says so: Claude Code saves the prompt about 0.1 s after it sent
+        it, Codex before, and the first token comes seconds later. What the person wrote that was told with a call's
+        result and is not there goes out again too. Without the file, ``read`` (the model answered) decides."""
+        f = self._record(session) if session else None
+        if f is None:
+            return read
+        told: list[str] = []
+        with f.open("rb") as fh:
+            fh.seek(since)
+            for line in fh:
+                try:
+                    told += _strings(self._heard(json.loads(line)))
+                except ValueError:  # cut while it was written
+                    continue
+        for mid, text in turn.handed:
+            if not any(text in t for t in told):
+                runner.store.update("message", mid, {"answered_in_turn": False})
+        return any(ending in t for t in told)
+
     async def run_turn(self, runner: Runner, turn: Turn, agent: Any, ref: str) -> None:
         store, sid = runner.store, turn.session_id
         session = runner.project.session(sid)
@@ -105,7 +148,9 @@ class ClaudeCodeProvider:
         before = float(meta.get("claude_cost_total") or 0.0) if claude_session else 0.0
         seen = set(meta.get("claude_seen") or [])
         prompt, ids = self._prompt(runner, sid, seen)
-        prompt = f"{prompt}\n\n<system-reminder>{turn_state(runner.project, sid)}</system-reminder>"
+        ending = f"<system-reminder>{turn_state(runner.project, sid)}</system-reminder>"
+        prompt = f"{prompt}\n\n{ending}"
+        since = self._size(claude_session)
         tools = runner.tools_for(agent)  # every tool the agent may use; the bridge lists what is visible now
         allowed = ",".join(f"mcp__{SERVER_NAME}__{t.name}" for t in tools)
         piped = prompt.startswith("-") or len(prompt.encode()) > ARG_MAX  # "- a list" would be read as a flag
@@ -133,13 +178,14 @@ class ClaudeCodeProvider:
         proc = await asyncio.create_subprocess_exec(*argv, cwd=str(runner.project.directory), env=env,
                                                     stdin=asyncio.subprocess.PIPE if piped else asyncio.subprocess.DEVNULL,
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-                                                    limit=64 * 1024 * 1024)
-        turn.process = proc
+                                                    limit=64 * 1024 * 1024, start_new_session=True)
+        # told to end, it saves what it has not yet written to its session (2.1.353)
+        runner.cli_started(turn, proc, self.id, saves=True)
         usage, cost, billing, finish, error = llm.Usage(), 0.0, "api", "stop", None
         reported = False  # a turn stopped before Claude Code's result event reports no total
         # Claude Code can be stopped before it saved the turn (right after ``init``): the session then does not
         # exist ("No conversation found") and its messages were never read, so neither is kept
-        read = gone = False
+        read = gone = False  # the model answered; the session it resumed is not there
         by_model: dict[str, dict[str, int]] = {}
         context, window = 0, None  # what the latest model call read, and the model's window
         try:
@@ -195,10 +241,8 @@ class ClaudeCodeProvider:
                 err = (await proc.stderr.read()).decode(errors="replace")[-2000:] if proc.stderr else ""
                 finish, error = "error", f"claude exited with {proc.returncode}: {err.strip() or 'no output'}"
         finally:
-            if proc.returncode is None:
-                proc.kill()
+            await runner.cli_over(turn)
             runner._flush(turn)
-            turn.process = None
             same = bool(resumed_from) and claude_session == resumed_from
             # a stopped turn has no total: keep the last one, or the next turn records the whole chat again
             # (12-09 to 12-14: each turn after an interruption recorded the running total; $125 kept for $48 spent)
@@ -208,7 +252,8 @@ class ClaudeCodeProvider:
                 store.update("session", sid, {"metadata": {"claude_session": None, "claude_cost_total": None,
                                                            "claude_seen": None}})
             given = {"claude_session": claude_session, "claude_seen": sorted(seen | set(ids)),
-                     "claude_cost_total": total} if (read or reported) and not gone else {}
+                     "claude_cost_total": total} if not gone and (reported or self._delivered(
+                         runner, turn, claude_session, since, ending, read)) else {}
             store.update("session", sid, {"metadata": {"billing": billing, **given}})
         store.update("message", msg["id"], {"finish": finish, "error": error, "cost": cost, "billing": billing,
                                             "tokens": {"input": usage.input, "output": usage.output,
