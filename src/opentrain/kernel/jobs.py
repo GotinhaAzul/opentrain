@@ -75,14 +75,25 @@ def fingerprint(command: str, cwd: Path) -> str:
 def call_fingerprint(project: Any, extra: str | None = None) -> str | None:
     """What the tool call now running gives a job as its input: the tool, every argument it was called with, and
     the content of every file an argument names (``fingerprint``, under the project's folder), plus ``extra`` (what
-    a call site adds, such as a command's files under its own workdir). ``extra`` outside a tool call."""
+    a call site adds, such as a command's files under its own workdir). ``extra`` outside a tool call. A ``view``
+    (the graphs drawn for the person, also on a ladder's steps) is left out: it changes what is shown, not what
+    runs, so rewording it does not get a job that failed the same way twice started again (``_refuse_repeat``)."""
     from opentrain.kernel.plan import CALL
 
     call = CALL.get()
     if call is None or not call.tool:
         return extra
     cwd = Path(project.directory)
-    h = hashlib.sha256(json.dumps({"tool": call.tool, "args": call.args}, sort_keys=True, default=str).encode())
+
+    def runs(v: Any) -> Any:
+        if isinstance(v, dict):
+            return {k: runs(x) for k, x in v.items() if k != "view"}
+        if isinstance(v, (list, tuple)):
+            return [runs(x) for x in v]
+        return v
+
+    args = runs(call.args)
+    h = hashlib.sha256(json.dumps({"tool": call.tool, "args": args}, sort_keys=True, default=str).encode())
 
     def files(v: Any) -> None:
         if isinstance(v, str) and len(v) < 20_000:  # a path, a command, a script line: not a pasted body
@@ -94,7 +105,7 @@ def call_fingerprint(project: Any, extra: str | None = None) -> str | None:
             for x in v:
                 files(x)
 
-    files(call.args)
+    files(args)
     h.update((extra or "").encode())
     return h.hexdigest()[:16]
 
