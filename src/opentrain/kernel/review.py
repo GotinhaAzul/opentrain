@@ -560,9 +560,9 @@ def follow(project: Any, root: str, token: str, child: str, text: str, limit: fl
 
     try:
         deadline = time.time() + limit * 60
-        if wait(runner.prompt(child, text), deadline) and unfiled():
+        if wait(runner.prompt(child, text, by_agent=True), deadline) and unfiled():
             # its turn ended with no verdict filed (it forgot, or its turn broke off): asked once more to file
-            wait(runner.prompt(child, NUDGE), max(deadline, time.time() + NUDGE_MINUTES * 60))
+            wait(runner.prompt(child, NUDGE, by_agent=True), max(deadline, time.time() + NUDGE_MINUTES * 60))
         if unfiled():
             # still no verdict filed with `data review_file`: none is read out of its words; its reply goes as it is
             settle(project, root, token, state="done", verdict=None, asked_again=True,

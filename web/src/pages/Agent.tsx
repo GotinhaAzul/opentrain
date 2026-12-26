@@ -149,6 +149,9 @@ export function AgentPanel({ onPages, onOpen, collapsed, togglePanel, panel = tr
   const autoUntil = sid ? (session?.metadata?.auto_until as number | undefined) ?? null : null;
   const auto = sid ? { on: autonomous, minutes: autoMinutes, until: autoUntil, cut: !!session?.metadata?.auto_cut,
     reporting: !!session?.metadata?.auto_reporting } : undefined;
+  // a run with a time limit is still on between its turns: it wakes by itself, until it is stopped or its time is up
+  const runOn = !!sid && ((autonomous && !!autoMinutes && !!autoUntil && !session?.metadata?.auto_held)
+    || !!session?.metadata?.auto_reporting);
   const postAuto = (body: { on: boolean; minutes?: number | null }) => {
     if (!sid) return;
     patchSession((s) => ({ ...s, metadata: { ...(s.metadata || {}), autonomous: body.on,
@@ -225,7 +228,7 @@ export function AgentPanel({ onPages, onOpen, collapsed, togglePanel, panel = tr
           autonomous={autonomous} setAutonomous={setAutonomous}
           autoMinutes={autoMinutes} autoUntil={autoUntil} setAutoMinutes={setAutoMinutes} auto={auto}
           redirect={isBusy && state !== "waiting"} waiting={state === "waiting"}
-          onStop={sid && isBusy ? () => { void stop(sid); } : undefined}
+          onStop={sid && (isBusy || runOn) ? () => { void stop(sid); } : undefined}
           placeholder={state === "waiting" ? "Type your answer…" : isBusy ? "Message the agent…" : sid ? "Reply…" : "what should the model get better at?"} />
       </div>
     </aside>

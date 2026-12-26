@@ -52,6 +52,19 @@ test("a reload keeps the open chat", async () => {
   await p.close();
 });
 
+test("a timed run can be stopped while it rests between two turns", async () => {
+  const metadata = { autonomous: true, auto_minutes: 60, auto_until: Date.now() / 1000 + 3600 };
+  const s = await api(A, "POST", "/api/session", { title: "resting run", metadata });
+  const p = await browser.newPage({ storageState });
+  await p.goto(page(A, `#/c/${s.id}`));
+  const stop = p.getByRole("button", { name: "Stop", exact: true });
+  await stop.waitFor(); // no turn runs
+  await stop.click();
+  await until(async () => (await api(A, "GET", `/api/session/${s.id}`)).metadata.auto_held);
+  await stop.waitFor({ state: "detached" }); // held: nothing left to stop
+  await p.close();
+});
+
 test("two tabs on two projects never mix their chats", async () => {
   await api(A, "POST", "/api/session", { title: "only in project A" });
   await api(B, "POST", "/api/session", { title: "only in project B" });
