@@ -6,6 +6,18 @@ says so here.
 
 ## [Unreleased]
 
+### Fireworks: free training, and coding traces
+- GLM 5.3 Flash and Inkling 2 Small train on Fireworks, on its free tier by default ($0, one run per model at a time,
+  behind paid work; Fireworks says through January 7). `training_tier=paid` picks the paid one. A free run Fireworks
+  refuses fails and says what paid would cost; it is never started again as a paid run.
+- Coding traces train there: tool calls, results, masked turns, and long sessions split between turns. They were refused.
+  Muse Glimmer still refuses them, since its renderer drops the text beside a tool call.
+- A model trained there, and its untrained base, can be scored on coding tasks, on this machine or in Docker. Testing is
+  billed also after a free run.
+- The SDK moves from 1.2.39 to 1.2.49. Prompt tokens are priced at the prompt price; they were counted at the higher
+  answer price. SFT weighs every trained token the same across a batch, as on Tinker, instead of every example.
+- An attempt in a cloud sandbox at a model that answers only on this machine is refused before it starts.
+
 ### Turning autonomous mode on is the go-ahead, and a busy agent hears it
 - Turning autonomous mode on now tells the agent it is the person's go-ahead for paid steps, also where they earlier
   asked it to wait for their OK ("no GPU runs without my approval"). Limits they set (a spend cap, how many GPUs at

@@ -1,4 +1,4 @@
-"""Fireworks: LoRA SFT on Fireworks' serverless Training API, and answers from the trained snapshot.
+"""Fireworks: LoRA training on Fireworks' serverless Training API, and answers from the trained snapshot.
 
 Fireworks closed managed SFT jobs to new work in Nov 2026; its replacement, the Training API, is a
 client-driven loop like Tinker's (``fireworks-ai[training]``, ``FiretitanServiceClient``,
@@ -11,9 +11,15 @@ Checked against the live API on 2026-11-26 (key from the user's account):
   ``qwen3-8b`` are refused ("not available for serverless training"). ``qwen3p6-35b-a3b`` and
   ``muse-glimmer-30b`` are accepted. Small models need dedicated training (GPU hours, from
   $8/h), which this backend does not do.
-* The server does not resolve tokenizers: we tokenize with the model's Hugging Face tokenizer.
+* The server does not resolve tokenizers: we tokenize here (``fireworks_chat``).
 * ``forward_backward(batch, "cross_entropy")`` with ``Datum(ModelInput.from_ints(...),
   {"target_tokens", "weights"})`` trains; ``metrics["loss:sum"]`` is the loss.
+
+The free tier. Fireworks trains some models for free, one run per model at a time, behind paid work
+(https://docs.fireworks.ai/fine-tuning/training-api/free-training.md, read 2026-12-26; its blog says through January
+7). ``extra.training_tier`` is ``free`` or ``paid``; those models default to ``free``. The tier is always sent, and a
+free run Fireworks refuses fails and says so: it is never retried as a paid one, which nobody approved. Only the run
+and the sampling inside it are free. Evals come after it, on a session of their own, and bill at the sampler's price.
 
 The SDK needs Python <= 3.14 (its pydantic-core does not build on 3.15), and OpenTrain may run on a
 newer one, so the worker and the sampler run under ``uv run --python 3.12 --with fireworks-ai...``,
@@ -21,65 +27,107 @@ importing only OpenTrain's standard-library modules through a one-link path shim
 installed into OpenTrain's own environment.
 
 Answers. A trained version is the sampler snapshot (``fireworks-sampler://<path>``). Evals ask a
-long-lived sampler process (``fireworks_sampler``) that holds one serverless session per snapshot
-and exits after five idle minutes. Serving it to other apps needs a dedicated deployment ($8/h
+long-lived local process (``fireworks_sampler``) that holds one serverless session per snapshot, takes tools, and
+exits when idle. Serving it to other apps needs a dedicated deployment ($8/h
 and up, scale to zero after an hour idle), which this backend does not create on its own.
 
-Prices: https://fireworks.ai/pricing (read 2026-11-26), USD per million tokens.
+Prices: https://docs.fireworks.ai/fine-tuning/training-api/serverless.md (read 2026-12-26), USD per million tokens.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import threading
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from opentrain import jsonl
-from opentrain.kernel.plugs import JobStatus, TrainSpec
-from opentrain.recipes.backends import JobStore, check
+from opentrain.kernel.plugs import Endpoint, JobStatus, TrainSpec
+from opentrain.recipes.backends import JobStore, check, is_agent_trace
 
 WORKER = "opentrain.recipes.backends.fireworks_worker"
 SAMPLER = "opentrain.recipes.backends.fireworks_sampler"
 KEY_ENV = "FIREWORKS_API_KEY"
 TRAIN_URL = "https://api.fireworks.ai/training/v1/serverless"
-SDK = "fireworks-ai[training]==1.2.39"
+TOKEN_ENV = "OPENTRAIN_FIREWORKS_SAMPLER_TOKEN"
+SDK = "fireworks-ai[training]==1.2.49"
+"""The free tier needs 1.2.43 or newer."""
+COOKBOOK = "fireworks-training-cookbook==2026.12.18.1"
+"""Fireworks' renderers (``fireworks_chat``). It pins its own transformers and needs fireworks-ai 1.2.46 or newer."""
 PYTHON = "3.12"
 CHECKPOINT = "fireworks-sampler://"
 
-PRICES_AS_OF = "2026-11-26"
-# Fireworks model id -> (Hugging Face tokenizer, train $/Mtok, sample $/Mtok). Only models whose
-# serverless training we saw accepted and whose tokenizer is documented.
-MODELS: dict[str, tuple[str, float, float]] = {
-    "qwen3p6-35b-a3b": ("Qwen/Qwen3.6-35B-A3B", 2.14, 1.335),
-    "muse-glimmer-30b": ("meta-models/Muse-Glimmer-30B", 5.86, 4.88),
+PRICES_AS_OF = "2026-12-26"
+TIERS = ("free", "paid")
+
+
+@dataclass(frozen=True)
+class Model:
+    tokenizer: str
+    """Its Hugging Face id."""
+    size: str
+    context: int
+    train: float
+    """USD per million tokens on the paid tier, as are ``prefill`` and ``sample``."""
+    prefill: float
+    sample: float
+    renderer: str
+    """The cookbook renderer it trains and answers with; the one without thinking where the model has that switch."""
+    free: bool = False
+    traces: bool = True
+    """Its renderer keeps an agent trace whole."""
+
+
+MODELS: dict[str, Model] = {
+    "glm-5p3-flash": Model("zai-org/GLM-5.3-Flash", "321B MoE", 200_064, 8.89, 2.96, 7.41, "glm53_flash", free=True),
+    "inkling-2-small": Model("thinkingmachines/Inkling-2-Small", "594B MoE", 262_144, 1.50, 0.30, 1.00,
+                             "inkling2_disable_thinking", free=True),
+    "qwen3p6-35b-a3b": Model("Qwen/Qwen3.6-35B-A3B", "35B MoE (3B active)", 262_144, 2.14, 0.45, 1.335,
+                             "qwen3_6_disable_thinking"),
+    # its renderer drops the text an answer has beside a tool call (cookbook 2026.12.18.1)
+    "muse-glimmer-30b": Model("meta-models/Muse-Glimmer-30B", "30B", 131_072, 5.86, 1.96, 4.88, "muse_glimmer",
+                              traces=False),
 }
-ALIASES = {tok.lower(): fid for fid, (tok, _, _) in MODELS.items()}
+"""Fireworks model id -> what training it takes. Only models whose rendering we checked."""
+ALIASES = {m.tokenizer.lower(): fid for fid, m in MODELS.items()}
 
 CHARS_PER_TOKEN = 3.0
 """Pre-launch estimate only; the worker reports cost from real token counts. Low end, so the estimate
 is over rather than under."""
 
 
-def refuse_tool_calls(spec: TrainSpec) -> None:
-    """Coding data (agent traces, tool calls) is refused before anything is billed: a Fireworks
-    snapshot answers in text only here, so the trained model could not be scored on coding tasks."""
-    for line in jsonl.lines(Path(spec.data).read_text()):
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        if any(not m.get("train", True) for m in row.get("messages", [])):
-            raise ValueError("trainer fireworks cannot train masked sessions (turns marked train: false): its "
-                             "fine-tuning trains every answer. Use trainer modal, runpod or tinker")
-        if row.get("tools") or any(m.get("tool_calls") for m in row.get("messages") or []):
-            raise ValueError("trainer fireworks cannot train coding agents yet (its snapshots are sampled without "
-                             "tools, so the result could not be scored); use trainer modal, runpod or tinker")
+def tier_of(spec: TrainSpec, model: Model) -> str:
+    """The tier the job trains on: the one it names, else free where Fireworks trains the model for free."""
+    tier = (spec.extra or {}).get("training_tier")
+    if tier in (None, ""):
+        return "free" if model.free else "paid"
+    if tier not in TIERS:
+        raise ValueError(f"training_tier must be free or paid, not {tier!r}")
+    if tier == "free" and not model.free:
+        raise ValueError(f"{model.tokenizer} has no free tier on Fireworks; free there: "
+                         + ", ".join(m.tokenizer for m in MODELS.values() if m.free))
+    return tier
 
 
-def loop_estimate(spec: TrainSpec, train: float, sample: float) -> float:
+def _rows(spec: TrainSpec) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in jsonl.lines(Path(spec.data).read_text()) if line.strip()]
+
+
+def refuse_traces(spec: TrainSpec, model: Model) -> None:
+    if not model.traces and any(is_agent_trace(r) for r in _rows(spec)):
+        raise ValueError(f"trainer fireworks cannot train coding agents on {model.tokenizer}: its renderer drops the "
+                         "text beside a tool call. On fireworks they train on "
+                         + ", ".join(m.tokenizer for m in MODELS.values() if m.traces))
+
+
+def loop_estimate(spec: TrainSpec, m: Model) -> float:
     """Tokens sampled and trained by rejection sampling or RL, at Fireworks' prices, padded 30%."""
     from opentrain.recipes.backends.gpu_train import settings
 
@@ -92,7 +140,7 @@ def loop_estimate(spec: TrainSpec, train: float, sample: float) -> float:
         trained = len(rows) * int(s["keep"]) * int(s["rounds"])
     else:
         n = trained = int(s["steps"]) * int(s["prompts_per_step"]) * int(s["samples"])
-    usd = (n * (prompt + gen) * sample + trained * (prompt + gen) * train) / 1e6
+    usd = (n * (prompt * m.prefill + gen * m.sample) + trained * (prompt + gen) * m.train) / 1e6
     return round(usd * 1.3, 4)
 
 
@@ -111,7 +159,7 @@ def model_id(base: str) -> str:
     if b not in MODELS:
         raise FireworksError(
             f"{base!r} cannot train on Fireworks serverless. Choose one of: "
-            + ", ".join(f"{fid} ({tok})" for fid, (tok, _, _) in MODELS.items())
+            + ", ".join(f"{fid} ({m.tokenizer})" for fid, m in MODELS.items())
             + ". Small models (under ~27B) need dedicated Fireworks training, or use trainer modal.")
     return b
 
@@ -151,7 +199,7 @@ def runner() -> tuple[list[str], dict[str, str]]:
     if not key:
         raise FireworksError(f"no Fireworks key: connect Fireworks in Settings, or set {KEY_ENV}")
     cmd = [uv, "run", "--quiet", "--no-project", "--python", PYTHON,
-           "--with", SDK, "--with", "transformers", "--with", "jinja2", "python"]
+           "--with", SDK, "--with", COOKBOOK, "python"]
     return cmd, {KEY_ENV: key, "PYTHONPATH": str(_shim()), "TOKENIZERS_PARALLELISM": "false",
                  "TRANSFORMERS_VERBOSITY": "error"}
 
@@ -167,7 +215,8 @@ class FireworksBackend:
             return False, "install uv (https://docs.astral.sh/uv/): the Fireworks SDK runs on Python 3.12 through it"
         if not api_key():
             return False, f"connect Fireworks in Settings (or set {KEY_ENV})"
-        return True, ("ready: serverless LoRA on " + ", ".join(MODELS)
+        return True, ("ready: serverless LoRA on "
+                      + ", ".join(f"{fid} (free tier)" if m.free else fid for fid, m in MODELS.items())
                       + "; small models need trainer modal")
 
     @staticmethod
@@ -177,15 +226,21 @@ class FireworksBackend:
 
     def estimate(self, spec: TrainSpec) -> float:
         FireworksBackend._check(spec)
-        refuse_tool_calls(spec)
-        _, train, sample = MODELS[model_id(spec.base_model)]
+        m = MODELS[model_id(spec.base_model)]
+        tier = tier_of(spec, m)
+        if spec.max_tokens > m.context:
+            raise ValueError(f"max_tokens={spec.max_tokens} exceeds {m.tokenizer}'s {m.context} on Fireworks")
+        refuse_traces(spec, m)
+        return 0.0 if tier == "free" else FireworksBackend.paid_estimate(spec, m)
+
+    @staticmethod
+    def paid_estimate(spec: TrainSpec, m: Model) -> float:
         if spec.method != "sft":
-            return loop_estimate(spec, train, sample)
-        tokens = 0
-        for line in jsonl.lines(Path(spec.data).read_text()):
-            if line.strip():
-                tokens += min(int(len(line) / CHARS_PER_TOKEN) + 1, spec.max_tokens)
-        return round(tokens * spec.epochs * train / 1e6, 6)
+            return loop_estimate(spec, m)
+        # a session longer than max_tokens trains in windows, so nothing past it is saved
+        tokens = sum(int(len(line) / CHARS_PER_TOKEN) + 1
+                     for line in jsonl.lines(Path(spec.data).read_text()) if line.strip())
+        return round(tokens * spec.epochs * m.train / 1e6, 6)
 
     def launch(self, spec: TrainSpec) -> str:
         FireworksBackend._check(spec)
@@ -195,10 +250,16 @@ class FireworksBackend:
         if not Path(spec.data).is_file():
             raise FileNotFoundError(f"training data {spec.data} does not exist")
         fid = model_id(spec.base_model)
-        tok, train, sample = MODELS[fid]
-        job = self.store.new(self.name, spec, usd_per_mtok=train, usd_per_mtok_sample=sample,
-                             fireworks_model=fid, tokenizer=tok,
-                             detail=f"starting; cost from tokens x ${train}/Mtok (Fireworks prices {PRICES_AS_OF})")
+        m = MODELS[fid]
+        tier = tier_of(spec, m)
+        free = tier == "free"
+        job = self.store.new(self.name, spec, usd_per_mtok=0.0 if free else m.train,
+                             usd_per_mtok_prefill=0.0 if free else m.prefill,
+                             usd_per_mtok_sample=0.0 if free else m.sample,
+                             fireworks_model=fid, training_tier=tier,
+                             **({"paid_estimate_usd": self.paid_estimate(spec, m)} if free else {}),
+                             detail="starting on Fireworks' free tier; it can wait behind paid work" if free else
+                             f"starting; cost from tokens x ${m.train}/Mtok (Fireworks prices {PRICES_AS_OF})")
         cmd, env = runner()
         self.store.spawn(WORKER, job["job_id"], python=cmd, env=env)
         return job["job_id"]
@@ -214,21 +275,21 @@ class FireworksBackend:
 
 
 class _Sampler:
-    """One ``fireworks_sampler`` process for one snapshot: JSON lines in, JSON lines out."""
+    """One ``fireworks_sampler`` process: a chat-completions server on this machine for one snapshot."""
 
     def __init__(self, snapshot: str, base: str):
-        fid = model_id(base)
         cmd, env = runner()
-        self.proc = subprocess.Popen([*cmd, "-m", SAMPLER, snapshot, fid, MODELS[fid][0]],
+        os.environ.setdefault(TOKEN_ENV, secrets.token_urlsafe(24))
+        self.proc = subprocess.Popen([*cmd, "-m", SAMPLER, model_id(base), *([snapshot] if snapshot else [])],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                      text=True, env={**os.environ, **env}, start_new_session=True)
-        self.lock = threading.Lock()
-        ready = self._read(timeout=600)
+        ready = self._ready(timeout=600)
         if not ready.get("ready"):
             self.close()
             raise FireworksError(f"the Fireworks sampler did not start: {ready.get('error', 'no reply')}")
+        self.url = f"http://127.0.0.1:{ready['port']}/v1"
 
-    def _read(self, timeout: float) -> dict[str, Any]:
+    def _ready(self, timeout: float) -> dict[str, Any]:
         out: list[str] = []
         t = threading.Thread(target=lambda: out.append(self.proc.stdout.readline()), daemon=True)
         t.start()
@@ -237,16 +298,17 @@ class _Sampler:
             return {"error": "no answer from the sampler (exited or timed out)"}
         return json.loads(out[0])
 
-    def ask(self, messages: list[dict[str, str]], max_tokens: int, timeout: float) -> dict[str, Any]:
-        with self.lock:
-            if self.proc.poll() is not None:
-                raise FireworksError("the Fireworks sampler exited")
-            self.proc.stdin.write(json.dumps({"messages": messages, "max_tokens": max_tokens}) + "\n")
-            self.proc.stdin.flush()
-            r = self._read(timeout)
-        if r.get("error"):
-            raise FireworksError(r["error"])
-        return r
+    def ask(self, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        req = urllib.request.Request(self.url + "/chat/completions", data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": f"Bearer {os.environ[TOKEN_ENV]}"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            raise FireworksError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}") from None
+        except OSError as e:
+            raise FireworksError(f"the Fireworks sampler did not answer: {e}") from None
 
     def close(self) -> None:
         try:
@@ -256,19 +318,31 @@ class _Sampler:
             self.proc.kill()
 
 
-_samplers: dict[str, _Sampler] = {}
+_samplers: dict[tuple[str, str], _Sampler] = {}
 _samplers_lock = threading.Lock()
+
+
+def _sampler(checkpoint: str, base: str) -> _Sampler:
+    key = (checkpoint.removeprefix(CHECKPOINT), model_id(base))
+    with _samplers_lock:
+        s = _samplers.get(key)
+        if s is None or s.proc.poll() is not None:
+            s = _samplers[key] = _Sampler(*key)
+        return s
+
+
+def endpoint(base: str, checkpoint: str = "") -> Endpoint:
+    """A chat endpoint with tools, on this machine, for a trained snapshot, or for the untrained ``base`` without one:
+    both rendered as training renders, so before and after differ only in the weights. It lives as long as this
+    process. Billed per token at the sampler's price, also for a model trained on the free tier."""
+    return Endpoint(base_url=_sampler(checkpoint, base).url, model=MODELS[model_id(base)].tokenizer,
+                    api_key_env=TOKEN_ENV)
 
 
 def sample(checkpoint: str, base: str, messages: list[dict[str, str]], *, max_tokens: int = 512,
            timeout: float = 300.0) -> tuple[str, int, int, float]:
     """(text, prompt tokens, completion tokens, cost) from a trained snapshot."""
-    snapshot = checkpoint.removeprefix(CHECKPOINT)
-    with _samplers_lock:
-        s = _samplers.get(snapshot)
-        if s is None or s.proc.poll() is not None:
-            s = _samplers[snapshot] = _Sampler(snapshot, base)
-    r = s.ask(messages, max_tokens, timeout)
-    price = MODELS[model_id(base)][2]
-    p, c = int(r.get("prompt_tokens", 0)), int(r.get("completion_tokens", 0))
-    return r["text"], p, c, round((p + c) * price / 1e6, 6)
+    r = _sampler(checkpoint, base).ask({"messages": messages, "max_tokens": max_tokens, "temperature": 0.0}, timeout)
+    m = MODELS[model_id(base)]
+    p, c = int(r["usage"]["prompt_tokens"]), int(r["usage"]["completion_tokens"])
+    return r["choices"][0]["message"]["content"], p, c, round((p * m.prefill + c * m.sample) / 1e6, 6)

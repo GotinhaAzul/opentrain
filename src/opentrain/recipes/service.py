@@ -833,8 +833,12 @@ class RunService:
                 from opentrain.recipes.backends import river
 
                 ep = Endpoint(base_url=river.OPENAI_BASE, model=base, api_key_env=river.KEY_ENV)
+            elif trainer == "fireworks":  # the untrained model through the sampler its trained versions use
+                from opentrain.recipes.backends import fireworks
+
+                ep = fireworks.endpoint(base)
             else:
-                raise ToolError(f"scoring the untrained {base} needs it served on modal, runpod, tinker or river; the trainer is "
+                raise ToolError(f"scoring the untrained {base} needs it served on modal, runpod, tinker, river or fireworks; the trainer is "
                                 f"{trainer}")
         except (ServingError, RuntimeError) as exc:
             raise ToolError(f"could not serve {base}: {exc}") from None
