@@ -12,6 +12,12 @@ says so here.
   once) still hold. Before, the agent kept to the earlier "ask me first" and asked nobody for a go for hours.
 - An agent in the middle of a reply when the mode is turned on is now told when that reply ends. Before, only an idle
   agent was told; a busy one never was. Turning the mode off before it reads that drops it.
+### A message no longer kills the command the agent is running
+- Send leaves a running command running. The agent hears you at once, and gets the command's result when it ends. Every
+  message used to kill the command and drop its output. A reply that is only being written is still replaced.
+- "Stop & send" (Cmd or Ctrl + Enter), shown while the agent works, stops the command first. Stop works as before.
+- Stop and "Stop & send" also end the commands Codex and Cursor run in their own shells. Those used to run on, unseen.
+- A file edit that finished as its turn was stopped is recorded as done. It was stored as failed, with the file changed.
 
 ### A job stays with the Modal account it was launched on
 - Switching profiles (`modal profile activate`) while the server runs no longer loses jobs. The server kept looking in
