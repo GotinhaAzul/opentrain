@@ -491,14 +491,13 @@ def tensors(*names):
     return len(head).to_bytes(8, "little") + head
 
 
-def fake_files(monkeypatch, files):
-    import io
-
-    def urlopen(url, timeout=None):
-        assert isinstance(url, str), "a signed link is asked without the key"
-        return io.BytesIO(files[url])
-
-    monkeypatch.setattr(fireworks.urllib.request, "urlopen", urlopen)
+def fake_firectl(tmp_path, monkeypatch, body):
+    """A ``firectl`` on PATH; ``$4`` is the folder it downloads to. What the real one says unsigned is copied here."""
+    d = tmp_path / "bin"
+    d.mkdir()
+    (d / "firectl").write_text('#!/bin/sh\n[ -n "$FIREWORKS_API_KEY" ] && exit 9\n' + body)
+    (d / "firectl").chmod(0o755)
+    monkeypatch.setenv("PATH", str(d), prepend=":")
 
 
 def test_a_snapshot_that_was_not_promoted_is_promoted_when_exported(tmp_path, data, sdk, monkeypatch):
@@ -511,41 +510,34 @@ def test_a_snapshot_that_was_not_promoted_is_promoted_when_exported(tmp_path, da
 
     def api(path, body=None, timeout=0):
         asked.append((path, body))
-        if "/checkpoints?" in path:
-            row = lambda n, at, ok=True: {"name": f"{SESSION}/checkpoints/run-1-{n}-ab", "promotable": ok,  # noqa: E731
-                                          "createTime": at}
-            return {"trainingSessionCheckpoints": [row(snap, "1"), row(snap, "0", False), row("s1-other", "2")]}
-        if path.endswith(":promote"):
-            return {"model": {}}
-        return {"filenameToSignedUrls": {"adapter_config.json": "https://s/c", "adapter_model.safetensors": "https://s/w"}}
+        row = lambda n, at, ok=True: {"name": f"{SESSION}/checkpoints/run-1-{n}-ab", "promotable": ok,  # noqa: E731
+                                      "createTime": at}
+        return {"model": {}} if body else {
+            "trainingSessionCheckpoints": [row(snap, "1"), row(snap, "0", False), row("s1-other", "2")]}
 
     monkeypatch.setattr(fireworks, "_api", api)
-    fake_files(monkeypatch, {"https://s/c": b"{}", "https://s/w": tensors("layers.3.moe.experts.w1.lora_A.weight")})
+    (tmp_path / "w").write_bytes(tensors("layers.3.moe.experts.w1.lora_A.weight"))
+    fake_firectl(tmp_path, monkeypatch, f'mkdir "$4/m" && echo {{}} > "$4/m/adapter_config.json" && '
+                                        f'cp {tmp_path / "w"} "$4/m/adapter_model.safetensors"\n')
     out = export_weights(tmp_path, v.version, tmp_path / "out")
     model = store.load(job["job_id"])["fireworks_output_model"]
     assert model.startswith("accounts/me/models/opentrain-") and len(model.rsplit("/", 1)[-1]) <= 63
     assert asked[1] == (f"{SESSION}/checkpoints/run-1-{snap}-ab:promote",
                         {"output_model": model, "base_model": "accounts/fireworks/models/glm-5p3-flash"})
+    assert out["files"] == ["adapter_config.json", "adapter_model.safetensors", "opentrain.json"]
     assert out["layout"] == "shared-outer" and "PeftModel" not in out["load"]
     with pytest.raises(local.LocalError, match="shared-outer"):  # PEFT would drop the experts silently
         local.merged(tmp_path, v.version)
 
 
-def test_a_refused_download_says_whom_to_ask(tmp_path, data, sdk, monkeypatch):
+def test_a_download_without_a_sign_in_says_how_to_sign_in(tmp_path, data, sdk, monkeypatch):
     from opentrain.data.export import export_weights
 
     _, _, v = trained(tmp_path, sdk, data, monkeypatch)
-
-    def refuse(*a, **k):
-        raise fireworks.FireworksError("HTTP 403: not allowed")
-
-    monkeypatch.setattr(fireworks, "_api", refuse)
-    with pytest.raises(ValueError, match="accounts/me/models/kept.*HTTP 403.*support@fireworks.ai"):
+    fake_firectl(tmp_path, monkeypatch, "echo 'Failed to execute: error getting model download endpoint: error getting "
+                                        "ID token: not signed in, run `firectl signin` first' >&2; exit 1\n")
+    with pytest.raises(ValueError, match="accounts/me/models/kept: .*not signed in.*firectl signin"):
         export_weights(tmp_path, v.version, tmp_path / "out")
-
-
-def test_a_download_stays_in_its_folder(tmp_path, data, sdk, monkeypatch):
-    store, job, _ = trained(tmp_path, sdk, data, monkeypatch)
-    monkeypatch.setattr(fireworks, "_api", lambda *a, **k: {"filenameToSignedUrls": {"../x": "https://s/x"}})
-    with pytest.raises(ValueError, match="will not write"):
-        fireworks.download(store, job["job_id"], tmp_path / "out")
+    monkeypatch.setattr(fireworks.shutil, "which", lambda name: None)
+    with pytest.raises(ValueError, match="kept on Fireworks.*install firectl"):
+        export_weights(tmp_path, v.version, tmp_path / "out")

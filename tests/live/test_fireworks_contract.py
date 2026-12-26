@@ -110,7 +110,7 @@ def test_a_free_run_trains_a_trace_and_keeps_its_weights(base, tmp_path):
     try:
         print("downloaded", fireworks.download(backend.store, job, tmp_path / "adapter"), "shared-outer:",
               shared_outer(tmp_path / "adapter"))
-    except ValueError as e:  # an account without download access: that is an answer too
+    except ValueError as e:  # firectl missing or not signed in: that is an answer too
         print("no download:", e)
     if MODE != "ask":
         return

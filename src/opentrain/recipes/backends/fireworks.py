@@ -33,7 +33,7 @@ and up, scale to zero after an hour idle), which this backend does not create on
 
 Keeping the weights. The worker promotes its last snapshot to a model in the person's Fireworks account (``promote``):
 a snapshot can only be promoted while Fireworks still has the session's records. ``download`` fetches that model's
-files. Fireworks opens downloads per request (support@fireworks.ai), so a refusal is passed on with that next step.
+files with ``firectl``, on the person's browser sign-in: Fireworks refuses an API key there.
 
 Prices: https://docs.fireworks.ai/fine-tuning/training-api/serverless.md (read 2026-12-26), USD per million tokens.
 """
@@ -315,36 +315,42 @@ def promote(job_id: str, session: str, snapshot: str, fid: str) -> str:
     return model
 
 
+SIGN_IN = ("Fireworks gives out weights only to a browser sign-in, not to an API key: install firectl "
+           "(https://docs.fireworks.ai/tools-sdks/firectl/firectl), run `firectl signin` (it lasts 7 days), and "
+           "export again")
+
+
 def download(store: JobStore, job_id: str, dest: Path) -> list[str]:
-    """The trained adapter's files, into ``dest``. A run whose snapshot was not promoted is promoted first."""
+    """The trained adapter's files, into ``dest``, fetched by ``firectl``: the download endpoint answers an API key
+    with 403 (seen 2026-12-26). A run whose snapshot was not promoted is promoted first."""
     job = store.load(job_id)
     model = job.get("fireworks_output_model")
-    try:
-        if not model:
-            if not job.get("fireworks_session"):
-                raise ValueError(f"{job_id} has no record of its Fireworks session: promote its snapshot in the "
-                                 "Fireworks app, then download it with firectl")
+    if not model:
+        if not job.get("fireworks_session"):
+            raise ValueError(f"{job_id} has no record of its Fireworks session: promote its snapshot in the "
+                             "Fireworks app, then download it with firectl")
+        try:
             model = promote(job_id, job["fireworks_session"], job["fireworks_snapshot"], job["fireworks_model"])
-            store.update(job_id, fireworks_output_model=model)
-        urls = _api(f"{model}:getDownloadEndpoint").get("filenameToSignedUrls") or {}
-    except FireworksError as e:
-        raise ValueError(f"Fireworks did not hand over the weights of {model or job_id}: {e}. Fireworks opens weight "
-                         "downloads on request: email support@fireworks.ai with your account ID and this model ID"
-                         ) from None
-    if not urls:
-        raise ValueError(f"Fireworks lists no files for {model}: it may still be preparing them; try again shortly")
-    root = dest.resolve()
-    for name, url in urls.items():
-        target = (root / name).resolve()
-        if not target.is_relative_to(root) or not url.startswith("https://"):
-            raise ValueError(f"Fireworks named a file this will not write: {name}")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:  # a signed link: it needs no key, so it gets none
-            with urllib.request.urlopen(url, timeout=300) as resp, target.open("wb") as fh:
-                shutil.copyfileobj(resp, fh, 1 << 20)
-        except OSError as e:
-            raise ValueError(f"downloading {name} of {model} failed: {e}") from None
-    return sorted(urls)
+        except FireworksError as e:
+            raise ValueError(f"Fireworks did not keep {job_id}'s snapshot as a model: {e}") from None
+        store.update(job_id, fireworks_output_model=model)
+    firectl = shutil.which("firectl")
+    if not firectl:
+        raise ValueError(f"{model} is kept on Fireworks. {SIGN_IN}")
+    _, account, _, name = model.split("/")
+    dest.mkdir(parents=True, exist_ok=True)
+    p = subprocess.run([firectl, "model", "download", name, str(dest), "--account-id", account, "--quiet"],
+                       env={k: v for k, v in os.environ.items() if k != KEY_ENV}, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True)
+    if p.returncode:
+        said = (p.stderr.strip() or p.stdout.strip())[-500:]
+        raise ValueError(f"firectl could not download {model}: {said}"
+                         + (f". {SIGN_IN}" if "sign" in said.lower() else ""))
+    config = next(dest.rglob("adapter_config.json"), None)
+    if config and config.parent != dest:  # it may use a folder of its own
+        for f in list(config.parent.iterdir()):
+            f.rename(dest / f.name)
+    return sorted(str(f.relative_to(dest)) for f in dest.rglob("*") if f.is_file())
 
 
 # ---------------------------------------------------------------- answers from a trained snapshot
