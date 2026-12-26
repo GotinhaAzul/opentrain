@@ -33,7 +33,8 @@ and up, scale to zero after an hour idle), which this backend does not create on
 
 Keeping the weights. The worker promotes its last snapshot to a model in the person's Fireworks account (``promote``):
 a snapshot can only be promoted while Fireworks still has the session's records. ``download`` fetches that model's
-files with ``firectl``, on the person's browser sign-in: Fireworks refuses an API key there.
+files with ``firectl``, on the person's browser sign-in: Fireworks refuses an API key there,
+and an account it has not opened downloads for.
 
 Prices: https://docs.fireworks.ai/fine-tuning/training-api/serverless.md (read 2026-12-26), USD per million tokens.
 """
@@ -326,6 +327,7 @@ def promote(job_id: str, session: str, snapshot: str, fid: str) -> str:
 SIGN_IN = ("Fireworks gives out weights only to a browser sign-in, not to an API key: install firectl "
            "(https://docs.fireworks.ai/tools-sdks/firectl/firectl), run `firectl signin` (it lasts 7 days), and "
            "export again")
+ASK = "Fireworks opens weight downloads on request: email support@fireworks.ai with your account ID and this model ID"
 
 
 def download(store: JobStore, job_id: str, dest: Path) -> list[str]:
@@ -353,7 +355,7 @@ def download(store: JobStore, job_id: str, dest: Path) -> list[str]:
     if p.returncode:
         said = (p.stderr.strip() or p.stdout.strip())[-500:]
         raise ValueError(f"firectl could not download {model}: {said}"
-                         + (f". {SIGN_IN}" if "sign" in said.lower() else ""))
+                         + (f". {ASK}" if "restricted" in said else f". {SIGN_IN}" if "sign" in said else ""))
     config = next(dest.rglob("adapter_config.json"), None)
     if config and config.parent != dest:  # it may use a folder of its own
         for f in list(config.parent.iterdir()):

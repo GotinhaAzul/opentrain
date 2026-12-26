@@ -15,7 +15,8 @@ says so here.
 - A model trained there, and its untrained base, can be scored on coding tasks, on this machine or in Docker. Testing is
   billed also after a free run.
 - A trained snapshot is kept as a model in your Fireworks account, and `opentrain model export` downloads its adapter
-  through `firectl`, once you have run `firectl signin` (Fireworks refuses downloads to an API key).
+  through `firectl`, once you have run `firectl signin` and
+  Fireworks has opened downloads for your account (support@fireworks.ai).
 - The SDK moves from 1.2.39 to 1.2.49. Prompt tokens are priced at the prompt price; they were counted at the higher
   answer price. SFT weighs every trained token the same across a batch, as on Tinker, instead of every example.
 - An attempt in a cloud sandbox at a model that answers only on this machine is refused before it starts.

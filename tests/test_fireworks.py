@@ -530,13 +530,18 @@ def test_a_snapshot_that_was_not_promoted_is_promoted_when_exported(tmp_path, da
         local.merged(tmp_path, v.version)
 
 
-def test_a_download_without_a_sign_in_says_how_to_sign_in(tmp_path, data, sdk, monkeypatch):
+def test_a_refused_download_says_what_to_do(tmp_path, data, sdk, monkeypatch):
     from opentrain.data.export import export_weights
 
     _, _, v = trained(tmp_path, sdk, data, monkeypatch)
     fake_firectl(tmp_path, monkeypatch, "echo 'Failed to execute: error getting model download endpoint: error getting "
                                         "ID token: not signed in, run `firectl signin` first' >&2; exit 1\n")
     with pytest.raises(ValueError, match="accounts/me/models/kept: .*not signed in.*firectl signin"):
+        export_weights(tmp_path, v.version, tmp_path / "out")
+    (tmp_path / "bin" / "firectl").write_text(  # what a signed-in account without download access gets
+        "#!/bin/sh\necho 'rpc error: code = FailedPrecondition desc = model downloading is restricted, please contact "
+        "Fireworks AI to get access' >&2; exit 1\n")
+    with pytest.raises(ValueError, match="accounts/me/models/kept: .*restricted.*support@fireworks.ai"):
         export_weights(tmp_path, v.version, tmp_path / "out")
     monkeypatch.setattr(fireworks.shutil, "which", lambda name: None)
     with pytest.raises(ValueError, match="kept on Fireworks.*install firectl"):

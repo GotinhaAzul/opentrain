@@ -50,6 +50,8 @@ for answers alike. Rejection sampling and RL are still for single-turn answers.
 - `opentrain model export <version> --as adapter` downloads the adapter with Fireworks' own command line,
   [`firectl`](https://docs.fireworks.ai/tools-sdks/firectl/firectl). Run `firectl signin` first: Fireworks gives weights
   only to a browser sign-in, which lasts 7 days, and refuses an API key.
+- Fireworks must also open downloads for your account: email support@fireworks.ai with your account ID and model ID.
+  Until then it answers "model downloading is restricted".
 - An adapter needs the exact base it was trained on, which Fireworks says may differ from the one on Hugging Face.
 - Fireworks trains the experts of GLM 5.3 Flash and Inkling 2 Small in its
   [shared-outer layout](https://docs.fireworks.ai/models/serving-compatibility). PEFT does not read it, so OpenTrain
