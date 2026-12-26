@@ -46,6 +46,7 @@ import secrets
 import shutil
 import subprocess
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -279,19 +280,26 @@ class FireworksBackend:
 # ---------------------------------------------------------------- keeping and downloading the weights
 
 API = "https://api.fireworks.ai/v1/"
+API_WAITS = (10, 30, 60)
+"""Seconds before each new try; Fireworks' 502 page asks for 30."""
 
 
 def _api(path: str, body: dict[str, Any] | None = None, timeout: float = 300) -> dict[str, Any]:
-    """A control-plane call: GET, or POST with a body."""
+    """A control-plane call: GET, or POST with a body. Tried again after a 5xx: promoting answered 502 although it had
+    worked, and the same call again returned the model (seen 2026-12-26)."""
     req = urllib.request.Request(API + path, data=None if body is None else json.dumps(body).encode(),
                                  headers={"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read())
-    except urllib.error.HTTPError as e:
-        raise FireworksError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}") from None
-    except OSError as e:
-        raise FireworksError(f"Fireworks did not answer: {e}") from None
+    for wait in (*API_WAITS, None):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or wait is None:
+                raise FireworksError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}") from None
+        except OSError as e:
+            raise FireworksError(f"Fireworks did not answer: {e}") from None
+        time.sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def promote(job_id: str, session: str, snapshot: str, fid: str) -> str:

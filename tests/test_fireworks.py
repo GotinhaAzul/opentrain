@@ -541,3 +541,23 @@ def test_a_download_without_a_sign_in_says_how_to_sign_in(tmp_path, data, sdk, m
     monkeypatch.setattr(fireworks.shutil, "which", lambda name: None)
     with pytest.raises(ValueError, match="kept on Fireworks.*install firectl"):
         export_weights(tmp_path, v.version, tmp_path / "out")
+
+
+def test_a_passing_server_error_is_tried_again_and_a_refusal_is_not(monkeypatch):
+    import io
+
+    answers, waits = [502, 503, None, 403], []
+
+    def urlopen(req, timeout):
+        code = answers.pop(0)
+        if code:
+            raise urllib.error.HTTPError(req.full_url, code, "", {}, io.BytesIO(b"<html>"))
+        return io.BytesIO(b'{"model": {}}')
+
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test")
+    monkeypatch.setattr(fireworks.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(fireworks.time, "sleep", waits.append)
+    assert fireworks._api("x:promote", {}) == {"model": {}} and waits == [10, 30]
+    with pytest.raises(fireworks.FireworksError, match="HTTP 403"):
+        fireworks._api("x")
+    assert not answers and len(waits) == 2
