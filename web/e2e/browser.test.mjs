@@ -60,7 +60,7 @@ test("a timed run can be stopped while it rests between two turns", async () => 
   const stop = p.getByRole("button", { name: "Stop", exact: true });
   await stop.waitFor(); // no turn runs
   await stop.click();
-  await until(async () => (await api(A, "GET", `/api/session/${s.id}`)).metadata.auto_held === true);
+  await until(async () => (await api(A, "GET", `/api/session/${s.id}`)).metadata.auto_held);
   await stop.waitFor({ state: "detached" }); // held: nothing left to stop
   await p.close();
 });
