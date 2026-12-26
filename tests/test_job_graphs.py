@@ -120,7 +120,7 @@ def test_a_container_run_again_starts_a_new_line_and_shows_the_agent_its_graph_a
     again = [t for t in env.told if "ran this job again (start 2)" in t]
     assert len(again) == 1 and "Is it learning?" in again[0] and ".view.png" in again[0]
     s = _drawn(env, jid, view[0])[0]["panels"][0]["series"]
-    assert [(x["name"], x["n"]) for x in s] == [("1", 8), ("2", 8)]
+    assert [(x["name"], x["n"]) for x in s] == [("start 1", 8), ("start 2", 8)]
 
 
 def test_what_the_numbers_show_is_said_as_facts(env):
@@ -510,3 +510,82 @@ def test_the_tool_requires_a_graph_and_live_gets_what_it_draws(live):
     c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})
     got = c.get(f"/api/job/{jid}/graphs")
     assert got["rows"] == 1 and got["graphs"][0]["panels"][0]["series"][0]["segs"] == [[[1.0, 2.0, 0]]]
+
+
+def _twice(env, title="bench", **rec):
+    """A job whose provider ran it again: the second start prints the first one's rows once more."""
+    said = [f"OPENTRAIN_METRIC model={m} step={i} secs={i}" for m in "ab" for i in range(1, 6)]  # 15 a model, 30 in all
+    return _printed(env, [*said, "OpenTrain: container start 2 for this job", *said], title, **rec)[0]
+
+
+def _panel(g):
+    return g["panels"][0]["series"]
+
+
+def test_a_job_the_provider_ran_again_is_not_counted_twice(env):
+    jid = _twice(env)
+    bars, line, spread, hist, raw = _drawn(
+        env, jid, {"kind": "bars", "y": "secs", "agg": "sum"}, {"kind": "line", "x": "step", "y": "secs", "agg": "sum"},
+        {"kind": "spread", "x": "model", "y": "secs"}, {"kind": "histogram", "y": "secs"},
+        {"kind": "line", "x": "step", "y": "secs", "color_by": "model"})
+    assert _panel(bars)[0]["bars"] == [[0.0, 30, 10]]
+    assert [p[1] for p in _panel(line)[0]["segs"][0]] == [2, 4, 6, 8, 10]
+    assert [b["n"] for b in _panel(spread)[0]["boxes"]] == [5, 5] and sum(b[2] for b in _panel(hist)[0]["bins"]) == 10
+    for g in (bars, line, spread, hist):  # the person sees it under the graph, the agent among its facts
+        assert g["made_of"].startswith("the latest start only: 10 rows") and g["made_of"] in g["facts"]
+    assert "made_of" not in raw and _panel(raw)[0]["n"] == 10  # a line of its own for each start, as before
+
+
+def test_starts_and_jobs_drawn_together_on_purpose_say_so(env):
+    first, jid = _twice(env), _twice(env, "rerun")
+    both, one, apart, jobs, by_job = _drawn(
+        env, jid, {"kind": "bars", "y": "secs", "agg": "sum", "where": {"start": [1, 2]}},
+        {"kind": "bars", "y": "secs", "agg": "sum", "where": {"start": 1}},
+        {"kind": "bars", "y": "secs", "agg": "sum", "color_by": "start"},
+        {"kind": "bars", "y": "secs", "agg": "sum", "jobs": [first]},
+        {"kind": "bars", "x": "job", "y": "secs", "agg": "sum", "jobs": [first]})
+    assert _panel(both)[0]["bars"][0][1] == 60 and both["made_of"] == "starts 1, 2 are counted together"
+    assert _panel(one)[0]["bars"][0][1] == 30 and "made_of" not in one
+    assert [(s["name"], s["bars"][0][1]) for s in _panel(apart)] == [("start 1", 30), ("start 2", 30)]
+    assert _panel(jobs)[0]["bars"][0][1] == 60 and "rows of bench and rerun are counted together" in jobs["made_of"]
+    assert [b[1] for b in _panel(by_job)[0]["bars"]] == [30, 30] and "together" not in by_job["made_of"]
+
+
+FOUR = [{"kind": "line", "x": "step", "y": "loss", "color_by": "m", "smooth": True}, {"kind": "histogram", "y": "loss"},
+        {"kind": "bars", "x": "m", "y": "loss", "agg": "median", "sort": "value"},
+        {"kind": "spread", "x": "m", "y": "loss", "split_by": "k"}, {"kind": "line", "x": "k", "y": "loss"},
+        {"kind": "line", "x": "step", "y": "loss", "agg": "mean"}, {"kind": "table"}]
+
+
+def _grow(env, jid, a, b, start=1):
+    for i in range(a, b):
+        rows.append(env.jobs.dir, jid, {"step": i % 700, "loss": (i * 7919) % 101, "m": "abc"[i % 3], "k": f"k{i % 5}"},
+                    start=start)
+
+
+def test_a_redraw_reads_only_the_rows_that_came_since(env, monkeypatch):
+    """Every viewer asks every 4 s: with 400,000 rows each ask took seconds, also when no row had come."""
+    jid, _ = _printed(env, [])
+    _grow(env, jid, 0, 3000)
+    _drawn(env, jid, *FOUR)
+    read, number = [], views.number
+    monkeypatch.setattr(views, "number", lambda v: read.append(v) or number(v))
+    _drawn(env, jid, *FOUR)
+    assert not read
+    _grow(env, jid, 3000, 3002)
+    assert _drawn(env, jid, *FOUR)[1]["n"] == 3002 and len(read) < 100
+
+
+def test_graphs_drawn_as_rows_come_are_the_ones_drawn_at_once(env):
+    jid, _ = _printed(env, [])
+    at = 0
+    for n, start in ((1, 1), (50, 1), (900, 1), (3, 2), (400, 2)):  # the provider runs it again on the way
+        _grow(env, jid, at, at + n, start)
+        at += n
+        as_they_came = _drawn(env, jid, *FOUR)
+        views._KEPT.clear()
+        assert as_they_came == _drawn(env, jid, *FOUR)
+    rows.append(env.jobs.dir, jid, {"step": "end", "loss": 1, "m": "a", "k": "k0"})  # its scale of numbers has a text now
+    as_they_came = _drawn(env, jid, *FOUR)
+    views._KEPT.clear()
+    assert as_they_came == _drawn(env, jid, *FOUR) and as_they_came[0]["x"]["cats"]

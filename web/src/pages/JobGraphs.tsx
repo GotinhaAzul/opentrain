@@ -16,7 +16,7 @@ type Panel = { title: string; series: Series[] };
 type AxisSpec = { label: string; range: [number, number] | null; log: boolean };
 type Cell = string | number | null;
 export type Graph = {
-  kind: "graph" | "table" | "none"; title?: string; note?: string; wide?: boolean; open?: string; stack?: boolean;
+  kind: "graph" | "table" | "none"; title?: string; note?: string; made_of?: string; wide?: boolean; open?: string; stack?: boolean;
   panels: Panel[]; facts: string[]; x: AxisSpec & { cats: string[] | null }; y: AxisSpec; y2: AxisSpec | null;
   marks: { x?: number; y?: number; label?: string }[]; rows: Row[]; columns?: string[]; cells?: Cell[][];
   files?: (FileOf | null)[];
@@ -96,6 +96,7 @@ function GraphView({ g, files }: { g: Graph; files: Files }) {
           {g.panels.map((p) => <PanelView key={p.title} g={g} p={p} dim={dim} files={files} />)}
         </div>
       )}
+      {g.made_of && <p className="chart-note">{g.made_of[0].toUpperCase() + g.made_of.slice(1)}.</p>}
       {g.note && <p className="chart-note">{g.note}</p>}
     </figure>
   );

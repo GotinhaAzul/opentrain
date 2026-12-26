@@ -38,7 +38,7 @@ def kind_of(name: str) -> tuple[str | None, str]:
 
 def named(project: Any, job: dict[str, Any], said: str) -> bool:
     """Whether a row of the job has ``said`` as one of its values."""
-    return any(said == v for r in rowlog.of_job(Path(project.state) / "jobs", job) for v in r["f"].values())
+    return any(said == v for r in reversed(rowlog.of_job(Path(project.state) / "jobs", job)) for v in r["f"].values())
 
 
 def _inside(root: Path, p: Path) -> Path | None:
