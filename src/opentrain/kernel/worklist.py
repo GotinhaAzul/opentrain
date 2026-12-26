@@ -597,7 +597,7 @@ def end(project: Any, sid: str, reason: str, person_asked: bool = False, goal_me
         else:
             project.store.update("session", root, {"metadata": {"run_ended": out}})
         if person_asked and autonomy.timed(project, root):
-            project.store.update("session", root, {"metadata": {"auto_held": True}})
+            project.store.update("session", root, {"metadata": {"auto_held": time.time()}})
         return out
 
 

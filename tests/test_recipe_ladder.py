@@ -492,9 +492,12 @@ def test_on_a_frozen_test_the_ladder_scores_its_winner_on_practice_and_leaves_th
     assert out["practice"] and out["candidate_score"] == 0.0 and frozen.final_of(state, "t") is None
 
 
-@pytest.mark.parametrize("then", ["write", "cancel"])
+@pytest.mark.parametrize("then", ["write", "cancel", "mode off"])
 def test_a_ladder_starts_no_rung_after_the_persons_stop_until_they_write(ladder, monkeypatch, then):
     """The base was scored when they pressed Stop, and SFT started all the same."""
+    from opentrain.kernel import autonomy
+
+    autonomy.set_mode(ladder.project, ladder.sid, True)
     monkeypatch.setattr(complete_mod, "_provider", _provider("Be brief."))
     ladder.plan("ladder", 2.0)
     jobs, store = ladder.project.services["jobs"], ladder.project.store
@@ -503,7 +506,7 @@ def test_a_ladder_starts_no_rung_after_the_persons_stop_until_they_write(ladder,
     def stop(job_id, text):
         report(job_id, text)
         if not store.get("session", ladder.sid)["metadata"].get("auto_held"):
-            store.update("session", ladder.sid, {"metadata": {"auto_held": True}})
+            ladder.project.services["runner"].hold(ladder.sid)
 
     monkeypatch.setattr(jobs, "report", stop)
     out = _call(ladder.c, "run", action="ladder", name="yn", model="fake/task", rungs=["sft"], why="w")
@@ -516,6 +519,8 @@ def test_a_ladder_starts_no_rung_after_the_persons_stop_until_they_write(ladder,
             time.sleep(0.05)
 
     until(lambda: store.get("session", ladder.sid)["metadata"].get("auto_held"))
+    if then == "mode off":  # no go-ahead for what the mode had approved
+        autonomy.set_mode(ladder.project, ladder.sid, False)
     time.sleep(1.5)
     j = jobs.get(jid)
     assert _methods(ladder) == [] and j["state"] == "running" and "waiting" in j["detail"]
@@ -530,3 +535,21 @@ def test_a_ladder_starts_no_rung_after_the_persons_stop_until_they_write(ladder,
     done = jobs.get(jid)
     assert done["state"] == "succeeded" and _methods(ladder) == ["sft"]
     assert [r["rung"] for r in done["result"]["rungs"]] == ["base", "sft"]  # the base was not scored again
+
+
+def test_a_ladder_the_person_approves_after_their_stop_with_the_mode_off_runs(ladder, monkeypatch):
+    from opentrain.kernel import autonomy
+
+    monkeypatch.setattr(complete_mod, "_provider", _provider("Be brief."))
+    autonomy.set_mode(ladder.project, ladder.sid, True)
+    ladder.project.services["runner"].hold(ladder.sid)
+    autonomy.set_mode(ladder.project, ladder.sid, False)
+    ladder.plan("ladder", 2.0)
+    out = _call(ladder.c, "run", action="ladder", name="yn", model="fake/task", rungs=["sft"], why="w")
+    jid, jobs = out.split("job ")[1].split(":")[0], ladder.project.services["jobs"]
+    end = time.time() + 30
+    while jobs.get(jid)["state"] in ("running", "queued") and time.time() < end:
+        time.sleep(0.05)
+    state = jobs.get(jid)["state"]
+    jobs.cancel(jid)
+    assert state == "succeeded" and _methods(ladder) == ["sft"]

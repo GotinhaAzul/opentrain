@@ -397,7 +397,7 @@ def test_plan_end_ends_a_timed_run_when_the_person_asked(live, monkeypatch):
     _run(c, s["id"], "wait, hold")
     p = live.hub.project(live.proj)
     _sweep(c, p, s["id"])
-    assert _synthetic(c, s["id"]) == [] and p.session(s["id"])["metadata"]["auto_held"] is True
+    assert _synthetic(c, s["id"]) == [] and p.session(s["id"])["metadata"]["auto_held"]
 
 
 def test_a_quiet_timed_run_is_woken_after_longer_and_longer_pauses(live, monkeypatch):
@@ -968,7 +968,7 @@ def test_a_run_stopped_on_a_version_that_did_not_keep_the_stop_stays_stopped(liv
     p.store.update("message", reply["id"], {"finish": "interrupted", "error": "interrupted by the user"})
     n = len(_synthetic(c, s["id"]))
     _sweep(c, p, s["id"])
-    assert len(_synthetic(c, s["id"])) == n and p.session(s["id"])["metadata"]["auto_held"] is True
+    assert len(_synthetic(c, s["id"])) == n and p.session(s["id"])["metadata"]["auto_held"]
     set_mode(p, s["id"], True)  # the person starts it again without writing
     _sweep(c, p, s["id"])
     assert len(_synthetic(c, s["id"])) > n
@@ -1173,6 +1173,69 @@ def test_writing_to_a_subagent_lifts_the_persons_stop_and_an_agents_task_for_it_
     r.prompt(sub, "score the base", by_agent=True)
     c.post(f"/api/session/{sub}/wait", {"timeout": 20})
     assert r._held(sid)
+
+
+def test_a_stop_in_a_subagents_chat_holds_the_run_until_they_write_there(live):
+    from opentrain.kernel.turn_state import turn_state
+
+    c, s = _session(live, "w95", [["ok"]] * 8, **_timed())
+    p, sid = _started(live), s["id"]
+    r = p.services["runner"]
+    sub = p.create_session(parent_id=sid, agent="train", model="scripted/w95")["id"]
+    c.post(f"/api/session/{sub}/interrupt", {"stop_subagents": True})
+    assert r._held(sid) and all("it is held" in turn_state(p, x) for x in (sid, sub))
+    _run(c, sub, "go on")
+    assert not r._held(sub) and not any("it is held" in turn_state(p, x) for x in (sid, sub))
+    r._turn_failed(p.create_session(parent_id=sid, agent="train")["id"], RuntimeError("no engine"))
+    assert not r._held(sid)  # a subagent that cannot start is not the person's Stop
+
+
+def test_a_job_started_in_a_turn_a_ladder_woke_is_the_agents_own(live):
+    """The turn took over the ladder's mark: its jobs did not reopen an ended run, and their end was never told."""
+    import threading
+
+    from opentrain.kernel.jobs import UNDER
+
+    c, s = _session(live, "w96", [LAUNCH[1:], ["ok"], ["ok"]], **AUTO)
+    p, sid = _started(live), s["id"]
+    lid = p.store.create("job", {"session_id": sid, "kind": "ladder", "state": "running", "time": {"created": 0}})["id"]
+    worklist.end(p, sid, "0.91", goal_met=True)
+
+    def news():
+        UNDER.set(lid)
+        p.services["runner"].prompt(sid, "Recipe ladder: sft scored.", synthetic=True, job_news=True)
+
+    t = threading.Thread(target=news)
+    t.start()
+    t.join()
+    end = time.time() + 20
+    while not (mine := [j for j in p.store.find("job") if j["id"] != lid]) or mine[0]["state"] != "succeeded":
+        assert time.time() < end
+        time.sleep(0.05)
+    assert worklist.ended(p, sid) is None
+    while not any(f"Job {mine[0]['id']}" in x for x in _synthetic(c, sid)):
+        assert time.time() < end, "the end of the agent's own job was not told"
+        time.sleep(0.05)
+
+
+def test_a_message_written_during_a_call_is_unread_until_the_agent_has_it(live, monkeypatch):
+    """Marked delivered before it was kept for the agent: a `plan end` in between did not see it."""
+    from types import SimpleNamespace
+
+    c, s = _session(live, "w97", [["ok"]], **_timed())
+    p, sid = _started(live), s["id"]
+    r, update, seen = p.services["runner"], p.store.update, []
+    monkeypatch.setitem(r.turns, sid, SimpleNamespace(process=None, calls={"c1": 1}, interjected=None))
+
+    def updated(kind, *a, **k):
+        out = update(kind, *a, **k)
+        if kind == "inbox":
+            seen.append(r.unread(sid, "part"))
+        return out
+
+    monkeypatch.setattr(p.store, "update", updated)
+    r.prompt(sid, "now 0.95")
+    assert seen == [True] and len(r.heard[sid]) == 1
 
 
 def test_a_paid_launch_in_the_shell_is_refused_as_held_after_the_persons_stop(live):

@@ -30,6 +30,7 @@ difference.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import dataclasses
 import hashlib
 import json
@@ -451,9 +452,7 @@ class Runner:
             # maybe many minutes away. The message shows in the chat now and reaches the agent as the result of the
             # call that runs (it goes on, ``_leave_running``) or of its next one; if the turn ends first, the next
             # turn takes it.
-            self._deliver([item])
-            msg_id = (self.store.get("inbox", item["id"]) or {}).get("message_id")
-            self.heard.setdefault(sid, []).append((text, msg_id))
+            self._deliver([item], keep=True)
             if turn.interjected is not None:
                 self._call_on_loop(turn.interjected.set)
             return self.store.get("inbox", item["id"]) or item
@@ -479,7 +478,8 @@ class Runner:
         from opentrain.kernel.plan import root_session
 
         root = root_session(self.project, sid)
-        return (bool(self.heard.get(root)) or any(not i.get("synthetic") for i in self._pending(root))
+        # the inbox first: a message goes from there to ``heard``
+        return (any(not i.get("synthetic") for i in self._pending(root)) or bool(self.heard.get(root))
                 or any(p["id"] == part_id for p in list(self.left.get(sid, {}).values())))
 
     PLAN_NUDGES = 2  # reminders per turn to carry on with an approved plan
@@ -1062,7 +1062,9 @@ class Runner:
             return
         if self._server_stopping():  # its CLI would outlive the server: the next start takes up what is queued
             return
-        self.tasks[sid] = asyncio.get_running_loop().create_task(self._drain(sid), name=f"drain {sid}")
+        # nothing of what woke it: under a ladder's mark (``jobs.UNDER``) the agent's own jobs would pass for its rungs
+        self.tasks[sid] = asyncio.get_running_loop().create_task(self._drain(sid), name=f"drain {sid}",
+                                                                 context=contextvars.Context())
 
     def busy(self, sid: str) -> bool:
         t = self.tasks.get(sid)
@@ -1117,13 +1119,15 @@ class Runner:
     def hold(self, sid: str) -> None:
         """The person stopped the chat: an autonomous run is not woken or reminded, and starts no new work
         (``_call_refused``), until they write or turn the mode on again. A job's result is still handed over, in one
-        turn. A final report still owed is not asked for any more."""
+        turn. A final report still owed is not asked for any more. Kept on the run's own chat, also for a Stop in a
+        subagent's, with its time: what the person approves later does not wait (``autonomy.stopped``)."""
         from opentrain.kernel import autonomy
+        from opentrain.kernel.plan import root_session
 
         if ((self.store.get("session", sid) or {}).get("metadata") or {}).get("auto_reporting"):
             self.store.update("session", sid, {"metadata": {"auto_reporting": None, "auto_report_tries": None}})
         if autonomy.is_on(self.project, sid):
-            self.store.update("session", sid, {"metadata": {"auto_held": True}})
+            self.store.update("session", root_session(self.project, sid), {"metadata": {"auto_held": _now()}})
 
     def cli_started(self, turn: Turn, proc: Any, what: str, saves: bool = False) -> None:
         """An agent provider's CLI runs the turn. Recorded: a restart that cuts it stops it (``procs.sweep``)."""
@@ -1341,9 +1345,10 @@ class Runner:
 
         return (self.store.get("job", job_id) or {}).get("state") in TERMINAL
 
-    def _deliver(self, items: list[dict[str, Any]], answered: bool = False) -> None:
+    def _deliver(self, items: list[dict[str, Any]], answered: bool = False, keep: bool = False) -> None:
         """Items become messages. ``answered``: the message already reached the agent as the answer to
-        what it was waiting on (an agent provider must not get it again as a new prompt)."""
+        what it was waiting on (an agent provider must not get it again as a new prompt). ``keep``: the agent is
+        still to be handed it (``heard``)."""
         for it in items:
             role = "synthetic" if it.get("synthetic") else "user"
             msg = self.store.create("message", {"session_id": it["session_id"], "role": role,
@@ -1354,6 +1359,8 @@ class Runner:
                                                 **({"hidden": True} if it.get("hidden") else {})})
             self.store.create("part", {"session_id": it["session_id"], "message_id": msg["id"], "type": "text",
                                        "text": handed_over(it, _now()), "time": {"created": _now()}})
+            if keep:  # before it leaves the inbox (``unread``)
+                self.heard.setdefault(it["session_id"], []).append((it["text"], msg["id"]))
             self.store.update("inbox", it["id"], {"status": "delivered", "message_id": msg["id"]})
 
     def _answered(self, sid: str) -> dict[str, Any]:
@@ -1475,8 +1482,9 @@ class Runner:
         telemetry.exception("turn", exc)
         if self.turns.get(sid) is None:  # it never began (an engine that is not there): said, or nobody knows
             self._note(sid, str(exc) or type(exc).__name__, kind="error")
-            if not any(m.get("role") == "assistant" and m.get("agent") != "system"
-                       for m in self.store.find("message", session_id=sid)):
+            if not self.project.session(sid).get("parent_id") and not any(
+                    m.get("role") == "assistant" and m.get("agent") != "system"
+                    for m in self.store.find("message", session_id=sid)):
                 self.hold(sid)  # a run that cannot start waits for the person; one under way tries again
         self._close_turn(sid, "error", f"{type(exc).__name__}: {exc}")
         if (meta := self.project.session(sid).get("metadata") or {}).get("auto_reporting"):

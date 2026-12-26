@@ -82,8 +82,8 @@ WROTE_FIRST = ("The run goes on: the person wrote as you were ending it, and you
 TARGET_MET = ("The record has the plan's target met ({rule}): if that is still the goal, end the run with `plan end` and "
               "`goal_met`.")
 HELD = ("Not run: the person stopped this run, so nothing new starts until they write or turn autonomous mode on "
-        "again (an answer on a card or a button does not count). Say in a line what came in and what you would do next, "
-        "then end your turn.")
+        "again (an answer on an approval or question card does not count). Say in a line what came in and what you "
+        "would do next, then end your turn.")
 HELD_PLAN = ("The plan is kept but not approved, and no data review started: the person stopped this run, so nothing new "
              "starts until they write or turn autonomous mode on again. Say in a line what you would do next, then end "
              "your turn.")
@@ -442,11 +442,11 @@ def deadline(project: Any, sid: str | None) -> float | None:
     return float(until)
 
 
-def stopped(project: Any, sid: str | None) -> bool:
-    """The person stopped the run this chat belongs to (its own chat, or its parent's), and has not written or turned
-    the mode on since."""
+def stopped(project: Any, sid: str | None, since: float = 0.0) -> bool:
+    """The person stopped the run this chat belongs to (its own chat, or its parent's) after ``since``, and has not
+    written or turned the mode on since."""
     try:
-        return bool(sid) and bool((_root(project, sid).get("metadata") or {}).get("auto_held"))
+        return bool(sid) and float((_root(project, sid).get("metadata") or {}).get("auto_held") or 0) > since
     except KeyError:
         return False
 

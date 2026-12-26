@@ -226,6 +226,7 @@ class _Climb:
         self.rows: list[dict[str, Any]] = []
         self.job: JobContext | None = None
         self.waited = 0.0
+        self.approved = time.time()  # only a Stop after this holds it
         self.gate = threading.Lock()
 
     # ------------------------------------------------------------------ running rungs
@@ -242,7 +243,7 @@ class _Climb:
 
         with self.gate:  # the prompt rungs start together: one waits, and the others behind it
             t0, detail = time.time(), None
-            while autonomy.stopped(self.ctx.project, self.ctx.session_id):
+            while autonomy.stopped(self.ctx.project, self.ctx.session_id, self.approved):
                 if self.job.cancel_event.is_set():
                     raise JobCancelled()
                 if detail is None:
@@ -437,7 +438,8 @@ class _Climb:
             if to_design and rung != self.designed:
                 continue
             starts = (f"{rung} waits, since the person stopped this run: it starts when they write or turn autonomous "
-                      "mode on" if autonomy.stopped(self.ctx.project, self.ctx.session_id) else f"starting {rung}")
+                      "mode on" if autonomy.stopped(self.ctx.project, self.ctx.session_id, self.approved)
+                      else f"starting {rung}")
             self.report(f"{', '.join(r['rung'] for r in self.rows if r.get('version'))} scored; {starts}"
                         if i == 0 else starts)
             job.progress((i + 1) / (len(training) + 1), f"{rung} on {self.name}")

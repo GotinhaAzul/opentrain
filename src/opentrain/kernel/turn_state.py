@@ -39,7 +39,7 @@ def turn_state(project: Any, sid: str) -> str:
         from opentrain.kernel import autonomy
 
         # a job's result came after their Stop
-        if (project.session(sid).get("metadata") or {}).get("auto_held") and autonomy.is_on(project, sid):
+        if autonomy.held(project, sid):
             parts.append("the person stopped this run: it is held until they write, and nothing new starts")
     except KeyError:
         pass
