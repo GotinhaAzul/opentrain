@@ -1,9 +1,11 @@
 """The graphs of a job are the agent's: it designs them at launch, sees them, and redraws them from every row the job
 printed. OpenTrain keeps the rows, never joins what does not follow, and says what the numbers show as facts."""
 
+import gc
 import json
 import struct
 import time
+import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -501,7 +503,8 @@ def test_a_launch_says_what_the_person_sees_and_its_end_shows_it(env):
 
 
 @pytest.mark.parametrize("given, said", [
-    ({}, "no `view` was given"), ({"view": []}, "holds no graph"), ({"view": "a line"}, "holds no graph"),
+    ({}, "no `view` was given"), ({"view": []}, "holds no graph"), ({"view": "a line"}, "`view` is a string"),
+    ({"view": '[{"kind": "points", "x": "a", "y": "b"}]'}, "give a list of graphs"),
     ({"view": [{"kind": "none"}]}, "kind none has no `note`"),
     ({"view": [{"kind": "pie", "x": "a", "y": "b"}]}, "`view[0].kind` must be one of"),
     ({"view": [{"kind": "line", "x": "a"}]}, "line needs x and y")])
@@ -551,9 +554,63 @@ def test_a_job_the_provider_ran_again_is_not_counted_twice(env):
     assert _panel(bars)[0]["bars"] == [[0.0, 30, 10]]
     assert [p[1] for p in _panel(line)[0]["segs"][0]] == [2, 4, 6, 8, 10]
     assert [b["n"] for b in _panel(spread)[0]["boxes"]] == [5, 5] and sum(b[2] for b in _panel(hist)[0]["bins"]) == 10
-    for g in (bars, line, spread, hist):  # the person sees it under the graph, the agent among its facts
-        assert g["made_of"].startswith("the latest start only: 10 rows") and g["made_of"] in g["facts"]
+    for g, said in ((bars, "the latest start only: 10 rows"), (hist, "the latest start only: 10 rows"),
+                    (line, "each `step` is of the latest start that printed it: 10 rows"),
+                    (spread, "each `model` is of the latest start that printed it: 10 rows")):
+        assert g["made_of"].startswith(said) and g["made_of"] in g["facts"]  # the person reads it under the graph
+        assert '`where: {"start": [1, 2]}` counts them too' in g["made_of"]
     assert "made_of" not in raw and _panel(raw)[0]["n"] == 10  # a line of its own for each start, as before
+
+
+def _starts(env, *starts, **rec):
+    """A job the provider ran again after each of ``starts`` but the last: what each printed."""
+    lines = [x for i, rows_ in enumerate(starts, 1)
+             for x in ([f"OpenTrain: container start {i} for this job"] if i > 1 else []) + _metric(*rows_)]
+    return _printed(env, lines, **rec)[0]
+
+
+def test_a_start_that_went_on_keeps_what_the_one_before_it_printed(env):
+    """Start 1 printed epochs 1 to 5, start 2 went on from its checkpoint with 6 and 7: only 6 and 7 were drawn."""
+    jid = _starts(env, [{"epoch": e, "val": e} for e in range(1, 6)], [{"epoch": e, "val": e} for e in (6, 7)])
+    bars, line, spread = _drawn(env, jid, {"kind": "bars", "x": "epoch", "y": "val"},
+                                {"kind": "line", "x": "epoch", "y": "val", "agg": "mean"},
+                                {"kind": "spread", "x": "epoch", "y": "val"})
+    assert bars["x"]["cats"] == list("1234567") and [b[1] for b in _panel(bars)[0]["bars"]] == [1, 2, 3, 4, 5, 6, 7]
+    assert [p[:2] for p in _panel(line)[0]["segs"][0]] == [[e, e] for e in range(1, 8)]
+    assert [b["mid"] for b in _panel(spread)[0]["boxes"]] == [1, 2, 3, 4, 5, 6, 7]
+    assert all(g["made_of"].endswith("(starts 1, 2); none is left out") for g in (bars, line, spread))
+
+
+def test_a_place_two_starts_printed_is_the_later_ones_for_each_colour_and_job(env):
+    def epochs(k, *es, ms="ab"):
+        return [{"epoch": e, "m": m, "val": k * e} for e in es for m in ms]
+
+    first = _starts(env, epochs(100, 1, 2, 3))
+    jid = _starts(env, epochs(1, 1, 2, 3), epochs(10, 3, 4, ms="a"), epochs(1000, 4, ms="a"), title="rerun")
+    view = {"kind": "bars", "x": "epoch", "y": "val", "agg": "sum"}
+    by_m, joined, best, every = _drawn(env, jid, {**view, "color_by": "m"}, {**view, "jobs": [first], "where": {"m": "a"}},
+                                       {**view, "where": {"m": "a"}, "sort": "value"},
+                                       {**view, "where": {"m": "a", "start": [1, 2, 3]}})
+    assert [[b[1] for b in s["bars"]] for s in _panel(by_m)] == [[1, 2, 30, 4000], [1, 2, 3]]
+    assert "2 rows of earlier starts are not counted" in by_m["made_of"] and '{"start": [1, 2, 3]}' in by_m["made_of"]
+    assert [b[1] for b in _panel(joined)[0]["bars"]] == [101, 202, 330, 4000]
+    assert best["x"]["cats"] == ["4", "3", "2", "1"]
+    assert [b[1] for b in _panel(every)[0]["bars"]] == [1, 2, 33, 4040]
+
+
+def test_the_way_back_to_every_start_is_not_named_where_start_is_the_scripts_own(env):
+    jid = _starts(env, [{"epoch": 1, "val": 1, "start": 7}], [{"epoch": 1, "val": 1, "start": 7}])
+    g, = _drawn(env, jid, {"kind": "bars", "x": "epoch", "y": "val", "agg": "sum"})
+    assert _panel(g)[0]["bars"][0][1] == 1 and "1 row of earlier" in g["made_of"] and "where" not in g["made_of"]
+
+
+@pytest.mark.parametrize("text", ["nan", "none"])
+def test_a_job_that_has_printed_no_number_for_x_yet_has_no_marks(env, text):
+    jid, _ = _printed(env, _metric(*({"step": text, "loss": i} for i in range(3))))
+    bars, spread, both = _drawn(env, jid, {"kind": "bars", "x": "step", "y": "loss"}, {"kind": "spread", "x": "step", "y": "loss"},
+                                {"kind": "bars", "x": "step", "y": "loss", "layers": [{}, {"kind": "line", "agg": "mean"}]})
+    for g in (bars, spread, both):
+        assert not _panel(g) and not any("could not be worked out" in f for f in g["facts"])
 
 
 def test_starts_and_jobs_drawn_together_on_purpose_say_so(env):
@@ -609,3 +666,39 @@ def test_graphs_drawn_as_rows_come_are_the_ones_drawn_at_once(env):
     as_they_came = _drawn(env, jid, *FOUR)
     views._KEPT.clear()
     assert as_they_came == _drawn(env, jid, *FOUR) and as_they_came[0]["x"]["cats"]
+
+
+def _held(dropped, seen):
+    """The bytes still held after ``seen()``, once ``dropped()`` let go of what others keep."""
+    gc.collect()
+    tracemalloc.start()
+    seen()
+    dropped()
+    gc.collect()
+    n = tracemalloc.get_traced_memory()[0]
+    tracemalloc.stop()
+    return n
+
+
+def test_a_job_looked_at_once_does_not_keep_its_rows_in_memory(env):
+    """`rows` keeps those of 8 jobs. The names of the fields of 64 kept the rows of all of them."""
+    jid, _ = _printed(env, [])
+    _grow(env, jid, 0, 5000)
+    views._KEPT.clear()
+    rows._CACHE.clear()
+    assert _held(rows._CACHE.clear, lambda: _drawn(env, jid, {"kind": "histogram", "y": "loss"})) < 500_000
+
+
+def test_graphs_kept_are_bounded_by_what_they_hold(env, monkeypatch):
+    jid, _ = _printed(env, [])
+    _grow(env, jid, 0, 5000)
+    line = {"kind": "line", "x": "k", "y": "loss"}  # about 1 MB each: every reading is kept
+    views._KEPT.clear()
+    _drawn(env, jid, line)
+    monkeypatch.setattr(views, "HELD_MAX", 3_000_000, raising=False)
+    views._KEPT.clear()
+    assert _held(lambda: None, lambda: _drawn(env, jid, *({**line, "title": str(i)} for i in range(12)))) < 5_000_000
+    read, number = [], views.number
+    monkeypatch.setattr(views, "number", lambda v: read.append(v) or number(v))
+    _drawn(env, jid, {**line, "title": "11"})  # the one looked at last is still there
+    assert not read

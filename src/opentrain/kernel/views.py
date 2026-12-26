@@ -104,7 +104,10 @@ def drawable(views: Any, known: Any = None) -> tuple[list[dict[str, Any]], list[
     if views is None:
         return [], ["no `view` was given, so none is drawn"]
     views = [views] if isinstance(views, dict) else views
-    if not isinstance(views, list) or not views:
+    if not isinstance(views, list):
+        what = "a string" if isinstance(views, str) else f"of type {type(views).__name__}"
+        return [], [f"`view` is {what}, so none is drawn: give a list of graphs, each an object with a `kind`"]
+    if not views:
         return [], ["`view` holds no graph"]
     out, notes = [], []
     for i, v in enumerate(views[:VIEWS_MAX]):
@@ -332,15 +335,51 @@ def _y(p: list[Any]) -> float:
     return p[1]
 
 
+class _Stood:
+    """What stands on each place, as its rows come in: a job's all before the next job's, its starts in order.
+    ``newest``: of a job the provider ran again, a place holds only the rows of the latest start that has any there.
+    What a start repeats counts once, and what it went on from stays."""
+
+    def __init__(self, newest: bool):
+        self.newest = newest
+        self.at: dict[Any, list[Any]] = {}
+        self.n = self.left = 0  # held, and left out for a later start's
+        self.source: Any = None
+        self.others: dict[Any, int] = {}  # how many on each place are of the jobs before this one
+        self.again: set[Any] | None = None  # the places this start has come to, once it is not its job's first
+
+    def add(self, x: Any, v: Any, source: tuple[str, int]) -> None:
+        if self.newest and source != self.source:
+            if self.source and self.source[0] == source[0]:
+                self.again = set()
+            else:
+                self.others, self.again = {k: len(had) for k, had in self.at.items()}, None
+            self.source = source
+        had = self.at.setdefault(x, [])
+        if self.again is not None and x not in self.again:
+            self.again.add(x)
+            old = len(had) - self.others.get(x, 0)
+            del had[len(had) - old:]
+            self.n, self.left = self.n - old, self.left + old
+        had.append(v)
+        self.n += 1
+
+    def held(self) -> int:
+        """About how many bytes it takes."""
+        return 10 * self.n + 230 * len(self.at)
+
+
 class _Series:
     """The values of one number of one colour, kept as its rows come in. ``at``: them by their place on x, for a mark
     that stands for several rows; ``stretches`` or, on a text x, ``pairs``: one by one, for a line or points."""
 
-    def __init__(self, la: dict[str, Any], y: str | None, text: bool):
+    def __init__(self, la: dict[str, Any], y: str | None, text: bool, newest: bool):
         self.la, self.y, self.text = la, y, text
         self.line = la["kind"] in ("line", "area", "points")
-        self.at: dict[Any, list[float]] = {}
-        self.refs: dict[Any, list[Any]] = {}
+        self.stood = _Stood(newest)
+        self.at: dict[Any, list[float]] = self.stood.at
+        self.rows = _Stood(newest)  # of a spread: the row of each value
+        self.refs: dict[Any, list[Any]] = self.rows.at
         self.made: dict[Any, Any] = {}  # what ``at`` came to, until a row lands there again
         self.stretches: list[_Stretch] = []
         self.pairs: list[tuple[str, float, Any, Any]] = []
@@ -356,13 +395,14 @@ class _Series:
         if self.la["kind"] == "histogram":
             self.values.append(v)
             return
-        x = _place(r, self.la.get("x")) if self.text else number(r.get(self.la.get("x")))
+        x = _place(r, self.la.get("x"))
+        x = None if x is None else say(x) if self.text else number(x)
         if x is None:
             return
         if not self.line or self.la.get("agg"):
-            self.at.setdefault(x, []).append(v)
+            self.stood.add(x, v, r["_from"])
             if self.la["kind"] == "spread":
-                self.refs.setdefault(x, []).append(ref)
+                self.rows.add(x, ref, r["_from"])
             elif not self.line:
                 self.refs[x] = [ref]
             self.made.pop(x, None)
@@ -371,6 +411,11 @@ class _Series:
         else:
             self._point(self.stretches, x, v, ref, r["_from"])
         self.n += 1
+
+    def held(self) -> int:
+        """About how many bytes it takes, as measured on CPython 3.13."""
+        return (8 * len(self.values) + self.stood.held() + 100 * self.rows.n + 230 * len(self.pairs)
+                + sum(600 * len(stretch.runs) for stretch in self.stretches))
 
     def _point(self, stretches: list[_Stretch], x: float, v: float, ref: Any, source: Any) -> None:
         if self.la["kind"] == "points":
@@ -445,9 +490,11 @@ class _Series:
         return [[edges[i], edges[i + 1], c] for i, c in enumerate(counts)]
 
 
-def _place(row: dict[str, Any], field: str | None) -> str | None:
-    """The name of a row's place on a text x; without an x, every row stands on the one there is."""
-    return "" if not field else say(row[field]) if row.get(field) is not None else None
+def _place(row: dict[str, Any], field: str | None) -> Any:
+    """Where a row stands on x, None for nowhere: a number the script did not have is no place. Without an x, every
+    row stands on the one there is."""
+    v = row.get(field) if field else ""
+    return None if field and isinstance(v, str) and v.strip().lower() in _NO_NUMBER else v
 
 
 def _finish(view: dict[str, Any], series: list[dict[str, Any]], bins: list[float] | None,
@@ -492,17 +539,16 @@ def _finish(view: dict[str, Any], series: list[dict[str, Any]], bins: list[float
 class _Places:
     """The values of x one layer has printed: what a text x is made of, and whether it is one."""
 
-    def __init__(self, la: dict[str, Any], sort: bool):
+    def __init__(self, la: dict[str, Any], sort: bool, newest: bool):
         self.la, self.sort = la, sort
         self.seen: dict[str, Any] = {}
         self.n = self.texts = 0
         self.text: str | None = None  # the first one
-        self.tall: dict[str, dict[str, list[float]]] = {}  # what stands on each place, by colour
+        self.tall = _Stood(newest)  # by place and colour
 
     def add(self, r: dict[str, Any], keep: bool) -> None:
         la = self.la
-        v = r.get(la["x"]) if la.get("x") else ""
-        if v is None or (isinstance(v, str) and la.get("x") and v.strip().lower() in _NO_NUMBER):
+        if (v := _place(r, la.get("x"))) is None:
             return
         self.n += 1
         if isinstance(v, str):
@@ -511,7 +557,7 @@ class _Places:
         if keep:
             self.seen.setdefault(say(v), v)
         if self.sort and (at := number(r.get(y[0])) if (y := names(la.get("y"))) else 1.0) is not None:
-            self.tall.setdefault(say(v), {}).setdefault(say(r.get(la.get("color_by"))), []).append(at)
+            self.tall.add((say(v), say(r.get(la.get("color_by")))), at, r["_from"])
 
 
 def _text_x(view: dict[str, Any], layers: list[_Places], facts: list[str]) -> list[str] | None:
@@ -537,12 +583,15 @@ def _text_x(view: dict[str, Any], layers: list[_Places], facts: list[str]) -> li
     elif view.get("sort") == "value":
         how = _AGG[first.get("agg") or ("count" if not names(first.get("y")) else
                                         "median" if first["kind"] == "spread" else "mean")]
+        tall: dict[str, list[list[float]]] = {}
+        for (c, _), vs in layers[0].tall.at.items():
+            tall.setdefault(c, []).append(vs)
 
         def height(c: str) -> float:
-            by = layers[0].tall.get(c) or {}
+            by = tall.get(c) or []
             if view.get("stack"):
-                return sum(how(vs) for vs in by.values())
-            return how([v for vs in by.values() for v in vs]) if by else -math.inf
+                return sum(map(how, by))
+            return how([v for vs in by for v in vs]) if by else -math.inf
 
         cats.sort(key=lambda c: -height(c))
     if len(cats) > CATS_MAX:
@@ -664,7 +713,6 @@ class _Layer:
 
     def __init__(self, li: int, la: dict[str, Any], view: dict[str, Any], ids: list[str], text: bool, own_start: bool):
         self.li, self.la, self.view, self.ids, self.text = li, la, view, ids, text
-        self.places = _Places(la, li == 0 and view.get("sort") == "value")
         self.parts: dict[str | None, dict[str, list[_Series]]] = {}
         self.n = 0
         self.newest: deque[tuple[list[Any], Any]] = deque(maxlen=TABLE_MAX)
@@ -673,17 +721,25 @@ class _Layer:
         self.pools = la["kind"] in ("bars", "spread", "histogram") or bool(la.get("agg"))
         by = {la.get("x"), la.get("color_by"), view.get("split_by")}
         self.starts_apart, self.jobs_apart = own_start and "start" in by, "job" in by
-        self.latest_only = self.pools and not self.starts_apart and not (own_start and "start" in (la.get("where") or {}))
+        newest = self.pools and not self.starts_apart and not (own_start and "start" in (la.get("where") or {}))
+        # a start that went on from where the last one ended has no rows on the places before it, so which start counts
+        # is asked at each place; without places, of all the rows
+        self.by_place = newest and bool(la.get("x")) and la["kind"] != "histogram"
+        self.latest_only = newest and not self.by_place
+        self.own_start = own_start
+        self.places = _Places(la, li == 0 and view.get("sort") == "value", self.by_place)
         self.sources: dict[str, dict[int, str]] = {}  # {job: {start: the job's name}} its marks are made of
-        self.earlier: dict[str, int] = {}  # rows of earlier starts not drawn, by job
+        self.starts: set[int] = set()  # every one that has rows here, drawn or not
+        self.earlier = 0  # rows of earlier starts not drawn
 
     def add(self, r: dict[str, Any], ref: tuple[int, int], latest: dict[str, int]) -> None:
         la, by = self.la, self.view.get("split_by")
         if not _keep(r, la.get("where")):
             return
         jid, start = r["_from"]
+        self.starts.add(start)
         if self.latest_only and start < latest[jid]:
-            self.earlier[jid] = self.earlier.get(jid, 0) + 1
+            self.earlier += 1
             return
         self.n += 1
         if self.pools:
@@ -702,7 +758,7 @@ class _Layer:
             return
         g = say(r[colour]) if colour else ""
         if g not in groups:
-            groups[g] = [_Series(la, y, self.text) for y in names(la.get("y")) or [None]]
+            groups[g] = [_Series(la, y, self.text, self.by_place) for y in names(la.get("y")) or [None]]
         for s in groups[g]:
             s.add(r, ref)
 
@@ -725,16 +781,27 @@ class _Layer:
                     out.append(got)
         return out
 
+    def held(self) -> int:
+        return self.places.tall.held() + sum(s.held() for groups in self.parts.values() for ss in groups.values() for s in ss)
+
     def made_of(self) -> list[str]:
         """Which runs of the work its marks are made of, where that is not every row or not one run."""
         out = []
-        if left := sum(self.earlier.values()):
+        starts = sorted(self.starts)
+        back = f" (`where: {{\"start\": {starts}}}` counts them too)" if self.own_start else ""
+        if left := self.earlier:
             out.append(f"the latest start only: {left} row{'s' if left > 1 else ''} the work printed before the "
-                       "provider ran it again are not counted")
+                       f"provider ran it again are not counted{back}")
+        if self.by_place and any(len(had) > 1 for had in self.sources.values()):
+            left = sum(s.stood.left for groups in self.parts.values() for ss in groups.values() for s in ss)
+            what = "value" if len(names(self.la.get("y"))) > 1 else "row"
+            out.append(f"each `{self.la['x']}` is of the latest start that printed it"
+                       + (f": {left} {what}{'s' if left > 1 else ''} of earlier starts are not counted{back}"
+                          if left else f" (starts {', '.join(map(str, starts))}); none is left out"))
         if len(self.sources) > 1 and not self.jobs_apart:
             out.append("rows of " + " and ".join(next(iter(starts.values())) for starts in self.sources.values())
                        + " are counted together")
-        if not self.starts_apart:
+        if not self.starts_apart and not self.by_place:
             for starts in self.sources.values():
                 if len(starts) > 1:
                     out.append(f"starts {', '.join(map(str, sorted(starts)))} are counted together")
@@ -749,6 +816,7 @@ class _Graph:
         self.lock = threading.Lock()
         self.of: Any = None
         self.out: dict[str, Any] | None = None
+        self.size = 0  # about how many bytes it holds
 
     def _begin(self, view: dict[str, Any], jobs: list[tuple[str, str]], text: bool, own_start: bool) -> None:
         layers = layers_of(view)
@@ -782,6 +850,8 @@ class _Graph:
         self.of = of
         if self.out is None or self.printed != printed:
             self.out, self.printed = self._result(view, jobs, rows, printed), printed
+            self.size = (sum(la.held() for la in self.layers)
+                         + 100 * sum(map(len, self.out.get("rows") or self.out.get("cells") or [])))
         return self.out
 
     def _read(self, jobs: list[tuple[str, str]], rows: list[list[dict[str, Any]]], latest: dict[str, int]) -> bool:
@@ -913,24 +983,27 @@ class _Graph:
 class _Printed:
     """The names of the fields a job has printed, in the order they first came."""
 
+    size = 0
+
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.rows: list[dict[str, Any]] = []
+        self.upto: tuple[int, Any] = (0, None)  # how many rows it has read, and the last: the rows are ``rowlog``'s
         self.names: dict[str, None] = {}
 
     def of(self, rows: list[dict[str, Any]]) -> list[str]:
         with self.lock:
-            n = len(self.rows)
-            if len(rows) < n or (n and rows[n - 1] != self.rows[-1]):
+            n, last = self.upto
+            if len(rows) < n or (n and rows[n - 1] != last):
                 n, self.names = 0, {}
             for i in range(n, len(rows)):
                 self.names.update(dict.fromkeys(rows[i]["f"]))
-            self.rows = rows
+            self.upto = (len(rows), rows[-1] if rows else None)
             return list(self.names)
 
 
-KEPT_MAX = 64
-"""Graphs kept beside their rows, the least lately seen dropped first."""
+KEPT_MAX, HELD_MAX = 64, 300_000_000
+"""Graphs kept beside their rows, and about how many bytes they may hold together: seven graphs of a job with 400,000
+rows. The least lately seen is dropped first."""
 _KEPT: OrderedDict[Any, Any] = OrderedDict()
 _KEPT_LOCK = threading.Lock()
 
@@ -939,9 +1012,16 @@ def _kept(key: Any, make: Any) -> Any:
     with _KEPT_LOCK:
         got = _KEPT.pop(key, None) or make()
         _KEPT[key] = got
-        while len(_KEPT) > KEPT_MAX:
-            _KEPT.popitem(last=False)
-        return got
+    _drop()
+    return got
+
+
+def _drop() -> None:
+    """Down to the bounds. The newest stays whatever its size: it is the one being looked at."""
+    with _KEPT_LOCK:
+        held = sum(k.size for k in _KEPT.values())
+        while len(_KEPT) > 1 and (len(_KEPT) > KEPT_MAX or held > HELD_MAX):
+            held -= _KEPT.popitem(last=False)[1].size
 
 
 def draw(project: Any, job: dict[str, Any], view: dict[str, Any], printed: list[str]) -> dict[str, Any]:
@@ -955,6 +1035,7 @@ def draw(project: Any, job: dict[str, Any], view: dict[str, Any], printed: list[
     with graph.lock:  # the viewers of one job wait for one drawing
         rows = [rowlog.of_job(folder, j) for _, j in joined.values()]
         got = dict(graph.draw(view, [(jid, name) for jid, (name, _) in joined.items()], rows, printed))
+    _drop()  # it may have grown
     facts, file = got.pop("about"), got.pop("file")
     if file is not None:
         from opentrain.kernel.job_files import trouble
