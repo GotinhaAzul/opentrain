@@ -21,11 +21,11 @@ A time limit (``metadata.auto_minutes``, chosen beside the switch: 1h, 4h, 24h, 
 for "until done") changes when the run ends. Until ``metadata.auto_until`` (stamped when the mode is turned on in a chat
 already under way, else at its first step), the agent is pushed on even once the work is finished: to check it and keep improving
 toward the goal. The agent is told the limit the person set (its whole length) but never a countdown or the clock;
-it decides what to run, not when the run is over: its own ``plan end`` is kept as its reason and the run goes on,
-unless it says the person asked for the end (``person_asked``). That, like their Stop, holds the run
-(``metadata.auto_held``) until they write or turn the mode on again. Replies with no work in them only space the
-reminders out (``TIMED_PAUSES``). Once the
-time is up the cutoff is hard (``Runner.cutoff``, within ``Runner.DEADLINE_EVERY`` seconds): the turn and its subagents are stopped, every
+it decides what to run, and the run ends before its time only when the goal is met: ``plan end`` with ``goal_met``,
+or with the plan's target met by the record (``target_check``). Any other ``plan end`` is kept as its reason and the
+run goes on, unless it says the person asked for the end (``person_asked``). That, like their Stop, holds the run
+(``metadata.auto_held``): nothing new starts until they write or turn the mode on again. Replies with no work in them
+only space the reminders out (``TIMED_PAUSES``). Once the time is up, or the goal met, the cutoff is hard (``Runner.cutoff``, within ``Runner.DEADLINE_EVERY`` seconds): the turn and its subagents are stopped, every
 job of the chat is cancelled (a training run ends at its next step, keeping its adapter), autonomous mode turns
 off, and the agent gets one last turn with no tools to write the final report.
 
@@ -66,15 +66,24 @@ KEEP_GOING = ("The run is still on and nobody will write to you, so do not wait 
 JOB_GOING = ("The run is still on and a job of it is going; its result will wake you. Nobody will write to you: if "
              "something else would move the goal meanwhile, do it.")
 NO_ROOM = "The person's spend limit has no room for another paid step; work that costs nothing can go on."
-TIMED = ("The person gave this run {limit}, counted from its start, to be used in full. OpenTrain stops it when that "
-         "is up and keeps the best result you saved; you get no countdown. When one direction is used up or the goal "
-         "is met, go on with what would improve or confirm the result most. `plan end` ends the run early only when "
-         "the person asked you to stop (`person_asked`).")
-TIMED_END = ("Recorded, and the run goes on: the person gave it a time limit, and only they or that limit end it. Do "
-             "the next thing that would move the goal most. If the person did ask you to stop, call it again with "
-             "`person_asked`.")
+TIMED = ("The person gave this run {limit}, counted from its start, to reach the goal. OpenTrain stops it when that "
+         "is up and keeps the best result you saved; you get no countdown. When one direction is used up, go on with "
+         "what would improve or confirm the result most. `plan end` ends the run early only when the goal is met and "
+         "checked (`goal_met`) or the person asked you to stop (`person_asked`).")
+TIMED_END = ("Recorded, and the run goes on: the person gave it a time limit, and before that only the goal being met "
+             "or their own word ends it. Do the next thing that would move the goal most. If the goal is met and "
+             "checked, call it again with `goal_met`; if the person did ask you to stop, with `person_asked`.")
+GOAL_MET = ("Recorded: the goal is met, so the run ends with this turn. What still runs is stopped, and you are asked "
+            "for the final report.")
+TARGET_MET = ("The record has the plan's target met ({rule}): if that is the goal, end the run with `plan end` and "
+              "`goal_met`.")
+HELD = ("Not run: the person stopped this run, so nothing new starts until they write or turn autonomous mode on "
+        "again. Say in a line what came in and what you would do next, then end your turn.")
+STOPS = frozenset({"job_stop", "gpu_stop"})
+"""Operations a stopped run may still use: they end work, never start it."""
+ENDED_HELD = "The run the person had stopped is over: {why}{stopped}. Autonomous mode is off."
 TIMED_HELD = "Recorded. The run is held as the person asked: it goes on when they write or turn the mode on again."
-REPORT = ("Your time is up, so OpenTrain stopped the work{stopped}. Tools are off. Write the final report from what "
+REPORT = ("The run is over: {why}, so OpenTrain stopped the work{stopped}. Tools are off. Write the final report from what "
           "you already have, as exactly these six lines and nothing before them:\n"
           "**Best:** the best result, how much it improved on the start, and where it is\n"
           "**Scores:** {scores}\n"
@@ -83,7 +92,7 @@ REPORT = ("Your time is up, so OpenTrain stopped the work{stopped}. Tools are of
           "**Spent:** {spent}\n"
           "**Next:** the one thing you would do next with more time\n"
           "You may add a few short lines after them.")
-REPORT_AGAIN = ("Your final report is not written yet: the server restarted, or the engine failed. The time is up and tools are off: write "
+REPORT_AGAIN = ("Your final report is not written yet: the server restarted, or the engine failed. The run is over and tools are off: write "
                 "the whole report now, from what you already have, as the lines Best, Scores, Targets, Stopped, Spent "
                 "and Next.")
 WORK_NUDGE = "Run still open: {room}.{buys}{rule}{ship}{next}{end}"
@@ -329,7 +338,7 @@ def intervals(project: Any, sid: str) -> str:
     return "; ".join(out)
 
 
-OUT_OF_TIME = "Not run: the time limit is up and the work is being stopped. Write your final report instead."
+OUT_OF_TIME = "Not run: the run is over and the work is being stopped. Write your final report instead."
 def scores(project: Any, sid: str) -> str:
     """The final report's scores line, filled from the eval record (``evals.frozen.report_line``), copied as given:
     a number the agent writes elsewhere is a note, and missing evidence reads UNVERIFIED."""

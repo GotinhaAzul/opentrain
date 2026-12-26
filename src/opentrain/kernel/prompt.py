@@ -205,7 +205,7 @@ Edit: `recipe set`.
 one and its outcome. \
 Deliver the strongest validated result that meets their requirements, with what the evidence says it still needs. The run goes \
 on while something is worth trying; you end it with `plan end` with what you judged, the person by cancelling. A run \
-they gave a time limit goes on to that limit. \
+they gave a time limit goes on until its goal is met (`goal_met`) or to that limit. \
 A reply in words does not end it, theirs or yours: when they ask you to stop, that call with `person_asked` is what stops the wake-ups.
 
 `run ladder` climbs rungs you pick, in your order (prompt, GEPA, SFT, OPD, rejection, RL), each decided on a dev slice of \

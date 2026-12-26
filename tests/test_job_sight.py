@@ -620,6 +620,49 @@ def test_old_files_in_output_dir_do_not_count_as_saved(env, monkeypatch):
     assert "held 0 files" in told(env, "is empty")
 
 
+@pytest.mark.parametrize("ends", ["stop", "error", "raises"])
+def test_job_news_during_a_call_left_running_is_told_once(live, monkeypatch, ends):
+    """The person had written, so nobody waited for that call: its result, a message of its own, carried the news, and
+    the turn's end told it again."""
+    from opentrain.kernel import engines
+    from opentrain.kernel.loop import neutral
+
+    turns = []
+
+    async def run_turn(runner, turn, agent, ref):
+        sid = turn.session_id
+        turns.append(1)
+        turn.message_id = runner.store.create("message", {
+            "session_id": sid, "role": "assistant", "agent": agent.name, "model": ref, "time": {"created": time.time()},
+            "tokens": {"input": 0, "output": 0}, "cost": 0.0})["id"]
+        finish = "stop"
+        if len(turns) == 1:
+            later = asyncio.get_running_loop().call_later
+            later(0.3, lambda: runner.prompt(sid, "is it cooking?"))
+            later(0.8, lambda: runner.prompt(sid, "Job job_1 succeeded", delivery="queue", synthetic=True, job_news=True,
+                                             in_call=True))
+            left = await runner.external_tool_call(sid, "shell", {"command": "sleep 1.5; echo slept"}, "c1")
+            assert "is it cooking?" in left.output
+            await asyncio.sleep(2)  # the call has ended, and this turn goes on without another
+            if ends == "raises":
+                raise RuntimeError("the engine died")
+            finish = ends
+        runner.store.update("message", turn.message_id, {"finish": finish, "time": {"completed": time.time()}})
+
+    real = engines.get
+    monkeypatch.setattr(engines, "get", lambda ref: SimpleNamespace(kind="agent", run_turn=run_turn) if ref == "fake/x"
+                        else real(ref))
+    c = live.client(live.proj)
+    sid = c.post("/api/session", {"model": "fake/x", "agent": "train"})["id"]
+    c.post(f"/api/session/{sid}/prompt", {"text": "go"})
+    c.post(f"/api/session/{sid}/wait", {"timeout": 20})
+    msgs = c.get(f"/api/session/{sid}/message")
+    assert not live.hub.project(live.proj).services["runner"]._pending(sid)
+    assert json.dumps(neutral(msgs)).count("Job job_1 succeeded") == 1
+    assert json.dumps([m["parts"] for m in msgs]).count("Job job_1 succeeded") == 1  # what the person sees
+    assert json.dumps(neutral(msgs)).count("echo slept") == 1 and "Its result:\\nslept" in json.dumps(neutral(msgs))
+
+
 def test_jobs_that_together_pass_what_was_approved_warn_and_never_ask_or_stop(env):
     """Four different jobs on one approved step: none is over its own estimate, together they are over the step's."""
     p, sid, jobs = env.project, env.sid, []

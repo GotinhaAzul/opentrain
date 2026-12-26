@@ -22,6 +22,19 @@ says so here.
   what it has not saved is lost, when this machine's connection drops.
 - One plan step can hold several jobs at once: naming a step whose job still runs adds another beside it instead of
   being refused, and their cost counts together against the step. The same call sent twice still starts one job.
+  Once together they pass the amount you approved for the step, you and the agent are told. It never asks again and
+  never stops a job for it.
+
+### Stop holds an autonomous run, and a met goal ends it
+- After Stop, the news of a job that ends still reaches the agent, but nothing new starts (no job, no subagent, no change
+  to what is live) until you write or turn the mode on again. Before, autonomous mode went on approving paid jobs.
+- Stop is there for as long as a run with a time limit is on, also while it rests between two turns.
+- A run with a time limit ends when its goal is met: the agent ends it with `plan end` and `goal_met`, or the record has
+  the plan's target met when it ends it. What still runs is stopped and the final report is written then. Where the
+  record measures the target as missed, the run goes on.
+- When the time is up, a run you had stopped ends without a turn for a report.
+- Job news that arrives during a call left running is told once. News an engine died on is told again by itself, also
+  in a chat with no time limit.
 
 ### Turning autonomous mode on is the go-ahead, and a busy agent hears it
 - Turning autonomous mode on now tells the agent it is the person's go-ahead for paid steps, also where they earlier

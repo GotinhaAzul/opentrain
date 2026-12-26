@@ -1005,3 +1005,178 @@ def test_a_rest_counts_from_the_end_of_the_turn_not_from_news_that_came_during_i
     time.sleep(2.1)
     _sweep(c, p, s["id"])
     assert len(turns) > 1  # rested, it is woken
+
+
+LAUNCH = [{"tool": "job_command", "input": {"command": "echo paid", "title": "paid", "cost_usd": 1, "item": "s1"}},
+          {"tool": "job_command", "input": {"command": "echo free", "title": "free"}}]
+
+
+@pytest.mark.parametrize("sub", [False, True])
+@pytest.mark.parametrize("timed", [True, False])
+def test_after_the_persons_stop_no_new_work_starts_until_they_write(live, timed, sub):
+    """A job that was running ended, its news woke the agent, and autonomous mode approved the next paid job."""
+    from opentrain.kernel.engines.scripted import ScriptedProvider
+    from opentrain.kernel.plan import approve, set_plan
+
+    name = f"w80{timed}{sub}"
+    c, s = _session(live, name, [LAUNCH, ["ok"]], **(_timed() if timed else AUTO))
+    p, root = _started(live), s["id"]
+    set_plan(p, root, "x", [{"kind": "command", "label": "Run it", "estimate_usd": 1}])
+    approve(p, root)
+    sid = p.store.create("session", {"parent_id": root, "agent": "train", "metadata": {},
+                                     "model": f"scripted/{name}"})["id"] if sub else root
+    c.post(f"/api/session/{root}/interrupt", {"stop_subagents": True})
+
+    def told(text):
+        n = len(_calls(c, sid))
+        p.services["runner"].prompt(sid, text, delivery="queue", synthetic=True, job_news=True)
+        return _calls(c, sid)[n:]
+
+    calls = told("Job x succeeded.")
+    assert [t["state"] for t in calls] == ["error"] * 2 and all(autonomy.HELD in t["error"] for t in calls)
+    assert p.store.find("job") == [] and _synthetic(c, sid) == ["Job x succeeded."]  # heard, and not pushed on
+    _run(c, root, "go on")
+    ScriptedProvider.named(name).turns = [LAUNCH]
+    assert [t["state"] for t in told("Job y succeeded.")[:2]] == ["completed"] * 2
+
+
+def test_what_stops_work_still_runs_after_the_persons_stop(live):
+    c, s = _session(live, "w81", [[{"tool": "job_stop", "input": {"job_id": "job_none"}}], ["ok"]], **_timed())
+    p = live.hub.project(live.proj)
+    c.post(f"/api/session/{s['id']}/interrupt", {"stop_subagents": True})
+    p.services["runner"].prompt(s["id"], "Job x costs more.", delivery="queue", synthetic=True, job_news=True)
+    assert autonomy.HELD not in str(_calls(c, s["id"])[0].get("error"))
+
+
+def test_a_timed_run_whose_goal_is_met_ends_then_with_its_report(live):
+    turns = [[{"tool": "plan_end", "input": {"reason": "0.91 on the test they named", "goal_met": True}}],
+             ["The goal is met."], ["Final report."], ["unused"]]
+    c, s = _session(live, "w82", turns, **_timed())
+    p = _started(live)
+    _run(c, s["id"], "reach 0.9")
+    assert _synthetic(c, s["id"]) == []  # not pushed on
+    assert autonomy.GOAL_MET in _calls(c, s["id"])[0]["output"]
+    _sweep(c, p, s["id"])
+    meta = p.session(s["id"])["metadata"]
+    assert meta["autonomous"] is False and meta["auto_until"] <= time.time() and "auto_reporting" not in meta
+    asked = _synthetic(c, s["id"])
+    assert len(asked) == 1 and "the goal is met" in asked[0] and "time is up" not in asked[0]
+    assert len(_cards(p, s["id"])) == 1
+    _sweep(c, p, s["id"])
+    assert len(_synthetic(c, s["id"])) == 1
+
+
+@pytest.mark.parametrize("met, said, ends", [(True, False, True), (False, True, False), (None, True, True),
+                                             (None, False, False)])
+def test_the_record_decides_whether_the_goal_is_met_where_it_measures_it(live, monkeypatch, met, said, ends):
+    check = None if met is None else {"rule": "acc ≥ 0.9", "have": 0.95 if met else 0.7, "want": 0.9, "eval": "e1", "met": met}
+    monkeypatch.setattr(autonomy, "target_check", lambda project, sid: check)
+    turns = [[{"tool": "plan_end", "input": {"reason": "done", **({"goal_met": True} if said else {})}}]] + [["ok"]] * 8
+    c, s = _session(live, f"w83{met}{said}", turns, **_timed())
+    p = _started(live)
+    _run(c, s["id"], "reach 0.9")
+    assert (worklist.ended(p, s["id"]) is not None) is ends and (_synthetic(c, s["id"]) == []) is ends
+    note = _calls(c, s["id"])[0]["output"]
+    assert ("not met by the record" in note) is (met is False)
+
+
+def test_the_reminder_says_when_the_record_has_the_goal_met(live, monkeypatch):
+    c, s = _session(live, "w84", [["ok"]], **_timed())
+    r = live.hub.project(live.proj).services["runner"]
+    assert "goal_met" not in r._keep_going(s["id"])
+    monkeypatch.setattr(autonomy, "target_check", lambda project, sid: {
+        "rule": "acc ≥ 0.9", "have": 0.95, "want": 0.9, "eval": "e1", "met": True})
+    assert "acc ≥ 0.9" in r._keep_going(s["id"]) and "goal_met" in r._keep_going(s["id"])
+
+
+def test_a_message_after_the_goal_is_met_goes_before_the_end(live):
+    turns = [[{"tool": "plan_end", "input": {"reason": "0.91", "goal_met": True}}], ["Met."]] + [["ok"]] * 12
+    c, s = _session(live, "w85", turns, **_timed())
+    p = _started(live)
+    _run(c, s["id"], "reach 0.9")
+    _run(c, s["id"], "now 0.95")
+    assert worklist.ended(p, s["id"]) is None
+    _sweep(c, p, s["id"])
+    assert p.session(s["id"])["metadata"]["autonomous"] is True
+
+
+def test_a_run_the_person_had_stopped_ends_at_its_time_without_a_report(live, monkeypatch):
+    c, p, sid, _, said = _engine(monkeypatch, live, "w86", **_timed())
+    _run(c, sid, "go")
+    c.post(f"/api/session/{sid}/interrupt", {"stop_subagents": True})
+    n = len(said)
+    _cut(c, p, sid)
+    meta = p.session(sid)["metadata"]
+    assert len(said) == n and meta["autonomous"] is False and "auto_reporting" not in meta
+    _run(c, sid, "go on")
+    assert len(said) == n + 1 and not _cards(p, sid)
+
+
+def _raising(monkeypatch, live, name, raises, during=None, **body):
+    """A chat whose engine raises in the turns ``raises`` (counted from 1), after ``during`` did its part."""
+    c, s = _session(live, name, [], **body)
+    p, ran = _started(live), []
+
+    async def run_turn(runner, turn, agent, ref):
+        ran.append(bool(p.session(s["id"])["metadata"].get("auto_reporting")))
+        turn.message_id = runner.store.create("message", {"session_id": s["id"], "role": "assistant", "agent": "train",
+                                                          "time": {"created": time.time()}})["id"]
+        n = len(ran)
+        if during:
+            await during(runner, n)
+        if n in raises:
+            raise RuntimeError("the engine died")
+        runner.store.update("message", turn.message_id, {"finish": "stop", "time": {"completed": time.time()}})
+
+    _agent_engine(monkeypatch, run_turn)
+    return c, p, s["id"], ran
+
+
+def test_an_engine_that_dies_during_the_final_report_is_asked_again_after_a_pause(live, monkeypatch):
+    c, p, sid, ran = _raising(monkeypatch, live, "w88", (2, 3), **_timed())
+    monkeypatch.setattr(p.services["runner"], "_nudge", lambda turn: False)
+    _run(c, sid, "go")
+    _cut(c, p, sid)
+    meta = p.session(sid)["metadata"]
+    assert ran == [False, True] and not _cards(p, sid)
+    assert meta["auto_reporting"] and meta["auto_report_tries"] == 1
+    _sweep(c, p, sid)
+    assert len(ran) == 2  # not at once
+    monkeypatch.setattr(autonomy, "TIMED_PAUSES", (0.0,) * 4)
+    for _ in range(3):
+        _sweep(c, p, sid)
+    assert ran == [False, True, True, True] and len(_cards(p, sid)) == 1
+    assert not {"auto_reporting", "auto_report_tries"} & set(p.session(sid)["metadata"])
+    replies = [m["finish"] for m in p.store.find("message", session_id=sid) if m["role"] == "assistant"]
+    assert replies == ["stop", "error", "error", "stop"]
+
+
+@pytest.mark.parametrize("raises, turns", [((1,), 2), ((1, 2), 2)])
+def test_news_an_engine_died_on_is_told_without_the_person_when_nothing_else_wakes_the_chat(live, monkeypatch, raises, turns):
+    """In a chat with no time limit, news handed over with a call waited until the person wrote."""
+    async def during(runner, n):
+        if n == 1:
+            runner.prompt(sid, "Job x succeeded.", delivery="queue", synthetic=True, job_news=True, in_call=True)
+            assert "Job x succeeded." in (await runner.external_tool_call(sid, "shell", {"command": "echo hi"}, "c1")).output
+
+    c, p, sid, ran = _raising(monkeypatch, live, f"w89{turns}{len(raises)}", raises, during)
+    _run(c, sid, "go")
+    assert len(ran) == turns and not p.services["runner"]._pending(sid)  # and never again and again
+    assert _synthetic(c, sid) == ["Job x succeeded."]
+
+
+def test_an_engine_that_is_gone_leaves_the_turn_before_it_as_it_was(live, monkeypatch):
+    from opentrain.kernel import engines
+
+    async def during(runner, n):
+        runner.prompt(sid, "Job x succeeded.", delivery="queue", synthetic=True, job_news=True)
+
+        def gone(ref):
+            raise ValueError("this engine is not installed")
+
+        monkeypatch.setattr(engines, "get", gone)
+
+    c, p, sid, ran = _raising(monkeypatch, live, "w90", (), during)
+    _run(c, sid, "go")
+    replies = [m for m in p.store.find("message", session_id=sid) if m["role"] == "assistant"]
+    assert [(m["finish"], m.get("agent")) for m in replies] == [("stop", "train"), ("error", "system")]

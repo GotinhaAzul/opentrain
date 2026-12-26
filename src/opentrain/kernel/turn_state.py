@@ -38,9 +38,9 @@ def turn_state(project: Any, sid: str) -> str:
     try:
         from opentrain.kernel import autonomy
 
-        # a job's result came after their Stop; only a run with a time limit is held by it
-        if (project.session(sid).get("metadata") or {}).get("auto_held") and autonomy.timed(project, sid):
-            parts.append("the person stopped this run: it is held until they write")
+        # a job's result came after their Stop
+        if (project.session(sid).get("metadata") or {}).get("auto_held") and autonomy.is_on(project, sid):
+            parts.append("the person stopped this run: it is held until they write, and nothing new starts")
     except KeyError:
         pass
     try:
