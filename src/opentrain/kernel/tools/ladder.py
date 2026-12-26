@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, fields
@@ -24,6 +25,8 @@ from typing import Any
 from opentrain.kernel.jobs import TERMINAL, UNDER, JobCancelled, JobContext
 from opentrain.kernel.tool import Tool, ToolContext, ToolError, ToolResult, schema
 
+WAITS = "waiting: you stopped this run; it goes on when you write or turn autonomous mode on"
+"""What a job that starts others says while it waits (``_Climb.clear``)."""
 POLL = 1.0
 """Seconds between looks at a running rung's job."""
 
@@ -226,6 +229,9 @@ class _Climb:
         self.jobs = ctx.project.services["jobs"]
         self.rows: list[dict[str, Any]] = []
         self.job: JobContext | None = None
+        self.waited = 0.0
+        self.approved = time.time()  # only a Stop after this holds it
+        self.gate = threading.Lock()
 
     # ------------------------------------------------------------------ running rungs
 
@@ -234,8 +240,35 @@ class _Climb:
         return round(sum(float(j.get("cost_usd") or 0.0) for j in self.ctx.project.store.find("job")
                          if lid and j.get("under") == lid), 4)
 
+    def clear(self) -> None:
+        """Before each job this one starts: while the person has the run stopped, wait. What was measured so far is
+        kept and the climb goes on from here once they write or turn autonomous mode on."""
+        from opentrain.kernel import autonomy
+
+        with self.gate:  # the prompt rungs start together: one waits, and the others behind it
+            t0, detail = time.time(), None
+            while autonomy.stopped(self.ctx.project, self.ctx.session_id, self.approved):
+                if self.job.cancel_event.is_set():
+                    raise JobCancelled()
+                if detail is None:
+                    detail = self.jobs.get(self.job.job_id).get("detail") or ""
+                    self.job.progress(detail=WAITS)
+                self.jobs.moved[self.job.job_id] = time.time()  # waiting is not a job gone quiet
+                time.sleep(POLL)
+            if detail is not None:
+                self.waited += time.time() - t0
+                self.job.progress(detail=detail)
+
+    def eval(self, name: str, model: str, **kw: Any) -> str:
+        """Start an eval of ``model`` (``clear`` first); its job's id."""
+        from opentrain.kernel.tools.data import dataset_eval
+
+        self.clear()
+        return dataset_eval(self.ctx, name, model, **kw).metadata["job_id"]
+
     def call(self, make: Any) -> Any:
-        """Run a rung's async operation on the server's loop, its jobs marked as the ladder's."""
+        """Run a rung's async operation on the server's loop, its jobs marked as the ladder's (``clear`` first)."""
+        self.clear()
         lid = self.job.job_id
 
         async def go() -> Any:
@@ -262,7 +295,7 @@ class _Climb:
         from opentrain.evals.datasets import get
         from opentrain.kernel.tools import data as D
 
-        t0, ids = time.time(), []
+        t0, ids = time.time() - self.waited, []
         row: dict[str, Any] = {"rung": rung}
         try:
             if rung == "base":
@@ -286,7 +319,7 @@ class _Climb:
                 if not v:
                     raise RuntimeError(f"job {ids[-1]} ended without a version")
             row["version"] = v
-            ids.append(D.dataset_eval(self.ctx, self.name, v, split="train", ids=self.dev).metadata["job_id"])
+            ids.append(self.eval(self.name, v, split="train", ids=self.dev))
             rec = get(self.ctx.project.state, self.wait(ids[-1])["result"]["eval"])
             row["scores"] = {r["id"]: r["score"] for r in rec["rows"] if r.get("score") is not None}
             if not row["scores"]:
@@ -299,7 +332,7 @@ class _Climb:
             row["error"] = str(exc)[:400]
         row["jobs"] = ids
         row["cost_usd"] = round(sum(float(self.jobs.get(i).get("cost_usd") or 0.0) for i in ids), 4)
-        row["minutes"] = round((time.time() - t0) / 60, 1)
+        row["minutes"] = round((time.time() - self.waited - t0) / 60, 1)
         return row
 
     def custom(self, ids: list[str], row: dict[str, Any]) -> str:
@@ -375,6 +408,7 @@ class _Climb:
     # ------------------------------------------------------------------ the climb
 
     def run(self, job: JobContext) -> dict[str, Any]:
+        from opentrain.kernel import autonomy
         from opentrain.recipes import ladder as L
 
         self.job = job
@@ -407,8 +441,11 @@ class _Climb:
         for i, rung in enumerate([] if stopped else training):
             if to_design and rung != self.designed:
                 continue
-            self.report(f"{', '.join(r['rung'] for r in self.rows if r.get('version'))} scored; starting {rung}"
-                        if i == 0 else f"starting {rung}")
+            starts = (f"{rung} waits, since the person stopped this run: it starts when they write or turn autonomous "
+                      "mode on" if autonomy.stopped(self.ctx.project, self.ctx.session_id, self.approved)
+                      else f"starting {rung}")
+            self.report(f"{', '.join(r['rung'] for r in self.rows if r.get('version'))} scored; {starts}"
+                        if i == 0 else starts)
             job.progress((i + 1) / (len(training) + 1), f"{rung} on {self.name}")
             row = self.rung(rung)
             self.rows.append(row)
@@ -448,7 +485,7 @@ class _Climb:
             return self.practice(version)
         targets = [version] + ([self.pm] if latest(state, self.name, self.pm) is None else [])
         try:
-            ids = [D.dataset_eval(self.ctx, self.name, t).metadata["job_id"] for t in targets]
+            ids = [self.eval(self.name, t) for t in targets]
             for i in ids:
                 self.wait(i)
         except (RuntimeError, ToolError) as exc:
@@ -460,7 +497,6 @@ class _Climb:
     def practice(self, version: str) -> dict[str, Any]:
         """The winner and the base on the frozen test's practice slice (the base only if not screened there yet)."""
         from opentrain.evals.frozen import _evals
-        from opentrain.kernel.tools import data as D
 
         state = self.ctx.project.state
 
@@ -471,7 +507,7 @@ class _Climb:
         targets = [version] + ([self.pm] if newest(self.pm) is None else [])
         try:
             for t in targets:
-                self.wait(D.dataset_eval(self.ctx, self.name, t, split="practice").metadata["job_id"])
+                self.wait(self.eval(self.name, t, split="practice"))
         except (RuntimeError, ToolError) as exc:
             return {"error": str(exc)[:400], "practice": True}
         c, b = newest(version), newest(self.pm)

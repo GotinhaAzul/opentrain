@@ -235,7 +235,7 @@ function AutoPill({ state, setOn, setMinutes }: {
     time = !minutes ? "∞" : running ? short(left!) : short(minutes);
     if (running && left! <= WARN_MINUTES) cls += " warn";
   }
-  const title = reporting ? "Time is up: the work is stopped and the report is being written"
+  const title = reporting ? "The run is over: the work is stopped and the report is being written"
     : cut && !on ? "Autoresearch finished: the report is in the chat. Click to start another run."
     : on ? (ends ? (running ? `Autoresearch until ${clock(ends)}.` : `Autoresearch for ${short(minutes!)} from the next message.`) + ` Click to change the time or turn it off.` : "Autoresearch until the work is done. Click to change.")
     : "Autoresearch: it works on its own for as long as you say";
@@ -486,7 +486,7 @@ export function Composer({ onSend, model, setModel, effort, setEffort, redirect,
           <div className="send-actions">
           <ModelPicker variant="quiet" named value={model} onChange={setModel} models={models} fallback={defaultModel} title="The model the agent runs on"
             effort={effort} onEffort={setEffort} />
-          {onStop && <button type="button" className="btn sm ghost" onClick={onStop} title="Stop the current turn">Stop</button>}
+          {onStop && <button type="button" className="btn sm ghost" onClick={onStop} title="Stop the agent">Stop</button>}
           {redirect && !empty && <button type="button" className="btn sm ghost" onClick={() => submitText(text, true, true)} disabled={sending || uploading}
             title="Stop the running command, then send this (⌘ or Ctrl + Enter)">Stop &amp; send</button>}
           <button type="button" className="btn primary sm" onClick={() => submitText(text)} disabled={empty || sending || uploading}

@@ -581,3 +581,26 @@ def test_the_brief_and_data_measure_count_the_files_a_step_trains_on(tmp_path):
     p.store.update("plan", plan._record(p, "ses_a")["id"],
                    {"review": {"state": "running", "session_id": "ses_rev", "files": ["work/train_lora.jsonl"]}})
     assert data_measure(ctx)["files"][0]["rows"] == 5
+
+
+@pytest.mark.parametrize("minutes", [60, None])
+def test_a_plan_set_after_the_persons_stop_is_not_approved_and_starts_no_review(live, minutes):
+    """After Stop a job's news woke the agent, whose new plan was approved and started a reviewer that spends."""
+    from opentrain.kernel import autonomy
+
+    ScriptedProvider.register("main", [[{"tool": "plan_set", "input": {"recipe": "sft", "steps": TRAIN}}]]
+                              + [["Planned."]] * 9)
+    ScriptedProvider.register("held", [["No verdict."]] * 4)
+    c, s, project = _setup(live, "held")
+    sid, runner = s["id"], project.services["runner"]
+    project.store.update("session", sid, {"metadata": {"autonomous": True, "auto_minutes": minutes}})
+    runner.hold(sid)
+    runner.prompt(sid, "Job x succeeded.", delivery="queue", synthetic=True, job_news=True)
+    c.post(f"/api/session/{sid}/wait", {"timeout": 30})
+    said = _tools(c, sid)[0]["output"]
+    assert _reviewers(project, sid) == [] and project.store.find("job") == []
+    assert not plan._record(project, sid).get("approved")
+    assert autonomy.HELD_PLAN in said and "run its first step now" not in said
+    c.post(f"/api/session/{sid}/prompt", {"text": "go on"})
+    c.post(f"/api/session/{sid}/wait", {"timeout": 30})
+    assert plan.require(project, sid, "eval") and plan._record(project, sid).get("approved")  # nothing is lost

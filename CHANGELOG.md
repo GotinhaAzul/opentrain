@@ -31,6 +31,39 @@ says so here.
   towards a reply, so the old limit of 32,000 could cut one off before it said anything.
 - By keyboard: Enter on the model moves to the levels, up and down choose, Enter picks, left goes back.
 
+### The agent sees what its jobs print, save and report while it can still act on it
+- A Modal job's log is followed for as long as the job runs. Before, it was read once, seconds after the start, so
+  metrics, progress and errors of a long job never showed until it ended. A stream that drops is opened again, no line
+  is read twice, and the last lines (how it ended) are read before the log is closed. The first seconds, which the
+  launch shows too, are counted once.
+- A Modal call that has not returned reads as running. Modal says so with Python's own `TimeoutError`, which was read as
+  "unknown", so only the app list kept a running job from looking lost.
+- News of a job (it ended, runs late, costs more, went quiet) comes with the result of the agent's next call instead of
+  waiting for its turn to end. Nothing running is cut short. `jobs wait` works inside a turn and returns as soon as
+  there is news or you write; a sleeping shell held both back.
+- `jobs status` and every such alert say what the job has saved so far: files in its output folder, their size and when
+  they last changed (read from the volume for a job on Modal). A paid job with nothing there after 20 minutes is said
+  once, to you and the agent; it is never stopped for it. An attached `modal run` says at launch that its app ends, and
+  what it has not saved is lost, when this machine's connection drops.
+- One plan step can hold several jobs at once: naming a step whose job still runs adds another beside it instead of
+  being refused, and their cost counts together against the step. The same call sent twice still starts one job.
+  Once together they pass the amount you approved for the step, you and the agent are told. It never asks again and
+  never stops a job for it.
+
+### Stop holds an autonomous run, and a met goal ends it
+- After Stop, the news of a job that ends still reaches the agent, but nothing new starts (no job, no subagent, no change
+  to what is live) until you write or turn the mode on again. Before, autonomous mode went on approving paid jobs.
+  A plan set meanwhile waits unapproved and starts no data review, and a ladder waits before its next rung, keeping what
+  it has measured. A ladder you approve after the Stop, with the mode off, runs. Stop in a subagent's chat holds the
+  whole run, and writing there lifts it.
+- Stop is there for as long as a run with a time limit is on, also while it rests between two turns.
+- A run with a time limit ends when its goal is met: the agent says so with `plan end` and `goal_met`. What still runs is
+  stopped and the final report is written then. Where the record reads the plan's target otherwise, the agent is told,
+  and its word stands. A message from you before the end, or a new job the agent starts, keeps the run going.
+- When the time is up, a run you had stopped ends without a turn for a report.
+- Job news that arrives during a call left running is told once. News an engine died on is told again by itself, also
+  in a chat with no time limit.
+
 ### Turning autonomous mode on is the go-ahead, and a busy agent hears it
 - Turning autonomous mode on now tells the agent it is the person's go-ahead for paid steps, also where they earlier
   asked it to wait for their OK ("no GPU runs without my approval"). Limits they set (a spend cap, how many GPUs at

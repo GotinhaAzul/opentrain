@@ -476,7 +476,7 @@ async def _subagent(ctx: ToolContext, agent: str, prompt: str, description: str 
         raise asyncio.CancelledError()
     child = _child(ctx, agent, prompt, description, session_id)
     ctx.progress(session_id=child["id"], agent=agent)
-    item = runner.prompt(child["id"], prompt)
+    item = runner.prompt(child["id"], prompt, by_agent=True)
     await asyncio.sleep(0)
     try:
         await runner.wait_idle(child["id"])
@@ -561,7 +561,7 @@ def _follow(ctx: ToolContext, child: dict[str, Any], agent: str, description: st
     project.store.update("job", job["id"], {"subagent_session": sid})
 
     def send(text: str) -> None:
-        sent["item"] = runner.prompt(sid, text)
+        sent["item"] = runner.prompt(sid, text, by_agent=True)
         ready.set()
 
     return job, send
@@ -589,7 +589,7 @@ async def _subagent_tool(ctx: ToolContext, agent: str, prompt: str, description:
     if session_id and runner.busy(sid):  # still working: the follow-up reaches it at its next step
         jobs = ctx.project.services["jobs"].list(ctx.session_id, active=True)
         if any(j.get("subagent_session") == sid for j in jobs):
-            runner.prompt(sid, prompt)
+            runner.prompt(sid, prompt, by_agent=True)
             return ToolResult(f"Sent to subagent {sid}, which is still working: it reads this at its next step. Its "
                               "report reaches you when it ends.", title=description or agent,
                               metadata={"session_id": sid, "agent": agent})
