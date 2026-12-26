@@ -87,6 +87,26 @@ def test_search_finds_titles_and_what_was_said_in_every_project(live, tmp_path):
     assert [r["title"] for r in _query(c, "/api/chats", root=str(b.directory))["chats"]] == ["Something else"]
 
 
+def test_listing_all_chats_of_another_project_only_reads_it(live, tmp_path):
+    """"N more" sent the other project's folder with its request, and the server opened it for that: the jobs it had
+    running were marked failed and its MCP servers started."""
+    b = _project(tmp_path / "work" / "b")
+    s = b.create_session(title="Long run")["id"]
+    job = b.store.create("job", {"session_id": s, "kind": "eval", "title": "Score", "state": "running"})["id"]
+    b.store.close()
+    project_json = (b.state / "project.json").read_text()
+    c = live.client(live.proj)
+    c.get("/api/session")
+    there = live.client(b.directory)  # as the sidebar asks: with that project's folder
+    assert [r["title"] for r in _query(there, "/api/chats", root=str(b.directory))["chats"]] == ["Long run"]
+    assert [r["title"] for r in _query(there, "/api/chats", q="long")["chats"]] == ["Long run"]
+    assert str(b.state) not in live.hub.by_state
+    assert (b.state / "project.json").read_text() == project_json  # not moved up as the one used last
+    again = Project(b.directory)
+    assert again.store.get("job", job)["state"] == "running"
+    again.store.close()
+
+
 def test_opening_a_project_never_moves_it_and_the_person_can(live, tmp_path):
     a, b = _project(tmp_path / "work" / "a"), _project(tmp_path / "work" / "b")
     for p in (a, b):

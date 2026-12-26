@@ -102,3 +102,38 @@ print(json.dumps({{"type": "result", "subtype": "success", "usage": {{"input_tok
         c.post(f"/api/session/{s['id']}/wait", {"timeout": 20})
     first, second = (json.loads(line) for line in seen.read_text().splitlines())
     assert first[first.index("--effort") + 1] == "low" and "--effort" not in second
+
+
+@pytest.mark.parametrize("ref, effort, most", [
+    ("anthropic/claude-opus-5-6", "", 32_000), ("anthropic/claude-opus-5-6", "high", 32_000),
+    ("anthropic/claude-opus-5-6", "xhigh", 128_000), ("anthropic/claude-opus-5-6", "max", 128_000),
+    ("openai/gpt-6.1", "high", 32_000), ("openai/gpt-6.1", "max", 32_000)])  # it does not take max: its own default
+def test_a_reply_at_the_highest_levels_may_use_all_the_model_can_write(live, monkeypatch, ref, effort, most):
+    """Thinking counts towards the limit, so 32,000 could end a reply at max before it said anything."""
+    from opentrain.kernel import engines
+    from opentrain.kernel.engines.scripted import ScriptedProvider
+
+    asked = []
+
+    class Seen(ScriptedProvider):
+        async def stream(self, req):
+            asked.append((req.max_tokens, req.reasoning))
+            async for e in super().stream(req):
+                yield e
+
+    provider = Seen("seen", [["done"]])
+    monkeypatch.setattr(engines, "get", lambda *_a, **_k: provider)
+    c = live.client(live.proj)
+    s = c.post("/api/session", {"model": ref, "agent": "train", "effort": effort})
+    c.post(f"/api/session/{s['id']}/prompt", {"text": "hi"})
+    c.post(f"/api/session/{s['id']}/wait", {"timeout": 20})
+    assert asked[0] == (most, effort_for({"effort": effort}, ref))
+
+
+def test_a_chat_started_by_another_thinks_as_hard_as_that_one(live):
+    p = live.hub.project(live.proj)
+    chat = p.create_session(title="chat", effort="max")["id"]
+    assert p.create_session(title="helper", parent_id=chat)["effort"] == "max"
+    assert p.create_session(title="helper", parent_id=chat, effort="low")["effort"] == "low"
+    assert "effort" not in p.create_session(title="helper", parent_id=p.create_session(title="plain")["id"])
+    assert "effort" not in p.create_session(title="another chat")

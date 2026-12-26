@@ -14,6 +14,8 @@ says so here.
 - Search (⌘K or Ctrl K) finds any chat of any project by its title or by what was said in it.
 - Models, Datasets, Experiments, Tasks, Recipes, Jobs and Artifacts are one section, Library, that folds away.
 - Drag a project, or use its menu, to move or hide it. Two folders with one name say where they are. "not git" is gone.
+- Listing all chats of another project ("N more") only reads it. Its running jobs are not marked failed and its MCP
+  servers do not start.
 - Fixed: a tab opened on a git worktree got no live updates.
 
 ### Pick how hard a model thinks, and see how much it holds
@@ -24,6 +26,9 @@ says so here.
 - The level is saved on the chat and sent for real: `--effort` to Claude Code, `model_reasoning_effort` to Codex,
   `output_config.effort` to the Anthropic API, `reasoning_effort` to OpenAI-style APIs. A level picked for one model
   is not sent to another that does not take it. Codex's levels and default are read from its own model list.
+- A subagent or a data review started from a chat thinks at that chat's level.
+- At `xhigh` and `max` on the Anthropic API a reply may use all the model can write (128,000 tokens). Thinking counts
+  towards a reply, so the old limit of 32,000 could cut one off before it said anything.
 - By keyboard: Enter on the model moves to the levels, up and down choose, Enter picks, left goes back.
 
 ### Turning autonomous mode on is the go-ahead, and a busy agent hears it
@@ -115,6 +120,9 @@ says so here.
 - Everything a job prints on `OPENTRAIN_METRIC` lines is kept, text and file paths too, not only its numbers.
 - The agent sees its graphs: once the first rows are in, again after the provider runs the job again, and at the end, with
   a picture and what they show as facts (a field never printed, every value 0, a line whose steps went back).
+- A graph that cannot be drawn never stops the job. The job starts and its result says what was not drawn and why.
+- After the provider runs a job again, sums, averages and counts take the latest start only, and the graph says so.
+- Redrawing a graph reads only the rows printed since the last time, so a long run stays fast to watch.
 - `jobs charts` shows the agent that picture at any time and redraws the graphs, running or ended, from every row already
   printed. A rerun's graph can take in the failed run's rows. Its old arguments (`live`, `metrics`, `why`, `x`) are gone.
 - A line never joins two loops, two starts or two jobs. A loop that counts again (the next model) no longer leaves the job

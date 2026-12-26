@@ -85,6 +85,16 @@ def effort_for(session: dict[str, Any], ref: str) -> str:
     return picked if picked in model_info(ref).efforts else ""
 
 
+REPLY_TOKENS = 32_000
+
+
+def reply_tokens(model: Model, effort: str) -> int:
+    """The most one reply may write. Thinking counts towards it, so at the two highest levels a reply may use all the
+    model can write (128,000 for Claude): at 32,000 it could be cut before it says or does anything. Never more than
+    the model's own limit, which an API refuses."""
+    return model.output if effort in ("xhigh", "max") else min(model.output, REPLY_TOKENS)
+
+
 # Cheap tool-calling model: the one a Fireworks key uses when nothing else is connected.
 FIREWORKS_AGENT = "fireworks/accounts/fireworks/models/deepseek-v4p1-flash-1214"
 

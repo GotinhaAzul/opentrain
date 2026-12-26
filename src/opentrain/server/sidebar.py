@@ -20,7 +20,7 @@ from aiohttp import web
 
 from opentrain.kernel import home
 from opentrain.kernel.project import Project
-from opentrain.server.app import HUB, ApiError, Hub, body_of, ok, project_of
+from opentrain.server.app import HUB, ApiError, body_of, folder_of, ok, project_of
 
 routes = web.RouteTableDef()
 
@@ -155,17 +155,18 @@ def chats(state: Path, opened: Project | None, *, limit: int | None = home.RECEN
 # ------------------------------------------------------------------ routes
 
 
-def _projects(hub: Hub, here: Project) -> list[dict[str, Any]]:
-    """Every project worth listing: its folder is there, and it was chatted in or set up."""
+def _projects(here: Path, folder: Path) -> list[dict[str, Any]]:
+    """Every project worth listing: its folder is there, and it was chatted in or set up. ``here`` and ``folder`` are
+    the state and the folder of the one the request is for."""
     out = []
     for pj in home.projects():
-        root, current = pj.get("root") or "", pj["state"] == str(here.state)
+        root, current = pj.get("root") or "", pj["state"] == str(here)
         if not current and not Path(root or "/nonexistent").is_dir():
             continue  # its folder is gone (deleted, moved, a test's temporary folder): nothing to open there
         out.append({"name": pj.get("name") or Path(root).name, "root": root, "state": pj["state"],
                     "created": pj.get("created") or 0, "current": current})
     if not any(p["current"] for p in out):  # opened just now: project.json may not be listed yet
-        out.insert(0, {"name": here.name, "root": str(here.directory), "state": str(here.state), "created": 0,
+        out.insert(0, {"name": folder.name, "root": str(folder), "state": str(here), "created": 0,
                        "current": True})
     return out
 
@@ -178,7 +179,7 @@ async def projects_list(request: web.Request):
 
     def build() -> dict[str, Any]:
         out = []
-        for pj in _projects(hub, here):
+        for pj in _projects(here.state, here.directory):
             state = pj.pop("state")
             n, recent = chats(Path(state), hub.by_state.get(state))
             if not n and not pj["current"] and not (Path(pj["root"]) / "Trainfile").is_file():
@@ -193,15 +194,18 @@ async def projects_list(request: web.Request):
 
 @routes.get("/api/chats")
 async def chats_list(request: web.Request):
-    """Chats beyond the newest few: all of one project's (``root``), or every project's that says ``q``."""
-    hub, here = request.app[HUB], project_of(request)
+    """Chats beyond the newest few: all of one project's (``root``), or every project's that says ``q``. The
+    sidebar asks this about a project the tab is not on, so the folder the request names is only read: opening it would
+    mark its running jobs failed, start its MCP servers and move it up as the one used last."""
+    hub, folder = request.app[HUB], Path(folder_of(request))
     root, q = request.query.get("root"), (request.query.get("q") or "").strip()
     if not root and not q:
         raise ApiError(400, "name a project (root) or what to look for (q)")
 
     def read() -> list[dict[str, Any]]:
-        out = []
-        for pj in _projects(hub, here):
+        out, opened = [], hub.projects.get(str(folder))
+        here = opened.state if opened else home.project_state(folder, create=False)
+        for pj in _projects(here, opened.directory if opened else folder):
             if root and pj["root"] != root:
                 continue
             _, rows = chats(Path(pj["state"]), hub.by_state.get(pj["state"]), limit=None if root else 20, find=q)
