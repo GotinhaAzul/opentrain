@@ -609,7 +609,11 @@ def _file(view: dict[str, Any], row: dict[str, Any]) -> list[str] | None:
 
 KEPT_MAX = 64
 _KEPT: OrderedDict[Any, Any] = OrderedDict()
-"""The latest graphs drawn, each [its lock, the rows it was drawn from, the graph]; the least lately seen goes first."""
+"""The latest graphs drawn, each [its lock, the rows it was drawn from, the graph, when, how long it took]; the least
+lately seen goes first."""
+SPARE = 4
+"""A running job's graph is drawn again at most once per this many times its last drawing took: at most a fifth of
+the time goes to drawing a big job that keeps printing. One that ended is drawn on its last rows at once."""
 _KEPT_LOCK = threading.Lock()
 
 
@@ -624,18 +628,21 @@ def draw(project: Any, job: dict[str, Any], view: dict[str, Any], flats: dict[An
     folder, flats = Path(project.state) / "jobs", {} if flats is None else flats
     key = (str(folder), job["id"], json.dumps(view, sort_keys=True, default=str))
     with _KEPT_LOCK:
-        kept = _KEPT[key] = _KEPT.pop(key, None) or [threading.Lock(), None, None]
+        kept = _KEPT[key] = _KEPT.pop(key, None) or [threading.Lock(), None, None, 0.0, 0.0]
         while len(_KEPT) > KEPT_MAX:
             _KEPT.popitem(last=False)
     with kept[0]:
         jobs = [(jid, name, rowlog.of_job(folder, j)) for jid, (name, j) in joined.items()]
         of = [(jid, name, len(rows), rows[-1:]) for jid, name, rows in jobs]
-        if kept[1] != of:
+        ended = job.get("state") in ("succeeded", "failed", "cancelled")
+        if kept[1] != of and (kept[2] is None or ended or time.time() - kept[3] >= SPARE * kept[4]):
+            began = time.time()
             for jid, name, rows in jobs:
                 if (jid, name, len(rows)) not in flats:
                     flats[jid, name, len(rows)] = _flat(jid, name, rows)
             printed = list(dict.fromkeys(k for r in jobs[-1][2] for k in r["f"]))
-            kept[1:] = of, _drawing(view, {jid: flats[jid, name, len(rows)] for jid, name, rows in jobs}, printed)
+            kept[1:3] = of, _drawing(view, {jid: flats[jid, name, len(rows)] for jid, name, rows in jobs}, printed)
+            kept[3:] = time.time(), time.time() - began
         got = dict(kept[2])
     if (file := got.pop("file")) is not None:
         from opentrain.kernel.job_files import trouble

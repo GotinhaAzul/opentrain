@@ -710,6 +710,7 @@ def _grow(env, jid, a, b, start=1):
 
 def test_a_graph_is_drawn_once_for_all_who_look_until_a_row_comes(env, monkeypatch):
     """Every viewer asks every 4 s: with 400,000 rows each ask took seconds, also when no row had come."""
+    monkeypatch.setattr(views, "SPARE", 0)
     jid, _ = _printed(env, [])
     _grow(env, jid, 0, 3000)
     read, number = [], views.number
@@ -724,7 +725,8 @@ def test_a_graph_is_drawn_once_for_all_who_look_until_a_row_comes(env, monkeypat
     assert seen[0][1]["n"] == 3002 and all(s == seen[0] for s in seen) and once < len(read) < 2 * once
 
 
-def test_graphs_drawn_as_rows_come_are_the_ones_drawn_at_once(env):
+def test_graphs_drawn_as_rows_come_are_the_ones_drawn_at_once(env, monkeypatch):
+    monkeypatch.setattr(views, "SPARE", 0)
     jid, _ = _printed(env, [])
     at = 0
     for n, start in ((1, 1), (50, 1), (900, 1), (3, 2), (400, 2)):  # the provider runs it again on the way
@@ -737,6 +739,24 @@ def test_graphs_drawn_as_rows_come_are_the_ones_drawn_at_once(env):
     as_they_came = _drawn(env, jid, *FOUR)
     views._KEPT.clear()
     assert as_they_came == _drawn(env, jid, *FOUR) and as_they_came[0]["x"]["cats"]
+
+
+def test_a_big_running_job_is_drawn_again_only_after_a_rest_and_an_ended_one_at_once(env, monkeypatch):
+    """Each new row drew a running job again: 12 s for seven graphs of 400,000 rows, asked for every 4 s."""
+    jid, _ = _printed(env, [])
+    _grow(env, jid, 0, 3000)
+    now = [1000.0]
+    monkeypatch.setattr(views.time, "time", lambda: now[0])
+    first = _drawn(env, jid, *FOUR)
+    for kept in views._KEPT.values():
+        kept[4] = 3.0  # each drawing took 3 s
+    _grow(env, jid, 3000, 3010)
+    assert _drawn(env, jid, *FOUR) == first  # within 4 x 3 s: the graphs drawn are kept
+    now[0] += 12
+    assert _drawn(env, jid, *FOUR)[1]["n"] == 3010
+    _grow(env, jid, 3010, 3020)
+    env.jobs.store.update("job", jid, {"state": "succeeded"})
+    assert _drawn(env, jid, *FOUR)[1]["n"] == 3020  # it ended: its last rows at once
 
 
 def _held(dropped, seen):
