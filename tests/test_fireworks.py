@@ -95,6 +95,8 @@ def fake_sdk(calls: list):
             return Future(types.SimpleNamespace(path=f"acct/run-1/{name}"))
 
     class Service:
+        training_session_name = "accounts/me/trainingSessions/ts-1"
+
         def __init__(self, api_key, base_url):
             calls.append(("service", base_url))
 
@@ -125,6 +127,7 @@ def sdk(monkeypatch):
     monkeypatch.setitem(sys.modules, "fireworks.training", training)
     monkeypatch.setitem(sys.modules, "fireworks.training.sdk", mod)
     monkeypatch.setattr(fireworks_worker, "Chat", CharChat)
+    monkeypatch.setattr(fireworks_worker, "promote", lambda jid, session, name, fid: "accounts/me/models/kept")
     monkeypatch.setenv("FIREWORKS_API_KEY", "fw-test")
     return calls
 
@@ -460,3 +463,89 @@ def test_a_fireworks_key_is_enough_to_run_the_agent(monkeypatch):
     got = providers.get(providers.FIREWORKS_AGENT)
     assert got.id == "fireworks" and got.api_key == "fw-test-key"
     assert got.base_url == "https://api.fireworks.ai/inference/v1"
+
+
+# ---------------------------------------------------------------- keeping and downloading the weights
+
+SESSION = "accounts/me/trainingSessions/ts-1"
+
+
+def trained(state, sdk, data, monkeypatch, fail=False):
+    """A finished run and its version; ``fail``: Fireworks refused to promote it."""
+    from opentrain.evals.registry import Registry
+
+    if fail:
+        monkeypatch.setattr(fireworks_worker, "promote", lambda *a: (_ for _ in ()).throw(RuntimeError("HTTP 503")))
+    store = JobStore(state)
+    job = new_job(store, TrainSpec(base_model="glm-5p3-flash", data=data, epochs=1), "glm-5p3-flash", "free")
+    fireworks_worker.run(store, store.load(job["job_id"]))
+    job = store.load(job["job_id"])
+    assert job["state"] == "succeeded"
+    v = Registry(state).add(run_id=None, base_model="zai-org/GLM-5.3-Flash", backend="fireworks",
+                            checkpoint=job["checkpoint"], serving={})
+    return store, job, v
+
+
+def tensors(*names):
+    head = json.dumps({n: {} for n in names}).encode()
+    return len(head).to_bytes(8, "little") + head
+
+
+def fake_files(monkeypatch, files):
+    import io
+
+    def urlopen(url, timeout=None):
+        assert isinstance(url, str), "a signed link is asked without the key"
+        return io.BytesIO(files[url])
+
+    monkeypatch.setattr(fireworks.urllib.request, "urlopen", urlopen)
+
+
+def test_a_snapshot_that_was_not_promoted_is_promoted_when_exported(tmp_path, data, sdk, monkeypatch):
+    from opentrain.data.export import export_weights
+    from opentrain.serve import local
+
+    store, job, v = trained(tmp_path, sdk, data, monkeypatch, fail=True)
+    assert "fireworks_output_model" not in job and job["fireworks_session"] == SESSION
+    snap, asked = job["fireworks_snapshot"], []
+
+    def api(path, body=None, timeout=0):
+        asked.append((path, body))
+        if "/checkpoints?" in path:
+            row = lambda n, at, ok=True: {"name": f"{SESSION}/checkpoints/run-1-{n}-ab", "promotable": ok,  # noqa: E731
+                                          "createTime": at}
+            return {"trainingSessionCheckpoints": [row(snap, "1"), row(snap, "0", False), row("s1-other", "2")]}
+        if path.endswith(":promote"):
+            return {"model": {}}
+        return {"filenameToSignedUrls": {"adapter_config.json": "https://s/c", "adapter_model.safetensors": "https://s/w"}}
+
+    monkeypatch.setattr(fireworks, "_api", api)
+    fake_files(monkeypatch, {"https://s/c": b"{}", "https://s/w": tensors("layers.3.moe.experts.w1.lora_A.weight")})
+    out = export_weights(tmp_path, v.version, tmp_path / "out")
+    model = store.load(job["job_id"])["fireworks_output_model"]
+    assert model.startswith("accounts/me/models/opentrain-") and len(model.rsplit("/", 1)[-1]) <= 63
+    assert asked[1] == (f"{SESSION}/checkpoints/run-1-{snap}-ab:promote",
+                        {"output_model": model, "base_model": "accounts/fireworks/models/glm-5p3-flash"})
+    assert out["layout"] == "shared-outer" and "PeftModel" not in out["load"]
+    with pytest.raises(local.LocalError, match="shared-outer"):  # PEFT would drop the experts silently
+        local.merged(tmp_path, v.version)
+
+
+def test_a_refused_download_says_whom_to_ask(tmp_path, data, sdk, monkeypatch):
+    from opentrain.data.export import export_weights
+
+    _, _, v = trained(tmp_path, sdk, data, monkeypatch)
+
+    def refuse(*a, **k):
+        raise fireworks.FireworksError("HTTP 403: not allowed")
+
+    monkeypatch.setattr(fireworks, "_api", refuse)
+    with pytest.raises(ValueError, match="accounts/me/models/kept.*HTTP 403.*support@fireworks.ai"):
+        export_weights(tmp_path, v.version, tmp_path / "out")
+
+
+def test_a_download_stays_in_its_folder(tmp_path, data, sdk, monkeypatch):
+    store, job, _ = trained(tmp_path, sdk, data, monkeypatch)
+    monkeypatch.setattr(fireworks, "_api", lambda *a, **k: {"filenameToSignedUrls": {"../x": "https://s/x"}})
+    with pytest.raises(ValueError, match="will not write"):
+        fireworks.download(store, job["job_id"], tmp_path / "out")

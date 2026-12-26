@@ -42,6 +42,18 @@ for answers alike. Rejection sampling and RL are still for single-turn answers.
 - **Not started:** dedicated deployments (GPU-hours, $8/h and up). If you create one yourself, it is
   yours to stop.
 
+## Getting the weights
+
+- After training, the worker promotes the last snapshot to a model in your Fireworks account, named
+  `opentrain-<job>`. If that fails, the job still succeeds and the export tries again. Do it soon after training:
+  Fireworks does not keep a closed session's snapshots for ever.
+- `opentrain model export <version> --as adapter` downloads the adapter. Fireworks opens downloads on request: email
+  support@fireworks.ai with your account ID and model ID. Until then the export fails with Fireworks' answer.
+- An adapter needs the exact base it was trained on, which Fireworks says may differ from the one on Hugging Face.
+- Fireworks trains the experts of GLM 5.3 Flash and Inkling 2 Small in its
+  [shared-outer layout](https://docs.fireworks.ai/models/serving-compatibility). PEFT does not read it, so OpenTrain
+  refuses to merge such an adapter. vLLM 0.36 has `enable_moe_shared_loras` for that layout; not tried yet.
+
 ## Lifecycle
 
 - **Training session:** closed in a `finally` (`delete_training_session`) after success, failure or

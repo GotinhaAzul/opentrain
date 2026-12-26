@@ -1,10 +1,11 @@
-"""What OpenTrain assumes of Fireworks, checked against the real thing. Opt-in, in two steps:
+"""What OpenTrain assumes of Fireworks, checked against the real thing. Opt-in, in three steps:
 
 - ``OPENTRAIN_LIVE_FIREWORKS=1``: the pinned SDK and cookbook, installed by uv as the worker installs them. No key and
   no spend; it downloads the packages (about 1 GB) and four tokenizers. For every model: the prompt it is asked with is
   an exact prefix of what it trains on, each turn's stop token is trained, and tool calls survive the round trip.
-- ``OPENTRAIN_LIVE_FIREWORKS=run``, with FIREWORKS_API_KEY: also one tiny run on the free tier ($0) through the
-  backend, then a question with a tool to what it trained (billed, well under a cent).
+- ``OPENTRAIN_LIVE_FIREWORKS=run``, with FIREWORKS_API_KEY: also one tiny run per free model on the free tier ($0)
+  through the backend, kept as a model in the account, and its download tried. Nothing in it is billed.
+- ``OPENTRAIN_LIVE_FIREWORKS=ask``: the same, then a question with a tool to what it trained (billed, under a cent).
 """
 
 from __future__ import annotations
@@ -17,11 +18,12 @@ import time
 
 import pytest
 
+from opentrain.data.export import shared_outer
 from opentrain.kernel.plugs import TrainSpec
 from opentrain.recipes.backends import fireworks
 
 MODE = os.environ.get("OPENTRAIN_LIVE_FIREWORKS")
-pytestmark = pytest.mark.skipif(MODE not in ("1", "run"), reason="live Fireworks contract: set OPENTRAIN_LIVE_FIREWORKS")
+pytestmark = pytest.mark.skipif(MODE not in ("1", "run", "ask"), reason="live Fireworks contract: set OPENTRAIN_LIVE_FIREWORKS")
 
 TOOLS = [{"type": "function", "function": {"name": "bash", "description": "Run a command", "parameters": {
     "type": "object", "properties": {"command": {"type": "string"}, "timeout": {"type": "integer"}},
@@ -89,9 +91,9 @@ def test_every_model_is_asked_exactly_as_it_was_trained(monkeypatch, tmp_path):
     assert [ln.split()[1] for ln in p.stdout.splitlines() if ln.startswith("ok ")] == list(fireworks.MODELS)
 
 
-@pytest.mark.skipif(MODE != "run", reason="starts a free run: set OPENTRAIN_LIVE_FIREWORKS=run")
+@pytest.mark.skipif(MODE not in ("run", "ask"), reason="starts a free run: set OPENTRAIN_LIVE_FIREWORKS=run")
 @pytest.mark.parametrize("base", [m.tokenizer for m in fireworks.MODELS.values() if m.free])
-def test_a_free_run_trains_a_trace_and_answers_with_tools(base, tmp_path):
+def test_a_free_run_trains_a_trace_and_keeps_its_weights(base, tmp_path):
     data = tmp_path / "train.jsonl"
     data.write_text((json.dumps(TRACE) + "\n") * 4)
     backend = fireworks.FireworksBackend(tmp_path)
@@ -103,6 +105,15 @@ def test_a_free_run_trains_a_trace_and_answers_with_tools(base, tmp_path):
         assert time.monotonic() < until, st.detail
         time.sleep(10)
     assert st.state == "succeeded" and st.cost_usd == 0, "\n".join(backend.store.logs(job))
+    print("\n".join(backend.store.logs(job)))
+    assert backend.store.load(job).get("fireworks_output_model"), "the snapshot was not promoted"
+    try:
+        print("downloaded", fireworks.download(backend.store, job, tmp_path / "adapter"), "shared-outer:",
+              shared_outer(tmp_path / "adapter"))
+    except ValueError as e:  # an account without download access: that is an answer too
+        print("no download:", e)
+    if MODE != "ask":
+        return
     s = fireworks._sampler(st.checkpoint, base)
     try:
         r = s.ask({"messages": TRACE["messages"][:2], "tools": TOOLS, "max_tokens": 512}, 600)

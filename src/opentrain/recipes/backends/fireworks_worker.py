@@ -13,7 +13,7 @@ import sys
 from typing import Any
 
 from opentrain.recipes.backends import JobStore, spec_from_dict, worker_main
-from opentrain.recipes.backends.fireworks import KEY_ENV, MODELS, TRAIN_URL, full_name
+from opentrain.recipes.backends.fireworks import KEY_ENV, MODELS, TRAIN_URL, full_name, promote
 from opentrain.recipes.backends.fireworks_chat import Chat
 from opentrain.recipes.backends.tinker import datum_parts, read_examples
 from opentrain.recipes.backends.tinker_worker import _report_too_big
@@ -47,6 +47,20 @@ def open_training(service: Any, job: dict[str, Any], rank: int, log) -> Any:
             f"${job.get('paid_estimate_usd')}") from e
     log(f"serverless session ready: {base}, LoRA rank {rank}, {tier} tier")
     return client
+
+
+def keep_weights(store: JobStore, job: dict[str, Any], service: Any, log) -> None:
+    """Promote the last snapshot to a model in the person's account, so its weights outlive the session. The run has
+    trained either way: a failure is logged, and ``fireworks.download`` tries again from what is recorded here."""
+    jid, name = job["job_id"], snapshot_name(job["job_id"])
+    try:
+        session = service.training_session_name
+        store.update(jid, fireworks_session=session, fireworks_snapshot=name)
+        model = promote(jid, session, name, job["fireworks_model"])
+        store.update(jid, fireworks_output_model=model)
+        log(f"kept as {model}")
+    except Exception as e:  # noqa: BLE001
+        log(f"could not promote the snapshot to a model yet ({e}); exporting this version tries again")
 
 
 def supervised(rows: list[dict[str, Any]], chat: Any, max_tokens: int, log) -> list[tuple[list[int], list[float]]]:
@@ -134,6 +148,7 @@ def run_sft(store: JobStore, job: dict[str, Any]) -> None:
         saved = training.save_weights_for_sampler(snapshot_name(jid)).result()
         cost = round(tokens_done * price / 1e6, 6)
         log(f"snapshot saved: {saved.path}")
+        keep_weights(store, job, service, log)
         store.update(jid, state="succeeded", progress=1.0, checkpoint="fireworks-sampler://" + saved.path,
                      cost_usd=cost, detail=f"done: {total} steps, {tokens_done} tokens, ~${cost} "
                                            "(Fireworks billing is authoritative)")
@@ -298,6 +313,7 @@ def run_loop(store: JobStore, job: dict[str, Any]) -> None:
                                    "prompts yet; train with sft first")
         saved = training.save_weights_for_sampler(snapshot_name(jid)).result()
         log(f"snapshot saved: {saved.path}")
+        keep_weights(store, job, service, log)
         store.update(jid, state="succeeded", progress=1.0, checkpoint="fireworks-sampler://" + saved.path,
                      cost_usd=cost(), detail=f"done: {spec.method}, ~${cost()} (Fireworks billing is authoritative)")
     finally:

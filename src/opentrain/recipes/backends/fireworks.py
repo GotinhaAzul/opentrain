@@ -31,6 +31,10 @@ long-lived local process (``fireworks_sampler``) that holds one serverless sessi
 exits when idle. Serving it to other apps needs a dedicated deployment ($8/h
 and up, scale to zero after an hour idle), which this backend does not create on its own.
 
+Keeping the weights. The worker promotes its last snapshot to a model in the person's Fireworks account (``promote``):
+a snapshot can only be promoted while Fireworks still has the session's records. ``download`` fetches that model's
+files. Fireworks opens downloads per request (support@fireworks.ai), so a refusal is passed on with that next step.
+
 Prices: https://docs.fireworks.ai/fine-tuning/training-api/serverless.md (read 2026-12-26), USD per million tokens.
 """
 
@@ -43,6 +47,7 @@ import shutil
 import subprocess
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -269,6 +274,77 @@ class FireworksBackend:
 
     def cancel(self, job_id: str) -> None:
         self.store.request_cancel(job_id)
+
+
+# ---------------------------------------------------------------- keeping and downloading the weights
+
+API = "https://api.fireworks.ai/v1/"
+
+
+def _api(path: str, body: dict[str, Any] | None = None, timeout: float = 300) -> dict[str, Any]:
+    """A control-plane call: GET, or POST with a body."""
+    req = urllib.request.Request(API + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": f"Bearer {api_key()}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read())
+    except urllib.error.HTTPError as e:
+        raise FireworksError(f"HTTP {e.code}: {e.read().decode(errors='replace')[:500]}") from None
+    except OSError as e:
+        raise FireworksError(f"Fireworks did not answer: {e}") from None
+
+
+def promote(job_id: str, session: str, snapshot: str, fid: str) -> str:
+    """Make the session's ``snapshot`` a model in the person's account and return its full name. Works after the
+    session is closed too, while Fireworks keeps its records."""
+    rows, token = [], ""
+    while True:
+        page = _api(f"{session}/checkpoints?" + urllib.parse.urlencode(
+            {"pageSize": 200, **({"pageToken": token} if token else {})}))
+        rows += page.get("trainingSessionCheckpoints") or page.get("checkpoints") or []
+        token = page.get("nextPageToken")
+        if not token:
+            break
+    # Fireworks lists our "name" as run-<hex>-name-<hex>
+    ours = [r for r in rows if r.get("promotable") and f"-{snapshot}-" in r["name"].rsplit("/", 1)[-1] + "-"]
+    if not ours:
+        raise FireworksError(f"no promotable snapshot {snapshot} in {session} ({len(rows)} checkpoints there)")
+    name = max(ours, key=lambda r: r.get("createTime") or "")["name"]
+    model = f"{session.split('/trainingSessions/')[0]}/models/opentrain-{job_id.removeprefix('fireworks-')}"[:200]
+    _api(f"{name}:promote", {"output_model": model, "base_model": full_name(fid)})
+    return model
+
+
+def download(store: JobStore, job_id: str, dest: Path) -> list[str]:
+    """The trained adapter's files, into ``dest``. A run whose snapshot was not promoted is promoted first."""
+    job = store.load(job_id)
+    model = job.get("fireworks_output_model")
+    try:
+        if not model:
+            if not job.get("fireworks_session"):
+                raise ValueError(f"{job_id} has no record of its Fireworks session: promote its snapshot in the "
+                                 "Fireworks app, then download it with firectl")
+            model = promote(job_id, job["fireworks_session"], job["fireworks_snapshot"], job["fireworks_model"])
+            store.update(job_id, fireworks_output_model=model)
+        urls = _api(f"{model}:getDownloadEndpoint").get("filenameToSignedUrls") or {}
+    except FireworksError as e:
+        raise ValueError(f"Fireworks did not hand over the weights of {model or job_id}: {e}. Fireworks opens weight "
+                         "downloads on request: email support@fireworks.ai with your account ID and this model ID"
+                         ) from None
+    if not urls:
+        raise ValueError(f"Fireworks lists no files for {model}: it may still be preparing them; try again shortly")
+    root = dest.resolve()
+    for name, url in urls.items():
+        target = (root / name).resolve()
+        if not target.is_relative_to(root) or not url.startswith("https://"):
+            raise ValueError(f"Fireworks named a file this will not write: {name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:  # a signed link: it needs no key, so it gets none
+            with urllib.request.urlopen(url, timeout=300) as resp, target.open("wb") as fh:
+                shutil.copyfileobj(resp, fh, 1 << 20)
+        except OSError as e:
+            raise ValueError(f"downloading {name} of {model} failed: {e}") from None
+    return sorted(urls)
 
 
 # ---------------------------------------------------------------- answers from a trained snapshot

@@ -421,7 +421,7 @@ def test_a_modal_version_exports_its_adapter(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="prompt version"):
         ex.export_weights(state, p.version, tmp_path / "out")
     t = Registry(state).add(run_id=None, base_model="Qwen/Qwen3-8B", backend="tinker", checkpoint="tinker://x")
-    with pytest.raises(ValueError, match="only Modal and local adapters"):
+    with pytest.raises(ValueError, match="only Modal, Fireworks and local adapters"):
         ex.export_weights(state, t.version, tmp_path / "out")
 
     pushed = []
