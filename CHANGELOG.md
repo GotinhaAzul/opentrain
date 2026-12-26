@@ -6,6 +6,38 @@ says so here.
 
 ## [Unreleased]
 
+### A job stays with the Modal account it was launched on
+- Switching profiles (`modal profile activate`) while the server runs no longer loses jobs. The server kept looking in
+  the account it started with, so a job that had finished in the new one was marked failed, its files not copied back.
+- A job keeps its profile: it is followed, metered, stopped and its files fetched there, also after another switch.
+  So is the look at its end that says whether it ran at all: asked in the wrong account it booked a paid job at $0.
+- A training run keeps its account too: its worker, its events, a stop, the release of its GPU and the download of its
+  adapter. Before, a switch while it trained sent the stop to an account without that app, and the GPU billed on.
+- A job is billed from the account it ran in. Another account's bill does not list it, which read as a bill of $0. When
+  its profile is gone, it keeps its estimate.
+- When a job's profile is no longer on this machine, Modal is not asked about it: another account answers "no such app",
+  which read as stopped, and as a released GPU. The job says it could not be asked, and stays listed.
+- `opentrain gpus` and the check for leftover GPUs look in every account an app was started in.
+- An agent's own `modal` commands stay with the account their job started on, and connecting Modal in Settings moves the
+  SDK's calls to that account too, without a restart.
+
+### What really happened, and checks on what really runs
+- A container attempt keeps the diff it left, however the files were changed. "Made no edits" is only said when that
+  is known: an attempt that edited through the shell was reported as one that changed nothing.
+- An attempt whose agent ran out of context and summarised it is trained on as the conversations the model was really
+  sent, one per context window, each turn once. It was one long conversation the model never saw. `rl_update
+  summarised=skip` leaves such attempts out. One whose record does not say where it was cut trains nothing, and no
+  longer stops the update for the rest of its task; attempts with no record of it at all are counted and said.
+- Checking tasks is no longer reported as a model's score ("0/40 passed" when doing nothing was meant to fail).
+- `sample_run` in a container first runs each task's own controls there, once per task, and sets aside the ones that
+  fail, with why. `check_tasks=false` skips it.
+- The data review looks at what a step uses: an RL update's own attempts and settings, every round, or the `data` a
+  plan step names, instead of everything in the project. A training step is held back once so the verdict can come
+  first; the same call again goes ahead. A review is still never a refusal.
+- An update about a running job is dropped when the job has ended before the agent reads it.
+- For a model it picks itself, the agent searches what is out now and defaults to the newest that fits; the plan shows
+  each model's release date (`models` on a step).
+
 ### One Live view, no tabs
 - The Plan, Data, Metrics and Runs tabs are gone. Live shows what matters now in full (a plan to approve, what runs, or
   the newest of the data explained, a score, a result, a failure) and folds the rest to a line each, open in place.
@@ -27,6 +59,10 @@ says so here.
 - Scoring the base never completes the step that scores the trained version. `plan file job=<id> step=none` says a job is
   for no step, and the agent stops being asked.
 - A subagent's jobs show in the chat that started it, and a step that failed several times shows its latest failure.
+
+### Research and brainstorming show in Live
+- After reading sources or comparing directions, the agent keeps one Live page with what it found, the options side by
+  side, what is still open and its sources. Before, it did so only when asked, and Live stayed away.
 
 ### Live is right even when the agent writes nothing
 - What Live says about the work (what runs, what failed, how each job ended) comes from OpenTrain's own records, in

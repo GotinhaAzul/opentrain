@@ -600,7 +600,10 @@ class Jobs:
                     return
                 used.add(app)
                 j = self.store.get("job", job["id"]) or {}
+                from opentrain.serve.modal_account import active
+
                 self.store.update("job", job["id"], {"serving_apps": sorted(used),
+                                                     **({} if j.get("modal_profile") else {"modal_profile": active()}),
                                                      **({} if j.get("serving_app") else {"serving_app": app})})
 
         def work() -> None:
@@ -951,7 +954,7 @@ class Jobs:
         try:
             from opentrain.ot import speak
 
-            self.project.services["runner"].prompt(sid, speak(text), delivery="queue", synthetic=True)
+            self.project.services["runner"].prompt(sid, speak(text), delivery="queue", synthetic=True, about_job=j.get("id"))
         except Exception as exc:  # noqa: BLE001 - the warning is in the job's log either way
             log.warning("could not tell session %s: %s", sid, exc)
 
