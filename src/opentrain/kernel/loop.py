@@ -409,27 +409,23 @@ class Runner:
     def prompt(self, sid: str, text: str, *, delivery: str = "steer", agent: str | None = None,
                model: str | None = None, synthetic: bool = False, files: list[str] | None = None,
                hidden: bool = False, said: str | None = None, approved: list[str] | None = None,
-               job_news: bool = False, in_call: bool = False, about_job: str | None = None) -> dict[str, Any]:
+               job_news: bool = False, in_call: bool = False, about_job: str | None = None,
+               by_agent: bool = False) -> dict[str, Any]:
         """``said``: what of ``text`` the person typed, when not all of it (a decision's pick and note, a command line; ""
         for a button's own words), kept on the message: only what they typed is ever quoted as theirs. ``approved``:
         the plan steps the person approved with this message, kept on it the same way. ``job_news``: a job ended
         (or a ladder's rung did): its turn always runs, past the no-progress limit. ``in_call``: news a busy agent
         should have now: it comes with the result of its next call to end (``_news``), else as its own turn.
-        ``about_job``: how that running job stands: dropped if the job is over before it is read."""
+        ``about_job``: how that running job stands: dropped if the job is over before it is read. ``by_agent``: the
+        task an agent gives its subagent, which is not the person writing."""
         self.project.session(sid)
         if delivery not in ("steer", "queue"):
             raise ValueError("delivery must be steer or queue")
         patch = {k: v for k, v in {"agent": agent, "model": model}.items() if v}
         meta = self.project.session(sid).get("metadata") or {}
-        if not synthetic and (meta.get("auto_held") or meta.get("auto_rests")):
-            patch["metadata"] = {"auto_held": None, "auto_rests": None}  # they write: a run they stopped goes on
-        if not synthetic and self._timed_root(sid) and self._run_ended(sid):
-            from opentrain.kernel import worklist
-
-            worklist.reopen(self.project, sid)  # they want more than the goal it had met
         if not synthetic and meta.get("auto_report_tries") and not self.busy(sid):
             # the report waits for its engine: their message comes first, with its tools
-            patch["metadata"] = {**patch.get("metadata", {}), "auto_reporting": None, "auto_report_tries": None}
+            patch["metadata"] = {"auto_reporting": None, "auto_report_tries": None}
         if patch:
             self.store.update("session", sid, patch)
         item = self.store.create("inbox", {"session_id": sid, "text": text, "delivery": delivery, "status": "pending",
@@ -440,6 +436,8 @@ class Runner:
                                            **({"job_news": True} if job_news else {}),
                                            **({"in_call": True} if in_call else {}),
                                            **({"about_job": about_job} if about_job else {})})
+        if not synthetic and not by_agent:  # after it is in the inbox: a `plan end` running now finds it, or is undone
+            self.person_wrote(sid)
         if not synthetic and delivery == "steer" and self._waiting_on_person(sid):
             # The turn is blocked on a proposal, question or permission, so a steering message would
             # sit in the inbox until someone clicks. The message is the answer: show it now and hand
@@ -461,6 +459,28 @@ class Runner:
             return self.store.get("inbox", item["id"]) or item
         self.wake(sid)
         return item
+
+    def person_wrote(self, sid: str) -> None:
+        """The person wrote in this chat or a subagent's of it: a run they stopped goes on, and so does one with a time
+        limit whose goal was met."""
+        from opentrain.kernel import worklist
+        from opentrain.kernel.plan import root_session
+
+        root = root_session(self.project, sid)
+        meta = self.project.session(root).get("metadata") or {}
+        if meta.get("auto_held") or meta.get("auto_rests"):
+            self.store.update("session", root, {"metadata": {"auto_held": None, "auto_rests": None}})
+        if self._timed_root(root) and self._run_ended(root):
+            worklist.reopen(self.project, root)
+
+    def unread(self, sid: str, part_id: str) -> bool:
+        """Whether the person wrote something the agent had not read when it made the call ``part_id``: it waits in the
+        run's chat, or came while the call ran."""
+        from opentrain.kernel.plan import root_session
+
+        root = root_session(self.project, sid)
+        return (bool(self.heard.get(root)) or any(not i.get("synthetic") for i in self._pending(root))
+                or any(p["id"] == part_id for p in list(self.left.get(sid, {}).values())))
 
     PLAN_NUDGES = 2  # reminders per turn to carry on with an approved plan
     PLAN_NUDGE = ("The plan was approved and has steps left, and nothing of this chat is running.")
@@ -639,10 +659,8 @@ class Runner:
     def _held(self, sid: str) -> bool:
         """The person stopped the autonomous run this chat belongs to: its own chat, or a subagent of it."""
         from opentrain.kernel import autonomy
-        from opentrain.kernel.plan import root_session
 
-        root = root_session(self.project, sid)
-        return bool((self.project.session(root).get("metadata") or {}).get("auto_held")) and autonomy.is_on(self.project, root)
+        return autonomy.held(self.project, sid)
 
     def _timed_nudge(self, turn: Turn) -> bool:
         """Autonomous mode with a time limit: until it is up, push the agent on even past finished work (check it,
@@ -653,13 +671,13 @@ class Runner:
         from opentrain.kernel import autonomy
 
         sid = turn.session_id
+        meta = self.project.session(sid).get("metadata") or {}
+        if meta.get("auto_held"):
+            return False  # a job's result can still wake the chat, but the run does not start again from it
         autonomy.settle_waiting(self.project, sid)
         left = autonomy.time_left(self.project, sid) or 0.0
         if left <= 0:
             return False  # the cutoff (``_watch_deadlines``) stops the work and asks for the final report
-        meta = self.project.session(sid).get("metadata") or {}
-        if meta.get("auto_held"):
-            return False  # a job's result can still wake the chat, but the run does not start again from it
         if self._working(sid) or self._waiting_on_person(sid):
             return False  # a job's result (or the person's own yes) wakes the chat again
         mark = self._progress_mark(sid)
@@ -1355,9 +1373,10 @@ class Runner:
         long turn, a shell that sleeps) would otherwise hear of it when its turn ends, maybe an hour later. Nothing
         running is cut short for it. The news shows in the chat as always, marked as handed over, so no turn starts
         for it again; until the agent is known to have had it (``_read``) it can still be told anew (``_untold``).
-        A call left running when the person wrote carries none: nobody waits for that call any more."""
+        A call left running when the person wrote (``told``) carries none: nobody waits for that call any more."""
         sid = turn.session_id
-        if self.turns.get(sid) is not turn or any(p["id"] == part_id for p in self.left.get(sid, {}).values()):
+        tool = (self.store.get("part", part_id) or {}).get("tool") or {}
+        if self.turns.get(sid) is not turn or tool.get("told"):
             return result
         items = [i for i in self._pending(sid) if i.get("in_call")]
         if not items:
@@ -1368,7 +1387,6 @@ class Runner:
         for i in items:
             self.store.update("inbox", i["id"], {"unread": True})
         turn.job_news = turn.job_news or any(i.get("job_news") for i in items)
-        tool = (self.store.get("part", part_id) or {}).get("tool") or {}
         self.store.update("part", part_id, {"tool": {"error" if tool.get("state") == "error" else "output": output}})
         return ToolResult(output, title=result.title, metadata={**result.metadata, "news": [i["id"] for i in items]})
 
@@ -1871,7 +1889,7 @@ class Runner:
 
             refused = autonomy.OUT_OF_TIME
         if not refused and not error:
-            error = self._call_refused(turn.session_id, name)
+            error = self._call_refused(turn.session_id, name, args)
         if error and not refused:  # a call the verb layer could not resolve failed all the same: the guard
             refused = error  # counts it, or a model that repeats it is never stopped (707 times on 2026-12-08)
             if note := self._failed(turn, name, args, error):
@@ -1941,13 +1959,16 @@ class Runner:
             result = ToolResult(msg, metadata={"error": True})
         return result
 
-    def _call_refused(self, sid: str, name: str) -> str | None:
+    def _call_refused(self, sid: str, name: str, args: dict[str, Any]) -> str | None:
         """After the person's Stop an autonomous run starts nothing new: no job, paid or said to be free, no
-        subagent, no change to what is live. Its approvals are the mode's own, so they do not outlive the Stop."""
+        subagent, no change to what is live, no paid launch in a shell. Its approvals are the mode's own, so they do
+        not outlive the Stop."""
         from opentrain.kernel import autonomy
+        from opentrain.kernel.tools.command import paid_launch
         from opentrain.ot import COSTLY
 
-        return autonomy.HELD if name in COSTLY - autonomy.STOPS and self._held(sid) else None
+        starts = name in COSTLY - autonomy.STOPS or (name == "shell" and paid_launch(str(args.get("command") or "")))
+        return autonomy.HELD if starts and self._held(sid) else None
 
     def _failed(self, turn: Turn, name: str, args: dict[str, Any], error: str) -> str | None:
         """A failed call, recorded with the guard. What rides on its result: the guard's note (a cycle, a streak

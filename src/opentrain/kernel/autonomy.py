@@ -21,9 +21,10 @@ A time limit (``metadata.auto_minutes``, chosen beside the switch: 1h, 4h, 24h, 
 for "until done") changes when the run ends. Until ``metadata.auto_until`` (stamped when the mode is turned on in a chat
 already under way, else at its first step), the agent is pushed on even once the work is finished: to check it and keep improving
 toward the goal. The agent is told the limit the person set (its whole length) but never a countdown or the clock;
-it decides what to run, and the run ends before its time only when the goal is met: ``plan end`` with ``goal_met``,
-or with the plan's target met by the record (``target_check``). Any other ``plan end`` is kept as its reason and the
-run goes on, unless it says the person asked for the end (``person_asked``). That, like their Stop, holds the run
+it decides what to run, and the run ends before its time only when the agent says the goal is met: ``plan end`` with
+``goal_met``. Where the record reads the plan's target otherwise (``target_check``), the agent is told, and its word
+stands: the person may have changed the goal since. Any other ``plan end`` is kept as its reason and the run goes on,
+unless it says the person asked for the end (``person_asked``). That, like their Stop, holds the run
 (``metadata.auto_held``): nothing new starts until they write or turn the mode on again. Replies with no work in them
 only space the reminders out (``TIMED_PAUSES``). Once the time is up, or the goal met, the cutoff is hard (``Runner.cutoff``, within ``Runner.DEADLINE_EVERY`` seconds): the turn and its subagents are stopped, every
 job of the chat is cancelled (a training run ends at its next step, keeping its adapter), autonomous mode turns
@@ -74,11 +75,18 @@ TIMED_END = ("Recorded, and the run goes on: the person gave it a time limit, an
              "or their own word ends it. Do the next thing that would move the goal most. If the goal is met and "
              "checked, call it again with `goal_met`; if the person did ask you to stop, with `person_asked`.")
 GOAL_MET = ("Recorded: the goal is met, so the run ends with this turn. What still runs is stopped, and you are asked "
-            "for the final report.")
-TARGET_MET = ("The record has the plan's target met ({rule}): if that is the goal, end the run with `plan end` and "
+            "for the final report. Two things keep it going: a new job you start, and any message from the person before "
+            "then, a thank you too. Answer it, and end the run again with `goal_met` if that still holds.")
+WROTE_FIRST = ("The run goes on: the person wrote as you were ending it, and you have not read that yet. Read it and "
+               "answer; then call `plan end` again if it still holds.")
+TARGET_MET = ("The record has the plan's target met ({rule}): if that is still the goal, end the run with `plan end` and "
               "`goal_met`.")
 HELD = ("Not run: the person stopped this run, so nothing new starts until they write or turn autonomous mode on "
-        "again. Say in a line what came in and what you would do next, then end your turn.")
+        "again (an answer on a card or a button does not count). Say in a line what came in and what you would do next, "
+        "then end your turn.")
+HELD_PLAN = ("The plan is kept but not approved, and no data review started: the person stopped this run, so nothing new "
+             "starts until they write or turn autonomous mode on again. Say in a line what you would do next, then end "
+             "your turn.")
 STOPS = frozenset({"job_stop", "gpu_stop"})
 """Operations a stopped run may still use: they end work, never start it."""
 ENDED_HELD = "The run the person had stopped is over: {why}{stopped}. Autonomous mode is off."
@@ -432,6 +440,21 @@ def deadline(project: Any, sid: str | None) -> float | None:
         until = time.time() + float(minutes) * 60
         project.store.update("session", root["id"], {"metadata": {"auto_until": until}})
     return float(until)
+
+
+def stopped(project: Any, sid: str | None) -> bool:
+    """The person stopped the run this chat belongs to (its own chat, or its parent's), and has not written or turned
+    the mode on since."""
+    try:
+        return bool(sid) and bool((_root(project, sid).get("metadata") or {}).get("auto_held"))
+    except KeyError:
+        return False
+
+
+def held(project: Any, sid: str | None) -> bool:
+    """An autonomous run the person stopped: its approvals are the mode's own, so nothing new starts on them. With the
+    mode off the person approves again."""
+    return stopped(project, sid) and is_on(project, sid)
 
 
 def time_left(project: Any, sid: str | None) -> float | None:

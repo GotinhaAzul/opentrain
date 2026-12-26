@@ -178,8 +178,11 @@ def plan_set(ctx: ToolContext, recipe: str, steps: list[dict[str, Any]], goal: s
                        assumes=assumes, differs=differs, differs_why=differs_why)
     except PlanError as exc:
         raise ToolError(str(exc)) from None
+    held = autonomy.held(ctx.project, ctx.session_id)
     by = autonomy.approver(ctx.project, ctx.session_id)
-    if by and autonomy.approve_plan(ctx.project, ctx.session_id, by=by):
+    if held:
+        out = {**out, "note": autonomy.HELD_PLAN}
+    elif by and autonomy.approve_plan(ctx.project, ctx.session_id, by=by):
         from opentrain.kernel.plan import show
 
         out = {**(show(ctx.project, ctx.session_id) or out),
@@ -187,7 +190,8 @@ def plan_set(ctx: ToolContext, recipe: str, steps: list[dict[str, Any]], goal: s
                        "step now and carry on to the end."}
     from opentrain.kernel import review
 
-    said = review.on_plan(ctx.project, ctx.session_id)  # a training step: a separate look at its data, never a wait
+    # a training step: a separate look at its data, never a wait (of a held plan, when the step starts: ``on_step``)
+    said = None if held else review.on_plan(ctx.project, ctx.session_id)
     if said and isinstance(out, dict):
         from opentrain.kernel.plan import show
 
@@ -295,9 +299,20 @@ def work_end(ctx: ToolContext, reason: str, person_asked: bool = False, goal_met
         raise ToolError(str(exc)) from None
     left = what_is_left(ctx.project, ctx.session_id)
     if autonomy.timed(ctx.project, ctx.session_id):  # it ends when the goal is met; else the person's to end
-        note = autonomy.TIMED_HELD if person_asked else autonomy.GOAL_MET if out.get("goal_met") else autonomy.TIMED_END
-        unmet = "" if person_asked else autonomy.rule_unmet(ctx.project, ctx.session_id)
-        return {"recorded": out, **({"left": left} if left else {}), "note": f"{note} {unmet}".strip()}
+        runner = ctx.project.services["runner"]
+        if runner.unread(ctx.session_id, ctx.part_id):
+            runner.person_wrote(ctx.session_id)
+            note = autonomy.WROTE_FIRST
+        elif person_asked:
+            note = autonomy.TIMED_HELD
+        else:  # the agent's word decides; what the record says is a fact beside it
+            note = autonomy.GOAL_MET if goal_met else autonomy.TIMED_END
+            target = autonomy.target_check(ctx.project, ctx.session_id)
+            if target and not target["met"]:
+                note += " " + autonomy.rule_unmet(ctx.project, ctx.session_id)
+            elif target and not goal_met:
+                note += " " + autonomy.TARGET_MET.format(rule=target["rule"])
+        return {"recorded": out, **({"left": left} if left else {}), "note": note}
     return {"ended": out, **({"left": left} if left else {}),
             "note": "Recorded. No more wake-ups for this run unless a new job starts."
                     + (" `left` is what the run leaves behind, as facts: whether any of it is worth running is "
@@ -2881,8 +2896,9 @@ def tools() -> list[Tool]:
         T("plan_end", "End this run yourself, with `reason`: what you judged from the evidence (in your own words). "
           "OpenTrain stops waking you after the plan is done; a job you start later reopens the run. A reply in words "
           "does not end the run, so when the person asks you to stop, this is what stops it, with `person_asked` true "
-          "(only when they did). A run they gave a time limit goes on to it unless they asked or the goal is met and "
-          "checked (`goal_met` true): then it ends, and jobs still running are stopped.",
+          "(only when they did). A run they gave a time limit goes on to it unless they asked or you say the goal is met "
+          "and checked (`goal_met` true): then it ends, and jobs still running are stopped. Whether it is met is your "
+          "call; what the record says of the plan's target comes back with it.",
           S({"reason": {"type": "string"}, "person_asked": {"type": "boolean"}, "goal_met": {"type": "boolean"}},
             ["reason"]), work_end, changes_state=True),
         T("plan_show", "This chat's plan as it stands: each step's state, job, estimate, cost so far and result, "

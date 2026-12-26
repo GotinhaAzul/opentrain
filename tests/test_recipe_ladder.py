@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -483,8 +484,49 @@ def test_on_a_frozen_test_the_ladder_scores_its_winner_on_practice_and_leaves_th
 
     monkeypatch.setattr(D, "dataset_eval", dataset_eval)
     climb = SimpleNamespace(ctx=SimpleNamespace(project=SimpleNamespace(state=state)), name="t", pm="modal/base",
-                            wait=lambda jid: None)
+                            wait=lambda jid: None, clear=lambda: None)
+    climb.eval = lambda name, model, **kw: LT._Climb.eval(climb, name, model, **kw)
     climb.practice = lambda v: LT._Climb.practice(climb, v)
     out = LT._Climb.heldout(climb, "v3")
     assert [(m, s) for m, s, _ in calls] == [("v3", "practice"), ("modal/base", "practice")]
     assert out["practice"] and out["candidate_score"] == 0.0 and frozen.final_of(state, "t") is None
+
+
+@pytest.mark.parametrize("then", ["write", "cancel"])
+def test_a_ladder_starts_no_rung_after_the_persons_stop_until_they_write(ladder, monkeypatch, then):
+    """The base was scored when they pressed Stop, and SFT started all the same."""
+    monkeypatch.setattr(complete_mod, "_provider", _provider("Be brief."))
+    ladder.plan("ladder", 2.0)
+    jobs, store = ladder.project.services["jobs"], ladder.project.store
+    report = jobs.report
+
+    def stop(job_id, text):
+        report(job_id, text)
+        if not store.get("session", ladder.sid)["metadata"].get("auto_held"):
+            store.update("session", ladder.sid, {"metadata": {"auto_held": True}})
+
+    monkeypatch.setattr(jobs, "report", stop)
+    out = _call(ladder.c, "run", action="ladder", name="yn", model="fake/task", rungs=["sft"], why="w")
+    jid = out.split("job ")[1].split(":")[0]
+
+    def until(fn):
+        end = time.time() + 60
+        while not fn():
+            assert time.time() < end
+            time.sleep(0.05)
+
+    until(lambda: store.get("session", ladder.sid)["metadata"].get("auto_held"))
+    time.sleep(1.5)
+    j = jobs.get(jid)
+    assert _methods(ladder) == [] and j["state"] == "running" and "waiting" in j["detail"]
+    if then == "cancel":
+        jobs.cancel(jid)
+        until(lambda: jobs.get(jid)["state"] == "cancelled")
+        assert _methods(ladder) == []
+        return
+    monkeypatch.setattr(jobs, "report", report)
+    ladder.project.services["runner"].person_wrote(ladder.sid)
+    until(lambda: jobs.get(jid)["state"] not in ("running", "queued"))
+    done = jobs.get(jid)
+    assert done["state"] == "succeeded" and _methods(ladder) == ["sft"]
+    assert [r["rung"] for r in done["result"]["rungs"]] == ["base", "sft"]  # the base was not scored again

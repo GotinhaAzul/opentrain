@@ -663,6 +663,50 @@ def test_job_news_during_a_call_left_running_is_told_once(live, monkeypatch, end
     assert json.dumps(neutral(msgs)).count("echo slept") == 1 and "Its result:\\nslept" in json.dumps(neutral(msgs))
 
 
+def test_job_news_during_a_call_left_running_is_told_once_when_the_person_presses_stop(live, monkeypatch):
+    """Stop takes the call over and ends an inline subagent first; the call ended meanwhile, and took the news with it."""
+    from opentrain.kernel import engines
+    from opentrain.kernel.loop import neutral
+
+    p, turns = live.hub.project(live.proj), []
+
+    async def run_turn(runner, turn, agent, ref):
+        sid = turn.session_id
+        turns.append(1)
+        turn.message_id = runner.store.create("message", {
+            "session_id": sid, "role": "assistant", "agent": agent.name, "model": ref, "time": {"created": time.time()},
+            "tokens": {"input": 0, "output": 0}, "cost": 0.0})["id"]
+        if len(turns) == 1:
+            loop, child = asyncio.get_running_loop(), p.create_session(parent_id=sid, agent="train")["id"]
+            runner.tasks[child] = loop.create_task(asyncio.sleep(20))
+            interrupt = runner.interrupt
+
+            async def slow(s, keep_left=False):
+                await asyncio.sleep(1.5 if s == child else 0)
+                return await interrupt(s, keep_left)
+
+            monkeypatch.setattr(runner, "interrupt", slow)
+            loop.call_later(0.3, lambda: runner.prompt(sid, "is it cooking?"))
+            loop.call_later(0.8, lambda: runner.prompt(sid, "Job job_1 succeeded", delivery="queue", synthetic=True,
+                                                       job_news=True, in_call=True))
+            await runner.external_tool_call(sid, "shell", {"command": "sleep 1.2; echo slept"}, "c1")
+            await asyncio.sleep(20)
+        runner.store.update("message", turn.message_id, {"finish": "stop", "time": {"completed": time.time()}})
+
+    real = engines.get
+    monkeypatch.setattr(engines, "get", lambda ref: SimpleNamespace(kind="agent", run_turn=run_turn) if ref == "fake/x"
+                        else real(ref))
+    c = live.client(live.proj)
+    sid = c.post("/api/session", {"model": "fake/x", "agent": "train"})["id"]
+    c.post(f"/api/session/{sid}/prompt", {"text": "go"})
+    time.sleep(0.6)
+    c.post(f"/api/session/{sid}/interrupt", {"stop_subagents": True})
+    c.post(f"/api/session/{sid}/prompt", {"text": "go on"})
+    c.post(f"/api/session/{sid}/wait", {"timeout": 20})
+    said = json.dumps(neutral(c.get(f"/api/session/{sid}/message")))
+    assert len(turns) == 2 and said.count("Job job_1 succeeded") == 1 and "Its result:\\nslept" in said
+
+
 def test_jobs_that_together_pass_what_was_approved_warn_and_never_ask_or_stop(env):
     """Four different jobs on one approved step: none is over its own estimate, together they are over the step's."""
     p, sid, jobs = env.project, env.sid, []

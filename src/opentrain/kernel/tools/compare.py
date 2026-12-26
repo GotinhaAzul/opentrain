@@ -35,9 +35,8 @@ class _Evals(_Climb):
 
     def score(self, dataset: str, model: str, split: str) -> dict[str, Any]:
         from opentrain.evals.datasets import get
-        from opentrain.kernel.tools.data import dataset_eval
 
-        done = self.wait(dataset_eval(self.ctx, dataset, model, split=split).metadata["job_id"])
+        done = self.wait(self.eval(dataset, model, split=split))
         self.job.cost(self.spent(), "evals")
         return {**get(self.ctx.project.state, done["result"]["eval"]), "overlap": done["result"].get("overlap")}
 
@@ -157,6 +156,7 @@ def versions_pick(ctx: ToolContext, name: str, versions: list[str], average: lis
         if to_average:
             job.progress(len(chosen) / (len(chosen) + 1), "averaging " + ", ".join(v.version for v in to_average))
             try:
+                runs.clear()
                 made, lost = _average(ctx, to_average, name, job, runs)
                 note = {"average": made.version, "of": [v.version for v in to_average], "lost": lost}
                 one(made.version)

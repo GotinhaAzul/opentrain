@@ -28,10 +28,12 @@ says so here.
 ### Stop holds an autonomous run, and a met goal ends it
 - After Stop, the news of a job that ends still reaches the agent, but nothing new starts (no job, no subagent, no change
   to what is live) until you write or turn the mode on again. Before, autonomous mode went on approving paid jobs.
+  A plan set meanwhile waits unapproved and starts no data review, and a ladder waits before its next rung, keeping what
+  it has measured. Writing in a subagent's chat lifts the Stop too.
 - Stop is there for as long as a run with a time limit is on, also while it rests between two turns.
-- A run with a time limit ends when its goal is met: the agent ends it with `plan end` and `goal_met`, or the record has
-  the plan's target met when it ends it. What still runs is stopped and the final report is written then. Where the
-  record measures the target as missed, the run goes on.
+- A run with a time limit ends when its goal is met: the agent says so with `plan end` and `goal_met`. What still runs is
+  stopped and the final report is written then. Where the record reads the plan's target otherwise, the agent is told,
+  and its word stands. A message from you before the end, or a new job the agent starts, keeps the run going.
 - When the time is up, a run you had stopped ends without a turn for a report.
 - Job news that arrives during a call left running is told once. News an engine died on is told again by itself, also
   in a chat with no time limit.

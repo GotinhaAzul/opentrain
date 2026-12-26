@@ -565,17 +565,22 @@ def step_for(project: Any, sid: str, ref: str | None) -> str | None:
 
 # ---------------------------------------------------------------- the end of a run
 
-def _newest_job(project: Any, sid: str) -> str | None:
+def _started_since(project: Any, sid: str, at: float) -> bool:
+    """Whether the agent started a job after ``at``. One that work already going started by itself (a ladder's rung, a
+    job of a subagent that was there before) is not the agent's."""
+    def made(x: dict[str, Any]) -> float:
+        return float((x.get("time") or {}).get("created") or 0)
+
     root = _root(project, sid)
-    chat = {root} | {x["id"] for x in project.store.find("session", parent_id=root)}
-    return next((j["id"] for j in project.store.find("job", newest_first=True) if j.get("session_id") in chat), None)
+    chat = {root} | {x["id"] for x in project.store.find("session", parent_id=root) if made(x) > at}
+    return any(j.get("session_id") in chat and not j.get("under") and made(j) > at for j in project.store.find("job"))
 
 
 def end(project: Any, sid: str, reason: str, person_asked: bool = False, goal_met: bool = False) -> dict[str, Any]:
-    """The agent ends the run, in its own words: no more wake-ups or pushes until a job of the chat starts after
+    """The agent ends the run, in its own words: no more wake-ups or pushes until it starts a job after
     it, or the person turns autonomous mode on again. ``person_asked``: it says they asked for the end, which
     holds a run with a time limit as their Stop does. ``goal_met``: it says the goal is reached, which ends a run with a
-    time limit; where the record measures the plan's target (``autonomy.target_check``), the record says it.
+    time limit. That is the agent's word alone: the plan's target may be older than what the person asks for now.
     Kept on the work list, or on the chat itself before there is one (a run can end before a recipe)."""
     from opentrain.kernel import autonomy
     from opentrain.kernel.store import lock_for
@@ -584,11 +589,9 @@ def end(project: Any, sid: str, reason: str, person_asked: bool = False, goal_me
     if not reason:
         raise WorkError("To end the run, say why in a sentence (`reason`)")
     root = _root(project, sid)
-    target = autonomy.target_check(project, root)
-    met = target["met"] if target else goal_met
     with lock_for(f"work:{root}"):
-        out = {"reason": reason, "at": time.time(), "after_job": _newest_job(project, sid),
-               **({"person_asked": True} if person_asked else {}), **({"goal_met": True} if met else {})}
+        out = {"reason": reason, "at": time.time(),
+               **({"person_asked": True} if person_asked else {}), **({"goal_met": True} if goal_met else {})}
         if (rec := record(project, sid)) is not None:
             project.store.update("work", rec["id"], {"ended": out})
         else:
@@ -606,7 +609,7 @@ def reopen(project: Any, sid: str) -> None:
 
 
 def ended(project: Any, sid: str) -> dict[str, Any] | None:
-    """The agent's own end of the run, unless a job of the chat started since. Of a run with a time limit, only one
+    """The agent's own end of the run, unless it started a job since (``_started_since``). Of a run with a time limit, only one
     made with the goal met: any other end is the person's (``auto_held``)."""
     from opentrain.kernel import autonomy
 
@@ -616,7 +619,7 @@ def ended(project: Any, sid: str) -> dict[str, Any] | None:
             e = ((project.store.get("session", _root(project, sid)) or {}).get("metadata") or {}).get("run_ended")
         except Exception:  # noqa: BLE001 - no session: no end recorded
             e = None
-    if not e or e.get("after_job") != _newest_job(project, sid):
+    if not e or _started_since(project, sid, float(e["at"])):
         return None
     if autonomy.timed(project, sid) and not e.get("goal_met"):
         return None

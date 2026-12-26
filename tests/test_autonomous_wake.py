@@ -123,7 +123,7 @@ def test_only_plan_end_ends_the_run_and_no_words_are_parsed(live, monkeypatch):
     _run(c, s["id"], "go")
     assert _synthetic(c, s["id"]) == []
     assert worklist.ended(p, s["id"])["reason"].startswith("three sizes")
-    p.store.create("job", {"session_id": s["id"], "kind": "train", "state": "running"})
+    p.store.create("job", {"session_id": s["id"], "kind": "train", "state": "running", "time": {"created": time.time()}})
     assert worklist.ended(p, s["id"]) is None
     with pytest.raises(worklist.WorkError, match="say why"):
         worklist.end(p, s["id"], "  ")
@@ -1066,18 +1066,21 @@ def test_a_timed_run_whose_goal_is_met_ends_then_with_its_report(live):
     assert len(_synthetic(c, s["id"])) == 1
 
 
-@pytest.mark.parametrize("met, said, ends", [(True, False, True), (False, True, False), (None, True, True),
-                                             (None, False, False)])
-def test_the_record_decides_whether_the_goal_is_met_where_it_measures_it(live, monkeypatch, met, said, ends):
+@pytest.mark.parametrize("met", [True, False, None])
+@pytest.mark.parametrize("said", [True, False])
+def test_the_agent_decides_whether_the_goal_is_met_and_is_told_what_the_record_says(live, monkeypatch, met, said):
+    """The plan's target can be older than what the person asks for now: met at 0.9, they asked for 0.95, and a
+    `plan end` without `goal_met` ended the run and stopped its jobs."""
     check = None if met is None else {"rule": "acc ≥ 0.9", "have": 0.95 if met else 0.7, "want": 0.9, "eval": "e1", "met": met}
     monkeypatch.setattr(autonomy, "target_check", lambda project, sid: check)
     turns = [[{"tool": "plan_end", "input": {"reason": "done", **({"goal_met": True} if said else {})}}]] + [["ok"]] * 8
     c, s = _session(live, f"w83{met}{said}", turns, **_timed())
     p = _started(live)
     _run(c, s["id"], "reach 0.9")
-    assert (worklist.ended(p, s["id"]) is not None) is ends and (_synthetic(c, s["id"]) == []) is ends
+    assert (worklist.ended(p, s["id"]) is not None) is said and (_synthetic(c, s["id"]) == []) is said
     note = _calls(c, s["id"])[0]["output"]
     assert ("not met by the record" in note) is (met is False)
+    assert ("The record has the plan's target met" in note) is (met is True and not said)
 
 
 def test_the_reminder_says_when_the_record_has_the_goal_met(live, monkeypatch):
@@ -1098,6 +1101,90 @@ def test_a_message_after_the_goal_is_met_goes_before_the_end(live):
     assert worklist.ended(p, s["id"]) is None
     _sweep(c, p, s["id"])
     assert p.session(s["id"])["metadata"]["autonomous"] is True
+
+
+@pytest.mark.parametrize("when", ["written", "running"])
+def test_a_message_that_comes_while_the_run_is_being_ended_keeps_it_open(live, monkeypatch, when):
+    """The model had not read it: it wrote its `plan end` call meanwhile, or the call was running."""
+    turns = [[{"tool": "plan_end", "input": {"reason": "0.91", "goal_met": True}}]] + [["ok"]] * 12
+    c, s = _session(live, f"w91{when}", turns, **_timed())
+    p = _started(live)
+    r, sid, sent = p.services["runner"], s["id"], []
+
+    def write():
+        if not sent:
+            sent.append(1)
+            r.prompt(sid, "now 0.95")
+
+    if when == "written":
+        from opentrain.kernel.engines.scripted import ScriptedProvider
+
+        stream = ScriptedProvider.stream
+
+        async def streamed(self, req):
+            async for ev in stream(self, req):
+                write()
+                yield ev
+
+        monkeypatch.setattr(ScriptedProvider, "stream", streamed)
+    else:
+        end = worklist.end
+        monkeypatch.setattr(worklist, "end", lambda *a, **k: (write(), end(*a, **k))[1])
+    _run(c, sid, "reach 0.9")
+    assert sent and worklist.ended(p, sid) is None
+    assert autonomy.GOAL_MET not in _calls(c, sid)[0]["output"]
+    _sweep(c, p, sid)
+    assert p.session(sid)["metadata"]["autonomous"] is True
+
+
+def test_only_a_job_the_agent_starts_reopens_a_run_it_ended(live):
+    """A ladder's next rung, or a job of a subagent already at work, starts by itself within the seconds before the end."""
+    c, s = _session(live, "w92", [["ok"]], **_timed())
+    p, sid = _started(live), s["id"]
+    sub = p.create_session(parent_id=sid, agent="train")["id"]
+
+    def job(chat, **k):
+        time.sleep(0.01)
+        p.store.create("job", {"session_id": chat, "kind": "train", "state": "running",
+                               "time": {"created": time.time()}, **k})
+
+    worklist.end(p, sid, "0.91", goal_met=True)
+    job(sid, under="job_ladder")
+    job(sub)
+    assert worklist.ended(p, sid)
+    job(p.create_session(parent_id=sid, agent="train")["id"])  # a subagent it started after the end
+    assert worklist.ended(p, sid) is None
+    worklist.end(p, sid, "0.92", goal_met=True)
+    assert worklist.ended(p, sid)
+    job(sid)
+    assert worklist.ended(p, sid) is None
+
+
+def test_writing_to_a_subagent_lifts_the_persons_stop_and_an_agents_task_for_it_does_not(live):
+    c, s = _session(live, "w93", [["ok"]] * 8, **_timed())
+    p, sid = _started(live), s["id"]
+    r = p.services["runner"]
+    sub = p.create_session(parent_id=sid, agent="train", model="scripted/w93")["id"]
+    c.post(f"/api/session/{sid}/interrupt", {"stop_subagents": True})
+    assert r._held(sid) and r._held(sub)
+    _run(c, sub, "go on")
+    assert not r._held(sid) and not r._held(sub)
+    c.post(f"/api/session/{sid}/interrupt", {"stop_subagents": True})
+    r.prompt(sub, "score the base", by_agent=True)
+    c.post(f"/api/session/{sub}/wait", {"timeout": 20})
+    assert r._held(sid)
+
+
+def test_a_paid_launch_in_the_shell_is_refused_as_held_after_the_persons_stop(live):
+    turns = [[{"tool": "shell", "input": {"command": "cd a && modal run train.py"}},
+              {"tool": "shell", "input": {"command": "echo free"}}], ["ok"]]
+    c, s = _session(live, "w94", turns, **_timed())
+    p = _started(live)
+    c.post(f"/api/session/{s['id']}/interrupt", {"stop_subagents": True})
+    p.services["runner"].prompt(s["id"], "Job x succeeded.", delivery="queue", synthetic=True, job_news=True)
+    paid, free = _calls(c, s["id"])[:2]
+    assert paid["state"] == "error" and autonomy.HELD in paid["error"] and "run command" not in paid["error"]
+    assert free["state"] == "completed"
 
 
 def test_a_run_the_person_had_stopped_ends_at_its_time_without_a_report(live, monkeypatch):
