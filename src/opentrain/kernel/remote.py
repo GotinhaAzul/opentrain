@@ -225,6 +225,7 @@ class LogCursor:
         self.at, self.n = self._from, self._seen = float(at), int(n)
         self._k = 0
         self.stamped, self._skipping = False, False
+        self.time = float(at)  # Modal's time of the line taken last
 
     def take(self, raw: str) -> str | None:
         """The line without Modal's time, or None when it was read before."""
@@ -242,6 +243,7 @@ class LogCursor:
             self._k += 1
             if self._k <= self._seen:
                 return None
+        self.time = ts
         if ts > self.at:
             self.at, self.n = ts, 1
         elif ts == self.at:
@@ -251,12 +253,12 @@ class LogCursor:
 
 
 class LogStream:
-    """The provider's log of one job's work, read into ``on_line`` for as long as the work runs. ``keep`` opens it,
-    and opens it again when it ended while the work goes on (a dropped connection, a client that printed what there
+    """The provider's log of one job's work, read into ``on_line`` (a line, and when it was printed) for as long as the
+    work runs. ``keep`` opens it, and opens it again when it ended while the work goes on (a dropped connection, a client that printed what there
     was and exited); how far it was read is kept on the job (``log_cursor``), so nothing is read twice, by this
     server or the next. ``end`` gives it ``drain`` seconds to hand over the last lines, then stops it."""
 
-    def __init__(self, job: JobContext, remote: Remote, ref: dict[str, Any], on_line: Callable[[str], None],
+    def __init__(self, job: JobContext, remote: Remote, ref: dict[str, Any], on_line: Callable[[str, float], None],
                  read_to: float = 0.0):
         self.job, self.remote, self.ref, self.on_line = job, remote, ref, on_line
         cur = (job.jobs.store.get("job", job.job_id) or {}).get("log_cursor") or {}
@@ -286,7 +288,7 @@ class LogStream:
             if cursor.stamped:
                 self.read = (cursor.at, cursor.n)
                 try:
-                    self.on_line(text)
+                    self.on_line(text, cursor.time)
                 except Exception:  # noqa: BLE001 - one line that cannot be read never hides the ones after it
                     log.exception("a log line of job %s could not be taken in", self.job.job_id)
             elif text.strip() and text not in self._said:  # not the job's output, so not a sign that it moves
@@ -321,7 +323,7 @@ class LogStream:
 # ---------------------------------------------------------------------------------------------------- the follower
 
 
-def follow(job: JobContext, remote: Remote, ref: dict[str, Any], *, on_line: Callable[[str], None],
+def follow(job: JobContext, remote: Remote, ref: dict[str, Any], *, on_line: Callable[[str, float], None],
            tick: Callable[[], None], on_cancel: Callable[[], None] | None = None, poll: float = POLL,
            sleep: float = 1.0, read_to: float = 0.0) -> Seen:
     """Follow the provider's work until it stops: its state every ``poll`` seconds (the first look at once), kept

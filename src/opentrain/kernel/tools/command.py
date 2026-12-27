@@ -131,15 +131,16 @@ class _Progress:
         self.run = ScriptRun(self.job, own_progress=own_progress, usd_per_hour=usd_per_hour)
         return self
 
-    def line(self, text: str, from_log: bool = False) -> None:
-        """One line of the job's output, or (``from_log``) of the log file it names (``log_path``)."""
+    def line(self, text: str, from_log: bool = False, at: float | None = None) -> None:
+        """One line of the job's output, or (``from_log``) of the log file it names (``log_path``). ``at``: when it was
+        printed, where the provider says."""
         if self._twice(text, from_log):
             return
         if self.on_line is not None:
             self.on_line(text)
         heard = None
         if self.run is not None:
-            self.run.line(text)
+            self.run.line(text, at)
             heard, self.run.heard = self.run.heard, None
         result = None
         if '"metric"' in text:
@@ -173,7 +174,7 @@ class _Progress:
                 phase = _PHASE.search(m.group(1))
                 total = re.search(r"\btotal=(\d+)", m.group(1))
                 self.run.declared(int(vals["step"]), int(total.group(1)) if total else None,
-                                  phase.group(1) if phase else None)
+                                  phase.group(1) if phase else None, at)
         elif result:
             self._row({"metric": result["metric"], "value": result["value"]}, from_log)
         elif heard:  # a trainer's own log line, in its own words
@@ -1749,10 +1750,10 @@ def _follow_managed(job: JobContext, key: str, local_out: Path, cancel_command: 
     else:
         rm.keep_ref(job, ref)
 
-    def line(text: str) -> None:
+    def line(text: str, at: float | None = None) -> None:
         _note_up(job, text)
         job.log(text)
-        prog.line(text)
+        prog.line(text, at=at)
 
     def each() -> None:
         tick()
@@ -1797,10 +1798,10 @@ def resume_managed(jobs: Any, j: dict[str, Any]) -> bool:
         prog = _Progress(job, workdir, None, None, None).follow(usd_per_hour=per_hour)
         outputs = _outputs(job, key, None)
 
-        def line(text: str) -> None:
+        def line(text: str, at: float | None = None) -> None:
             _note_up(job, text)
             job.log(text)
-            prog.line(text)
+            prog.line(text, at=at)
 
         def each() -> None:
             outputs.check()

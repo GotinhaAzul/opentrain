@@ -78,7 +78,7 @@ def _follow(env, app, **kw):
     got: list[str] = []
 
     def work(job):
-        def line(text):
+        def line(text, at):
             job.log(text)
             got.append(text)
 
@@ -235,7 +235,7 @@ def test_a_line_a_second_behind_another_is_new_and_one_that_cannot_be_taken_in_h
     got = []
 
     def work(job):
-        def line(text):
+        def line(text, at):
             got.append(text)
             if text == "bad":
                 raise OverflowError("cannot convert float infinity to integer")
