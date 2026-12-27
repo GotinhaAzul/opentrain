@@ -338,12 +338,13 @@ HOW = ("billed", "measured", "accrued", "quote")
 
 def summary(state: Path, run_id: str | None) -> dict[str, float]:
     """What a chat (``run_id``) or, with None, the whole project has spent: GPU and API dollars and ``total``
-    (settled plus running work at its estimate), ``running`` (the estimates of work not yet settled), and finished
-    work as ``billed``, ``measured``, ``accrued`` and ``quote`` (``Ledger.totals``)."""
+    (settled plus running work at its estimate), ``running`` (the estimates of work not yet settled;
+    ``running_api``: of it, API), and finished work as ``billed``, ``measured``, ``accrued`` and ``quote`` (``Ledger.totals``)."""
     t = Ledger(state).totals(run_id)
     gpu, api = t[GPU]["committed"], t[API]["committed"]
     return {"gpu_usd": round(gpu, 4), "api_usd": round(api, 4), "total_usd": round(gpu + api, 4),
             "running_usd": round(t[GPU]["reserved"] + t[API]["reserved"], 4),
+            "running_api_usd": round(t[API]["reserved"], 4),
             **{f"{h}_usd": round(t[GPU][h] + t[API][h], 4) for h in HOW}}
 
 
@@ -351,7 +352,8 @@ def chat_summary(project: Any, session_id: str | None) -> dict[str, float]:
     """``summary`` for one chat; zeros before its first paid step."""
     run_id = chat_run_id(project, session_id)
     if run_id is None:
-        return {k: 0.0 for k in ("gpu_usd", "api_usd", "total_usd", "running_usd", *(f"{h}_usd" for h in HOW))}
+        return {k: 0.0 for k in ("gpu_usd", "api_usd", "total_usd", "running_usd", "running_api_usd",
+                                 *(f"{h}_usd" for h in HOW))}
     return summary(project.state, run_id)
 
 
@@ -362,14 +364,16 @@ def spend_text(project: Any, session_id: str | None = None) -> str:
 
 
 def work_line(s: dict[str, float], head: str) -> str:
-    """``summary`` in words: finished work billed, measured and accrued (not yet billed), and work still running at
-    its estimate."""
-    out = (f"{head} ${s['total_usd']:.2f} (GPU ${s['gpu_usd']:.2f}, API ${s['api_usd']:.2f}): billed "
+    """``summary`` in words: finished work billed, measured and accrued (not yet billed), and apart from it the
+    estimate of work still open: an estimate is never part of the figure called spend."""
+    open_usd, open_api = s.get("running_usd") or 0.0, s.get("running_api_usd") or 0.0
+    gpu, api = s["gpu_usd"] - (open_usd - open_api), s["api_usd"] - open_api
+    out = (f"{head} ${gpu + api:.2f} on finished work (GPU ${gpu:.2f}, API ${api:.2f}): billed "
            f"${s['billed_usd']:.2f}, measured ${s['measured_usd']:.2f}, accrued (not yet billed) ${s['accrued_usd']:.2f}")
     if s.get("quote_usd"):
         out += f", held at a quote with no rate to measure it by ${s['quote_usd']:.2f}"
-    if s.get("running_usd"):
-        out += f"; ${s['running_usd']:.2f} more is running work at its estimate"
+    if open_usd:
+        out += f"; ${open_usd:.2f} more is the estimate of work not settled yet"
     return out
 
 

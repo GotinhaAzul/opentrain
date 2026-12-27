@@ -172,11 +172,12 @@ def _correct(project: Any, j: dict[str, Any], usd: float, source: str) -> None:
     a retry, or a later and larger bill after the job's own write failed, never charges a correction twice.
     The job is marked billed only once the ledger has it: a failed ledger write leaves it for the next try."""
     estimate = float(j.get("estimate_usd_was", j.get("cost_usd")) or 0.0)
-    from opentrain.kernel.spend import Ledger
+    from opentrain.kernel.spend import Ledger, chat_run_id
 
     ledger = Ledger(project.state)
     rid = j.get("reservation")  # a command job's own entry: its chat's run is there, not on the job
-    run_id = j.get("run_id") or ((ledger.entry(rid) or {}).get("run_id") if rid else None)
+    run_id = j.get("run_id") or ((ledger.entry(rid) or {}).get("run_id") if rid else None) \
+        or chat_run_id(project, j.get("session_id"))  # a job nobody priced: its bill is still its chat's
     final = source != "estimate"  # "estimate": an app still up, billed so far
     ledger.correct(f"bill:{j['id']}", round(usd - estimate, 6),
                    f"{source} bill for {j.get('title') or j['id']} (correction of the estimate)", run_id,

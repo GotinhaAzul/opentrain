@@ -260,6 +260,33 @@ def test_a_timed_run_keeps_working_past_finished_work_and_rests_when_replies_car
     assert "you get no countdown" in said and "You have until" not in said and "date -u" not in said
 
 
+def test_the_final_report_is_given_the_ledgers_spend_not_the_chat_models_tokens(live):
+    """rageprompt, Dec 26: the chat ran on a plan, so its tokens cost $0.00, and the final report was told "$0.00 in this
+    chat" with $19.80 of jobs on the ledger. A cut job was still open, at its estimate."""
+    import asyncio
+    import time
+
+    from opentrain.kernel.spend import ACCRUED, BILLED, Ledger
+
+    c, s = _session(live, "t2b", [["Final report."], ["unused"]],
+                    metadata={"autonomous": True, "auto_minutes": 60, "auto_until": time.time() + 3600, "run_id": "r1"})
+    p = live.hub.project(live.proj)
+    led = Ledger(p.state)
+    led.settle(led.reserve(20.0, "trained", "r1"), 18.70, BILLED)
+    led.settle(led.reserve(3.0, "just ended", "r1"), 1.10, ACCRUED)
+    led.reserve(3.50, "cut off", "r1")
+    led.settle(led.reserve(40.0, "another chat's", "r2"), 40.0, BILLED)
+    p.store.update("session", s["id"], {"metadata": {"auto_until": time.time() - 1}})
+    asyncio.run_coroutine_threadsafe(p.services["runner"].sweep_deadlines(), p.services["runner"].loop).result(20)
+    c.post(f"/api/session/{s['id']}/wait", {"timeout": 20})
+    texts = _synthetic(c, s["id"]) + [m["parts"][0]["text"] for m in c.get(f"/api/session/{s['id']}/message")
+                                      if m["role"] == "user"]
+    spent = next(ln for t in texts for ln in t.splitlines() if ln.startswith("**Spent:**"))
+    assert spent == ("**Spent:** $19.80 on finished work (GPU $19.80, API $0.00): billed $18.70, measured $0.00, accrued "
+                     "(not yet billed) $1.10; $3.50 more is the estimate of work not settled yet. That is all GPU and "
+                     "API work of this chat; its chat model's own tokens are not in it")
+
+
 def test_when_the_time_is_up_the_work_is_cut_off_and_reported(live, monkeypatch):
     import asyncio
     import time

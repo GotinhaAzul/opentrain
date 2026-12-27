@@ -852,7 +852,6 @@ class Runner:
         except Exception:  # noqa: BLE001 - the report is asked for whatever became of a job
             log.exception("what the stopped jobs left was not read")
             left = "\nWhat the stopped jobs left could not be read from the record, so it is not known."
-        cost = float(self.project.session(sid).get("cost") or 0)
         try:
             differs = autonomy.differs_line(self.project, sid)
         except Exception:  # noqa: BLE001 - the report is asked for whatever the plan says
@@ -875,7 +874,7 @@ class Runner:
             differs += autonomy.asked_line(self.project, sid)
         except Exception:  # noqa: BLE001 - nor whatever the request record says
             pass
-        self.prompt(sid, autonomy.REPORT.format(why=why, stopped=said, spent=f"${cost:,.2f} in this chat",
+        self.prompt(sid, autonomy.REPORT.format(why=why, stopped=said, spent=self._spent(sid),
                                                 targets=autonomy.targets(self.project, sid),
                                                 scores=autonomy.scores(self.project, sid)) + differs + left,
                     delivery="queue", synthetic=True, hidden=True)
@@ -899,6 +898,19 @@ class Runner:
             elif lines := jobs.left_lines(j):
                 said.append(f"{j.get('title')} ({i}): {' '.join(lines)}")
         return "\nWhat the stopped jobs left, from the record:\n" + "\n".join(said) if said else ""
+
+    def _spent(self, sid: str) -> str:
+        """The final report's spend: what the ledger has for the whole chat (it keeps no figure for the timed part of
+        one), and beside it the chat model's own tokens, which are not on the ledger."""
+        from opentrain.kernel.spend import chat_summary, work_line
+
+        try:
+            text = work_line(chat_summary(self.project, sid), "").strip()
+        except (OSError, ValueError, KeyError):
+            return "not known: the spend record could not be read"
+        tokens = float(self.project.session(sid).get("cost") or 0)
+        return (f"{text}. That is all GPU and API work of this chat; its chat model's own tokens "
+                + (f"cost ${tokens:,.2f} on top" if tokens else "are not in it"))
 
     def _timed_continue(self, sid: str) -> None:
         """A timed autonomous run whose turn ended at the step limit with time left goes on in a new turn."""

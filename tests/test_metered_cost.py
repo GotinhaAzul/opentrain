@@ -166,8 +166,9 @@ def test_the_spend_line_names_what_waits_for_its_bill(tmp_path):
     led.settle(led.reserve(3.0, "x", "r"), 3.0, cost.ACCRUED)
     led.settle(led.reserve(1.0, "y", "r"), 1.0, cost.BILLED)
     led.reserve(2.0, "z", "r")
-    assert spend_text(project, sid) == ("this chat's spend $6.00 (GPU $6.00, API $0.00): billed $1.00, measured $0.00, "
-                                        "accrued (not yet billed) $3.00; $2.00 more is running work at its estimate")
+    assert spend_text(project, sid) == ("this chat's spend $4.00 on finished work (GPU $4.00, API $0.00): billed $1.00, measured "
+                                        "$0.00, accrued (not yet billed) $3.00; $2.00 more is the estimate of work not "
+                                        "settled yet")
 
 
 # ------------------------------------------------------------------ the bill

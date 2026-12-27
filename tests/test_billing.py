@@ -130,3 +130,18 @@ def test_a_served_jobs_server_missing_from_the_bill_keeps_its_measured_cost(tmp_
                                "modal_app": "ap-1", "time": {"started": H13, "ended": H13 + 3600}})
     assert billing.reconcile(project, now=H13 + 9 * 3600, report=_report([_row("ap-9", "9", "2026-12-01T13:00:00")])) == 0
     assert store.get("job", many["id"])["cost_usd"] == 1.0 and store.get("job", one["id"])["cost_usd"] == 2.0
+
+
+def test_the_bill_of_a_job_nobody_priced_is_its_chats_spend(tmp_path):
+    """rageprompt's gallery page had no price, so no spend entry: its bill went to no chat at all."""
+    from opentrain.kernel.project import Project
+    from opentrain.kernel.spend import chat_summary
+
+    project = Project(tmp_path, state=tmp_path / "state")
+    sid = project.create_session()["id"]
+    project.store.update("session", sid, {"metadata": {"run_id": "r"}})
+    project.store.create("job", {"session_id": sid, "kind": "command", "state": "succeeded", "cost_source": "quote",
+                                 "cost_usd": 0.0, "modal_apps": ["ap-1"], "modal_apps_stopped": {"ap-1": H13 + 600},
+                                 "time": {"started": H13, "ended": H13 + 600}})
+    billing.reconcile(project, now=H13 + 7200, report=_report([_row("ap-1", "0.30", "2026-12-01T13:00:00")]), apps=[])
+    assert chat_summary(project, sid)["billed_usd"] == 0.3
