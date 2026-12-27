@@ -101,6 +101,42 @@ def test_an_app_the_job_only_looked_at_is_not_its(account):
     assert watch.check(force=True) == ["ap-mine1234567"]
 
 
+def test_an_app_two_jobs_print_the_page_of_is_billed_once(account, tmp_path):
+    """A job that shows another job's log prints its app's page too: each was booked the whole bill."""
+    from test_metered_cost import H13, _pending, _project
+
+    project = _project(tmp_path)
+    (project.state / "jobs").mkdir(parents=True, exist_ok=True)
+    pair = [_pending(project, H13, H13 + 1800), _pending(project, H13 + 60, H13 + 1700)]
+    for j in pair:
+        (project.state / "jobs" / f"{j['id']}.log").write_text("https://modal.com/apps/me/main/ap-shared123\n")
+    account.apps = [_app("ap-shared123", "run", state="stopped", created_at="2025-12-01 13:02:00+00:00",
+                         stopped_at="2025-12-01 13:29:00+00:00")]
+    rows = [{"object_id": "ap-shared123", "description": "", "interval_start": "2025-12-01T13:00:00", "cost": "1"}]
+    billing.reconcile(project, now=H13 + 7200, report=lambda **k: rows, apps=account.apps)
+    has = [bool(project.store.get("job", j["id"]).get("modal_apps")) for j in pair]
+    assert sorted(has) == [False, True]
+    # and while they run: an app that has stopped is no longer in the registry, but is on the first job's record
+    owner = pair[has.index(True)]["id"]
+    other = gpus.ModalWatch("job_c", str(project.state), taken=lambda: billing.claimed_apps(project.store, "job_c"))
+    other.before, other.printed = set(), {"ap-shared123"}
+    assert other.check(force=True) == [] and billing.claimed_apps(project.store, owner) == set()
+
+
+def test_a_page_that_reaches_the_log_after_the_job_ended_links_no_later_app(account, tmp_path):
+    from test_metered_cost import H13, _pending, _project
+
+    project = _project(tmp_path)
+    (project.state / "jobs").mkdir(parents=True, exist_ok=True)
+    j = _pending(project, H13, H13 + 1800)
+    (project.state / "jobs" / f"{j['id']}.log").write_text("https://modal.com/apps/me/main/ap-later123\n")
+    late = _app("ap-later123", "x", state="stopped", created_at="2025-12-01 20:00:00+00:00",
+                stopped_at="2025-12-01 21:00:00+00:00")
+    rows = [{"object_id": "ap-later123", "description": "", "interval_start": "2025-12-01T20:00:00", "cost": "7"}]
+    billing.reconcile(project, now=H13 + 12 * 3600, report=lambda **k: rows, apps=[late])
+    assert not project.store.get("job", j["id"]).get("modal_apps")
+
+
 def test_an_app_with_no_known_owner_is_listed_and_stopped_only_by_its_id(account, tmp_path, capsys):
     account.apps = [_app("ap-stray", "ot-deslop-merge"), _app("ap-home2", "opentrain-eval"),
                     _app("ap-idle", "a-site", state="deployed", tasks="0")]

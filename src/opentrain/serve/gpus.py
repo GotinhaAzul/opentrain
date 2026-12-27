@@ -254,7 +254,7 @@ class ModalWatch:
 
     def __init__(self, job_id: str, state_dir: str, usd_per_hour: float | None = None,
                  log: Callable[[str], None] = lambda _: None, on_claim: Callable[[list[str]], None] | None = None,
-                 meter: Any = None, launched: Iterable[str] = ()):
+                 meter: Any = None, launched: Iterable[str] = (), taken: Callable[[], set[str]] = set):
         from opentrain.kernel.metering import Meter
 
         self.job_id, self.state_dir, self.usd_per_hour, self.log = job_id, state_dir, usd_per_hour, log
@@ -262,6 +262,7 @@ class ModalWatch:
         self.before: set[str] | None = None
         self.claimed: list[str] = []
         self.launched = tuple(launched)  # the names OpenTrain's launcher gave this job's apps
+        self.taken = taken  # the apps other jobs have on their record, stopped ones too (the registry drops those)
         self.printed: set[str] = set()  # the app pages the job's own output printed
         self.checked = 0.0
         self.meter = meter or Meter()  # the claimed apps' containers, from Modal's own start times (kernel.metering)
@@ -283,11 +284,11 @@ class ModalWatch:
             return []
         self.checked = time.time()
         apps = _modal_apps() or []
-        reg = registry()
+        reg, taken = registry(), self.taken()
         new = []
         for a in apps:
             aid, name = a.get("app_id") or "", a.get("description") or ""
-            if not aid or aid in self.claimed or own_work(aid, name, reg):
+            if not aid or aid in self.claimed or aid in taken or own_work(aid, name, reg):
                 continue
             if name not in self.launched and (self.before is None or aid in self.before
                                               or not linked(a, (), self.printed)):

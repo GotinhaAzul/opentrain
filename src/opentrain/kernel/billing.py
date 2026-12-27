@@ -241,9 +241,14 @@ def _idle_after() -> float:
         return 0.0
 
 
-def _linked_apps(project: Any, j: dict[str, Any], jobs: list[dict[str, Any]],
-                 listing: Callable[[str | None], list[dict[str, Any]] | None]) -> list[str]:
-    """The Modal apps a command job started (``gpus.linked``), those its watch missed too: the server was down, or the
+def claimed_apps(store: Any, but: str) -> set[str]:
+    """The Modal apps on the record of the project's jobs other than ``but``: each is billed to the job that has it."""
+    return {a for o in store.find("job") if o["id"] != but for a in (o.get("modal_apps") or [])}
+
+
+def _linked_apps(project: Any, j: dict[str, Any], listing: Callable[[str | None], list[dict[str, Any]] | None]) \
+        -> list[str]:
+    """The Modal apps a finished command job started (``gpus.linked``), those its watch missed too: the server was down, or the
     launch was cut before its app's id was kept. Kept on the job, so their bill is read. Modal is asked only when the
     job has a link to look for."""
     from opentrain.kernel.managed_job import app_names
@@ -255,14 +260,14 @@ def _linked_apps(project: Any, j: dict[str, Any], jobs: list[dict[str, Any]],
             printed |= app_pages((project.state / "jobs" / f"{j['id']}{kept}").read_text(errors="replace"))
     if not (launched or printed):
         return have
-    claimed = {a for o in jobs for a in (o.get("modal_apps") or [])}
-    began, reg, found = int((j.get("time") or {}).get("started") or 0), registry(), []
+    claimed, t = {*have, *claimed_apps(project.store, j["id"])}, j.get("time") or {}
+    began, ended, reg, found = int(t.get("started") or 0), float(t.get("ended") or 0), registry(), []
     for a in listing(j.get("modal_profile")) or []:
         aid, name = a.get("app_id"), a.get("description") or ""
         if not aid or aid in claimed or own_work(aid, name, reg) or not linked(a, launched, printed):
             continue
-        if name not in launched and (_ts(a.get("created_at")) or 0.0) < began:
-            continue  # it was there before the job: only looked at
+        if name not in launched and not began <= (_ts(a.get("created_at")) or 0.0) <= ended:
+            continue  # made before the job or after it: the page is of an app it did not start
         if (reg.get(aid) or {}).get("job_id") in (None, j["id"]):
             found.append(aid)
     if found:
@@ -299,7 +304,7 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
             continue
         if j.get("kind") == "command" and source in ("pending", METERED, ACCRUED, QUOTE) and now - end <= GIVE_UP_AFTER \
                 and (not j.get("modal_apps") or set(j["modal_apps"]) - set(j.get("modal_apps_stopped") or {})):
-            j = {**j, "modal_apps": _linked_apps(project, j, jobs, listing)}
+            j = {**j, "modal_apps": _linked_apps(project, j, listing)}
         if j.get("modal_apps"):  # Modal apps the job's own command started (gpus.ModalWatch): each billed to it
             stops = _stops(j, listing(account), now)  # from the job's start until that app stops, however long after
             if stops is None:
