@@ -580,8 +580,6 @@ def report(job: dict[str, Any], cwd: Path, output_dir: str | None = None, projec
     """What a finished (or failed) script job did, from its own output: steps done against planned, loss start to
     end, the warnings it raised, and its saved weights. What could not be seen is said, not guessed. Empty for a
     command that showed no training and names no output folder."""
-    from opentrain.recipes.backends.modal_backend import partial_run
-
     seen = job.get("steps_seen") or {}
     step = (seen.get("last") or [None, None])[1]
     total = int(seen.get("total") or 0) or None
@@ -602,10 +600,10 @@ def report(job: dict[str, Any], cwd: Path, output_dir: str | None = None, projec
                      + " (not declared with OPENTRAIN_METRIC step=… total=… phase=…, so not read as training steps "
                        "done)")
         elif total:
-            part = partial_run({"step": step, "total": total}, {})
-            steps = (f"{phase + ' ' if phase else ''}steps it declared: {part['note']} ({step} of {total} planned)"
-                     if part else f"{phase + ' ' if phase else ''}steps it declared: {step} of {total} planned, all "
-                                  "done")
+            # a script may print one step in ten: the last it printed is known, where it stopped is not
+            steps = (f"{phase + ' ' if phase else ''}steps it declared: "
+                     + (f"the last was step {step} of {total} planned" if step < total else
+                        f"{step} of {total} planned, all done"))
         else:
             steps = f"{phase + ' ' if phase else ''}steps it declared: reached step {step} (no planned total declared)"
         first = job.get("loss_first", losses[0] if losses else None)

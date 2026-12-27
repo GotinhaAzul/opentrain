@@ -118,7 +118,7 @@ def test_declared_progress_is_the_jobs_progress_under_its_phase(tmp_path):
     assert j["progress"] == 0.01 and j["detail"] == "train step 2/200"
     assert j["steps_seen"]["declared"] is True and j["steps_seen"]["phase"] == "train"
     r = report(j, tmp_path)
-    assert "train steps it declared: stopped at step 2/200" in r and "all done" not in r
+    assert "train steps it declared: the last was step 2 of 200 planned" in r and "all done" not in r
 
 
 def test_a_step_line_in_text_is_not_reported_as_training_done(tmp_path):
@@ -249,7 +249,7 @@ def test_report_of_a_partial_run_and_a_base_mismatch(tmp_path):
     job = {"steps_seen": {"last": [9, 40], "total": 100, "declared": True}, "curve": [[0, 2.0]], "output_dir": "out",
            "design_base_model": "Qwen/Qwen3-8B"}
     r = report(job, tmp_path)
-    assert "stopped at step 40/100" in r
+    assert "the last was step 40 of 100 planned" in r and "stopped" not in r  # it may print one step in ten
     assert "NOT the recipe's base model Qwen/Qwen3-8B" in r
 
 
