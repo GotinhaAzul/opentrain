@@ -264,3 +264,14 @@ def test_a_job_gone_from_the_record_does_not_lose_the_report(env, monkeypatch):
     asyncio.run(runner.cutoff(env.sid))
     (report,) = asked
     assert "The run is over" in report and "could not be read from the record" in report
+
+
+def test_the_end_is_read_from_the_job_s_own_app_not_from_another_app_linked_to_it(monkeypatch):
+    """The job's records also hold apps its output linked to it (its kernel check's, one its script deployed), and
+    those may stay up. Its files are saved by its own app alone."""
+    own = {"app_id": APP, "description": "opentrain-job-5ee2f263de", "state": "stopped"}
+    served = {"app_id": "ap-served1", "description": "a-server-it-deployed", "state": "deployed"}
+    monkeypatch.setattr(gpus, "_modal_apps", lambda *a: [served, own])
+    assert mj.app_end("5ee2f263de", [APP, "ap-served1"]) == "stopped"
+    own["state"] = "stopping..."
+    assert mj.app_end("5ee2f263de", [APP, "ap-served1"]) == "running"

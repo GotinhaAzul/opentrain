@@ -639,12 +639,14 @@ def apps_of(key: str, ids: list[str] | tuple[str, ...] = ()) -> list[dict[str, A
 
 
 def app_end(key: str, ids: list[str] | tuple[str, ...] = ()) -> str:
-    """What Modal's app list says of the job's end, a key of ``APP_END``."""
+    """What Modal's app list says of the job's end, a key of ``APP_END``: of its own app, the one that saves its files,
+    when the list has that name. Another app linked to it may stay up."""
     apps = apps_of(key, ids)
     if apps is None:
         return "not asked"
     if not apps:
         return "not listed"
+    apps = [a for a in apps if a.get("description") == app_name(key)] or apps
     return "stopped" if all(str(a.get("state") or "").strip().lower() == "stopped" for a in apps) else "running"
 
 
