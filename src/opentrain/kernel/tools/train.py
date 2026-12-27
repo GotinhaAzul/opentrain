@@ -2199,10 +2199,11 @@ async def job_start(ctx: ToolContext, epochs: int | None = None, lora_rank: int 
                     learning_rate: float | None = None, method: str | None = None,
                     extra: dict[str, Any] | None = None, batch_size: int | None = None,
                     smoke: bool = False, max_tokens: int | None = None, gpu: str | None = None,
-                    skip_reason: str | None = None, credit: bool = True, defaulted: dict[str, Any] | None = None) -> ToolResult:
+                    skip_reason: str | None = None, credit: bool = True, defaulted: dict[str, Any] | None = None,
+                    step: str | None = None) -> ToolResult:
     """``credit``: score the run against the chat's designed recipe here (``run dataset`` does it itself, with what
     it knows of the call); ``defaulted``: the settings its caller filled from defaults (``run dataset``'s recipe),
-    else worked out here. Neither is an argument the agent sees."""
+    else worked out here; ``step``: the plan step its caller already took. None is an argument the agent sees."""
     need_model(ctx)  # a smoke run too: what it trains comes from the recipe
     failed_runs = "" if smoke else _smoke_gate(ctx)
     designed, unused = None, []
@@ -2250,7 +2251,7 @@ async def job_start(ctx: ToolContext, epochs: int | None = None, lora_rank: int 
         raise ToolError(f"trainer {est['trainer']} is not available here: {est['backend_detail']}")
     if not est.get("examples"):
         raise ToolError("no training set; run data_build from imported traces (no tasks required), or sample_run then data_build")
-    step = _plan_step(ctx, "train", smoke=smoke)
+    step = _plan_step(ctx, "train", smoke=smoke) if step is None else step
     remote = est["trainer"] not in ("local", "fake")
     if remote:
         await ctx.ask("upload", [est["trainer"]], metadata={"what": est["uploads"], "trainer": est["trainer"]},

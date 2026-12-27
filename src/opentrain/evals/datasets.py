@@ -924,11 +924,21 @@ def contamination(state: Path, dataset: str, training_file: Path, extra_text: st
     held-out prompts that some training prompt equals, normalized, whatever their length. The n-grams come from
     each row's messages as text (``messages_text``), not its JSON. ``extra_text``: more that the model learned
     from beside the file (a prompt version's own system prompt, with its few-shot examples). The measure is
-    ``integrity.leaks``, the one the ``decontaminate`` step sheds to. ``split="train"``: the training rows instead
+    ``integrity.Overlap``, the one the ``decontaminate`` step sheds to. ``split="train"``: the training rows instead
     (a look at training rows)."""
-    from opentrain.kernel.integrity import leaks
+    return contaminations(state, [dataset], training_file, extra_text, split)
 
-    if not training_file.exists() and not extra_text:
+
+def contaminations(state: Path, names: list[str], training_file: Path, extra_text: str = "",
+                   split: str = "heldout") -> list[dict[str, Any]]:
+    """``contamination`` of one training file by each of these datasets, each judged on its own rows, with the file
+    read once for all of them."""
+    from opentrain.kernel.integrity import Overlap
+
+    ds = Datasets(state)
+    held = {n: ds.rows(n) if split == "train" else ds.heldout_rows(n) for n in names}
+    held_rows = [r for rows in held.values() for r in rows]
+    if not held_rows or not training_file.exists() and not extra_text:
         return []
     rows = []
     with training_file.open(errors="replace") if training_file.exists() else open(os.devnull) as lines:
@@ -937,10 +947,13 @@ def contamination(state: Path, dataset: str, training_file: Path, extra_text: st
                 rows.append(json.loads(line).get("messages") or [])
             except (ValueError, AttributeError):
                 continue
-    held_rows = Datasets(state).rows(dataset) if split == "train" else Datasets(state).heldout_rows(dataset)
-    rules: dict[tuple[int, str], str] = {}
-    found = leaks([(prompt_text(r), reference_of(r) or "") for r in held_rows], rows, extra_text, rules=rules)
-    return [{"id": held_rows[k]["id"], "what": what, "rule": rules.get((k, what), "")} for k, what in found]
+    seen = Overlap([(prompt_text(r), reference_of(r) or "") for r in held_rows], rows, extra_text)
+    out, at = [], 0
+    for own in held.values():
+        rules: dict[tuple[int, str], str] = {}
+        found = seen.leaks(list(range(at, at := at + len(own))), rules)
+        out += [{"id": held_rows[k]["id"], "what": what, "rule": rules[(k, what)]} for k, what in found]
+    return out
 
 
 def leaked(state: Path, dataset: str, seen: dict[str, Any], split: str = "heldout") -> dict[str, str]:

@@ -1531,7 +1531,7 @@ def refuse_unimported(ctx: ToolContext, name: str) -> None:
 def build_training_set(ctx: ToolContext, name: str, exclude: list[str] | None = None) -> dict[str, Any]:
     """This chat's training set from a dataset, built through the run's data recipe (declared with ``recipe set``,
     else the clean preset). The manifest says what the recipe was, its hash and what each step dropped."""
-    from opentrain.evals.datasets import contamination
+    from opentrain.evals.datasets import contaminations
     from opentrain.kernel.runspace import training_set
     from opentrain.kernel.tools.train import _server
 
@@ -1543,7 +1543,7 @@ def build_training_set(ctx: ToolContext, name: str, exclude: list[str] | None = 
     manifest = _err(_ds(ctx).training_file)(name, out, recipe, grade=_row_grader(ctx, name) if grades else None,
                                            exclude=exclude or (), directory=ctx.project.directory)
     manifest["recipe_from"] = origin
-    found = [x for n in _ds(ctx).names() for x in contamination(state, n, out)]  # every sealed row in the project
+    found = contaminations(state, _ds(ctx).names(), out)  # every sealed row in the project
     if leaks := len(found):  # counts only: which held-out rows matched is never said
         from collections import Counter
 
@@ -1582,7 +1582,7 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
                         settings: dict[str, Any] | None = None, smoke: bool = False, skip_reason: str | None = None,
                         exclude: list[str] | None = None) -> ToolResult:
     """``exclude``: training rows kept out of training (a ladder's dev slice); not an argument the agent sees."""
-    from opentrain.kernel.tools.train import job_start
+    from opentrain.kernel.tools.train import job_start, need_model
 
     t = chat_training(ctx)  # the designed recipe's method and settings are this run's, unless the call says otherwise
     refuse_custom(t, method, name)
@@ -1608,13 +1608,15 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
         skip_reason = f"the designed recipe {r['from_design']} starts at {r['method']}"
     r = with_overrides(r, epochs, lora_rank, learning_rate, settings)
     r = with_inference(r, _ds(ctx).meta(name).get("inference"), _tf(ctx).base_model, name, settings)
+    need_model(ctx)
+    step = _plan_step(ctx, "train", smoke=smoke)  # refused, or the step taken, before the minutes a build can take
     manifest = await asyncio.to_thread(build_training_set, ctx, name, exclude)
     warned_first(ctx, manifest)
     epochs, lora_rank, learning_rate, extra = r["epochs"], r["lora_rank"], r["learning_rate"], r["extra"]
     chosen = {*(r.get("overridden") or []), *(r.get("designed") or [])}  # set by the call or the chat's design
     res = await job_start(ctx, epochs, lora_rank, learning_rate, r["method"], extra, r["batch_size"], smoke=smoke,
                           skip_reason=skip_reason, credit=False, max_tokens=r.get("design_max_tokens"),
-                          defaulted={k: v for k, v in (r.get("defaulted") or {}).items() if k not in chosen})
+                          defaulted={k: v for k, v in (r.get("defaulted") or {}).items() if k not in chosen}, step=step)
     jid = res.metadata.get("job_id")
     from opentrain.kernel.tools.train import after_launch
     from opentrain.recipes.recipe import used

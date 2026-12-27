@@ -126,6 +126,7 @@ def _rl_project(live, monkeypatch):
         return ToolResult("started")
 
     monkeypatch.setattr("opentrain.kernel.tools.train.job_start", job_start)
+    monkeypatch.setattr("opentrain.kernel.tools.data._plan_step", lambda ctx, kind, smoke=False: "s1")
     return c, started
 
 
@@ -501,6 +502,7 @@ def test_a_bookkeeping_error_after_a_paid_launch_does_not_fail_the_tool_or_invit
         raise OSError("library folder is read-only")
 
     monkeypatch.setattr("opentrain.kernel.tools.train.job_start", job_start)
+    monkeypatch.setattr("opentrain.kernel.tools.data._plan_step", lambda ctx, kind, smoke=False: "s1")
     monkeypatch.setattr("opentrain.kernel.tools.data.record_credit", broken)
     r = c.post("/api/outside/call", {"name": "dataset_train", "input": {"name": "gsm", "method": "rl"}})
     assert not r["is_error"], r["output"]
@@ -541,6 +543,7 @@ def test_a_run_on_another_method_is_credited_with_what_the_agent_set_not_the_met
         return ToolResult(f"Training job {job['id']} launched", metadata={"job_id": job["id"]})
 
     monkeypatch.setattr("opentrain.kernel.tools.train.job_start", job_start)
+    monkeypatch.setattr("opentrain.kernel.tools.data._plan_step", lambda ctx, kind, smoke=False: "s1")
     monkeypatch.setattr("opentrain.kernel.tools.data.record_credit",
                         lambda ctx, jid, method, call=None: credited.append((method, call)))
     r = c.post("/api/outside/call", {"name": "dataset_train", "input": {"name": "gsm", "method": "rl"}})

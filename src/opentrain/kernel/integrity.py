@@ -18,9 +18,12 @@ Checks:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+from array import array
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -76,11 +79,14 @@ def own_run(text: str, template: set[tuple[str, ...]], n: int = N) -> list[str]:
     """The longest run of the text's words that touches no template n-gram: a short prompt's own request, the part a
     copy wrapped in another instruction (or pasted into a few-shot prompt) would still repeat word for word."""
     w = _words(text)
+    return _own_run(w, [i for i in range(len(w) - n + 1) if tuple(w[i:i + n]) in template] if template else [], n)
+
+
+def _own_run(w: list[str], starts: list[int], n: int = N) -> list[str]:
+    """``own_run`` of words whose template n-grams start at ``starts``."""
     shared = [False] * len(w)
-    for i in range(len(w) - n + 1):
-        if template and tuple(w[i:i + n]) in template:
-            for j in range(i, i + n):
-                shared[j] = True
+    for i in starts:
+        shared[i:i + n] = [True] * n
     best, start = (0, 0), None
     for i in range(len(w) + 1):
         if i < len(w) and not shared[i]:
@@ -145,13 +151,6 @@ def template_of(held: list[str], train: list[str], n: int = N) -> set[tuple[str,
     return boilerplate(held, n) | {g for g in boilerplate([*train, *held], n) if counts.get(g, 0) >= 2}
 
 
-def reference_template(refs: list[str]) -> set[tuple[str, ...]]:
-    """The answer format held-out references share ("The answer is", a fixed closing line), learned from the
-    held-out references alone: a training answer cannot add to it, so however often one is copied it is never
-    taken for the format. Subtracted from each reference before it is compared (``own_ngrams``)."""
-    return boilerplate([r for r in refs if r])
-
-
 def train_side(msgs: list[dict[str, Any]] | None) -> tuple[str, str, set[str]]:
     """A training row as the held-out check reads it: every turn's text (``messages_text``, not its JSON), its
     prompt, and its prompts normalized (whole, and each user turn), which a held-out prompt may equal."""
@@ -163,32 +162,110 @@ def train_side(msgs: list[dict[str, Any]] | None) -> tuple[str, str, set[str]]:
     return messages_text(msgs), prompt, said
 
 
-class HeldoutCheck:
-    """The held-out side of the one overlap measure, for one set of training prompts: what the gate checks a
-    training file by (``leaks``, run by ``evals.datasets.contamination``) and the ``decontaminate`` step sheds to.
-    ``grams``: each held-out prompt's and reference's own n-grams, three or more (``own_ngrams``: the prompts'
-    template, learned with these training prompts by ``template_of``, and the references' shared format left out);
-    ``prompts``: each held-out prompt normalized, which no training prompt may equal; ``copies``: the own words of
-    held-out prompts too short for n-grams (``own_run``), which no training row may hold."""
+class Overlap:
+    """The one overlap measure between held-out rows and training rows, with both sides read once: the held-out
+    n-grams are numbered, and each training row keeps the numbers of those it repeats. What the gate checks a training
+    file by (``leaks``) and what the ``decontaminate`` step sheds to ask it as often as they need, for any of the
+    held-out rows and any of the training rows, without reading a text again."""
 
-    def __init__(self, heldout: list[tuple[str, str]], train_prompts: list[str]):
+    def __init__(self, heldout: list[tuple[str, str]], rows: list[list[dict[str, Any]] | None], extra_text: str = ""):
         from opentrain.data.datasets import norm_text
 
-        template = template_of([p for p, _ in heldout], train_prompts)
-        answers = reference_template([r or "" for _, r in heldout])
-        self.grams: dict[tuple[int, str], set[tuple[str, ...]]] = {}
-        self.prompts: dict[str, int] = {}
-        short: dict[int, list[str]] = {}
-        for k, (prompt, ref) in enumerate(heldout):
-            for label, text in (("prompt", prompt), ("reference", ref or "")):
-                g = own_ngrams(text, template if label == "prompt" else answers)
-                if len(g) >= 3:
-                    self.grams[(k, label)] = g
-                elif label == "prompt":
-                    short[k] = own_run(text, template)
-            if norm_text(prompt):
-                self.prompts.setdefault(norm_text(prompt), k)
-        self.copies = Copies(short)
+        self.heldout = [(p, r or "") for p, r in heldout]
+        number: dict[tuple[str, ...], int] = {}
+        self.held: dict[str, tuple[bytes, array]] = {}  # a held-out text -> its words' key, its n-grams' numbers in order
+        for text in {t: None for row in self.heldout for t in row}:
+            w = _words(text)
+            self.held[text] = _key(w), array("I", (number.setdefault(g, len(number)) for g in _grams(w)))
+        self.norm = [norm_text(p) for p, _ in self.heldout]
+        self.pasted = norm_text(extra_text)
+        self.rows: list[tuple[str, bytes, set[str], array]] = []  # text, prompt's key, its prompts, numbers it repeats
+        self.prompts: dict[bytes, array] = {}  # a distinct training prompt -> the numbers it repeats
+        for msgs in rows:
+            text, prompt, said = train_side(msgs)
+            w = _words(prompt)
+            if (key := _key(w)) not in self.prompts:
+                self.prompts[key] = _known(w, number)
+            self.rows.append((text, key, said, _known(_words(text), number)))
+        self.extra = (extra_text, _known(_words(extra_text), number))
+        self._copied: dict[tuple[str, ...], set[int]] = {}  # a short prompt's own words -> the rows that hold them
+
+    def check(self, held: list[int], rows: list[int]) -> tuple[dict[tuple[int, str], set[int]], dict[int, set[int]]]:
+        """For these held-out rows, with the template learned from these training rows too (``template_of``): each
+        prompt's and reference's own n-grams, three or more (``own_ngrams``), and for each prompt too short for them,
+        the rows (-1: the extra text) that hold its own words (``own_run``)."""
+        asked = dict(self.held[self.heldout[k][0]] for k in held)
+        counts = Counter(g for seq in asked.values() for g in set(seq))
+        template = {g for g, c in counts.items() if c >= max(5, BOILERPLATE_SHARE * len(asked))}
+        prompts = {self.rows[n][1] for n in rows} - asked.keys()
+        both = Counter({g: c for g, c in counts.items() if c >= 2})
+        for p in prompts:
+            both.update(both.keys() & self.prompts[p])
+        template |= {g for g, c in both.items() if c >= max(5, BOILERPLATE_SHARE * (len(asked) + len(prompts)))}
+        refs = dict(self.held[r] for k in held if (r := self.heldout[k][1]))
+        answers = Counter(g for seq in refs.values() for g in set(seq))
+        answers = {g for g, c in answers.items() if c >= max(5, BOILERPLATE_SHARE * len(refs))}
+        grams: dict[tuple[int, str], set[int]] = {}
+        short: dict[int, tuple[str, ...]] = {}
+        done: dict[tuple[str, str], tuple[set[int], tuple[str, ...]]] = {}
+        for k in held:
+            for label, text, shared in zip(("prompt", "reference"), self.heldout[k], (template, answers)):
+                if (label, text) not in done:
+                    seq = self.held[text][1]
+                    at = [i for i, g in enumerate(seq) if g in shared]
+                    own: set[int] = set()
+                    for a, b in zip([-N, *at], [*at, len(seq) + N - 1]):  # n-grams that touch no template word
+                        own.update(seq[a + N:max(b - N + 1, 0)])
+                    done[label, text] = own, tuple(_own_run(_words(text), at)) if len(own) < 3 and label == "prompt" else ()
+                own, run = done[label, text]
+                if len(own) >= 3:
+                    grams[(k, label)] = own
+                elif len(run) >= SHORT_COPY:
+                    short[k] = run
+        new = dict(enumerate({r: None for r in short.values() if r not in self._copied}))
+        if new:
+            copies = Copies({i: list(r) for i, r in new.items()})
+            self._copied.update((r, set()) for r in new.values())
+            for n, text in enumerate([*(r[0] for r in self.rows), self.extra[0]]):
+                for i in copies.found(text):
+                    self._copied[new[i]].add(n if n < len(self.rows) else -1)
+        return grams, {k: self._copied[r] for k, r in short.items()}
+
+    def leaks(self, held: list[int], rules: dict[tuple[int, str], str] | None = None) -> list[tuple[int, str]]:
+        """(held-out row, ``prompt`` or ``reference``) that all the training rows and the extra text repeat (``leaks``)."""
+        if not held:
+            return []
+        grams, copied = self.check(held, list(range(len(self.rows))))
+        found = set(self.extra[1]).union(*(r[3] for r in self.rows))
+        prompts = set().union(*(r[2] for r in self.rows))
+        why: dict[tuple[int, str], str] = {}
+        for k in held:
+            for label in ("prompt", "reference"):
+                g = grams.get((k, label))
+                if g and len(g & found) / len(g) >= OVERLAP:
+                    why[(k, label)] = "n-gram"
+                elif label == "prompt" and (n := self.norm[k]) and (n in prompts or n in self.pasted):
+                    why[(k, label)] = "prompt-equal"
+        for k in held:
+            if copied.get(k) and (k, "prompt") not in why:
+                why[(k, "prompt")] = "short-copy"
+        if rules is not None:
+            rules.update(why)
+        return list(why)
+
+
+def _grams(w: list[str], n: int = N) -> Iterator[tuple[str, ...]]:
+    return zip(*(w[i:] for i in range(n)))
+
+
+def _key(w: list[str]) -> bytes:
+    """Texts with the same words are one text to the template's counts."""
+    return hashlib.blake2b(" ".join(w).encode("utf-8", "surrogatepass"), digest_size=16).digest()
+
+
+def _known(w: list[str], number: dict[tuple[str, ...], int]) -> array:
+    """The numbers of the held-out n-grams these words repeat, each once, in the text's order."""
+    return array("I", [i for i in dict.fromkeys(map(number.get, _grams(w))) if i is not None])
 
 
 def leaks(heldout: list[tuple[str, str]], rows: list[list[dict[str, Any]]], extra_text: str = "",
@@ -197,42 +274,8 @@ def leaks(heldout: list[tuple[str, str]], rows: list[list[dict[str, Any]]], extr
     covered ``OVERLAP`` or more, a prompt a training prompt equals, normalized, or a short prompt's own words found
     in a row. ``extra_text``: more the model learned from (a system prompt with its few-shot examples), searched as
     text too. ``rules``, when given, is filled with which rule found each: ``n-gram``, ``prompt-equal`` or
-    ``short-copy``. Training rows are read one at a time, keeping only the held-out n-grams."""
-    from opentrain.data.datasets import norm_text
-
-    sides = [train_side(m) for m in rows]
-    check = HeldoutCheck(heldout, [p for _, p, _ in sides])
-    every = set().union(*check.grams.values()) if check.grams else set()
-    found = ngrams(extra_text) & every if extra_text else set()
-    prompts: set[str] = set()
-    for text, _, said in sides:
-        found |= ngrams(text) & every
-        prompts |= said
-    pasted = norm_text(extra_text)
-    out, equal = [], set()
-    for k, (prompt, _) in enumerate(heldout):
-        for label in ("prompt", "reference"):
-            g = check.grams.get((k, label))
-            if g and found and len(g & found) / len(g) >= OVERLAP:
-                out.append((k, label))
-                why = "n-gram"
-            elif label == "prompt" and (n := norm_text(prompt)) and (n in prompts or n in pasted):
-                out.append((k, label))
-                equal.add(k)
-                why = "prompt-equal"
-            else:
-                continue
-            if rules is not None:
-                rules[(k, label)] = why
-    if check.copies.index:
-        hit: set[int] = set()
-        for text in [extra_text, *(t for t, _, _ in sides)]:
-            hit |= check.copies.found(text)
-        short = [(k, "prompt") for k in sorted(hit - equal) if (k, "prompt") not in out]
-        out += short
-        if rules is not None:
-            rules.update({x: "short-copy" for x in short})
-    return out
+    ``short-copy``."""
+    return Overlap(heldout, rows, extra_text).leaks(list(range(len(heldout))), rules) if heldout else []
 
 
 def shed(touched: dict[int, dict[Any, list[int]]], sizes: dict[int, int] | list[int],
@@ -383,8 +426,6 @@ def provenance(project_state: Path, version: str, base_model: str | None, event_
 
 
 def _sha(path: Path) -> str:
-    import hashlib
-
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 

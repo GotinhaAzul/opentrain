@@ -461,6 +461,7 @@ def test_the_agent_sees_the_warning_before_paying_and_first_when_it_trains(live,
         return ToolResult("Started.", metadata={"job_id": job["id"]})
 
     monkeypatch.setattr(train_tools, "job_start", launched)
+    monkeypatch.setattr("opentrain.kernel.tools.data._plan_step", lambda ctx, kind, smoke=False: "s1")
     r = c.post("/api/outside/call", {"name": "dataset_train", "input": {"name": "bank", "method": "sft"}})
     assert r["is_error"] and r["output"].startswith("Not started yet: check the data first.")
     assert f"max_chars:{cap} took" in r["output"] and not c.get("/api/job")  # nothing launched, nothing spent

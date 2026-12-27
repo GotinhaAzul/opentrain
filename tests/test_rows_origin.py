@@ -138,6 +138,7 @@ def test_the_launch_reply_says_which_rows_the_training_set_holds(live, monkeypat
         return ToolResult("Started.", metadata={})
 
     monkeypatch.setattr(train_tools, "job_start", launched)
+    monkeypatch.setattr("opentrain.kernel.tools.data._plan_step", lambda *a, **kw: None)  # nor its place in a plan
     call("trainer_set", base_model="Qwen/Qwen2.5-0.5B-Instruct")
     state = state_dir(live.proj)
     dsm.Datasets(state).add("cook", [{"prompt": f"public step {i}", "completion": f"ls {i}"} for i in range(30)], heldout=0.0)

@@ -755,8 +755,14 @@ def require(project: Any, sid: str, kind: str, smoke: bool = False, about: str |
 
     root = root_session(project, sid)
     with lock_for(f"plan:{root}"):
-        step = _require(project, sid, kind, smoke, about, root, prefer, named)
         call = CALL.get()  # a tool call (its context reaches the thread a sync tool runs in)
+        for key, held in list(_holds.items()) if call is not None else ():
+            of, _, taken = key.rpartition(":")
+            if of == root and held[0] is not call and _held(root, taken) and call.tool \
+                    and held[0].mark(project) == call.mark(project):
+                raise PlanError(f"Not run (plan step): this same call is already starting its job for {taken}. "
+                                "Another arm beside it needs something that differs")
+        step = _require(project, sid, kind, smoke, about, root, prefer, named)
         if step and call is not None:
             _holds[f"{root}:{step}"] = (call, time.time(), about)
         return step
@@ -842,11 +848,7 @@ def _named_step(project: Any, rec: dict[str, Any], kind: str, smoke: bool, about
     if (call := CALL.get()) is not None:
         mine = call.mark(project)
         for s in (s for s in steps if _root(steps, s["id"]) == _root(steps, step["id"])):
-            held = _holds.get(f"{root}:{s['id']}") if _held(root, s["id"]) else None
             running = project.store.get("job", s["job_id"]) if s.get("job_id") else None
-            if held and held[0].mark(project) == mine:
-                raise PlanError(f"Not run (plan step): this same call is already starting its job for {s['id']}. "
-                                "Another arm beside it needs something that differs")
             if running and running.get("plan_call") == mine and running.get("state") not in ("succeeded", "failed", "cancelled"):
                 raise PlanError(f"Not run (plan step): this same call already runs as job {running['id']} "
                                 f"({s['id']}). Another arm beside it needs something that differs")

@@ -322,36 +322,38 @@ def near_dedup(rows: list[Row], arg: str | None, ctx: dict[str, Any]) -> tuple[l
 
 def _decontaminate_rows(rows: list[Row], heldout: list[tuple[str, str]]) -> list[Row]:
     """The held-out check the training file must pass (``evals.datasets.contamination``), row by row, by its own
-    measure (``integrity.HeldoutCheck``): a held-out prompt or reference whose 13-grams are covered 50% or more by
+    measure (``integrity.Overlap``): a held-out prompt or reference whose 13-grams are covered 50% or more by
     training rows loses the rows that repeat most of it until it is under (``shed``), so a row that shares one
     phrase with it stays; a held-out prompt takes out rows whose prompt equals it, normalized, whatever its length,
     and a short one rows that hold its own words. The gate learns the prompts' template from the rows the file
     holds, so it is learned again from the rows left until a pass drops nothing: what this step keeps, the gate's
     check passes."""
-    from opentrain.kernel.integrity import HeldoutCheck, ngrams, shed, train_side
+    from opentrain.kernel.integrity import Overlap, shed
 
-    sides = [train_side(ex.get("messages")) for _, ex in rows]
+    held = list(range(len(heldout := list(dict.fromkeys(heldout)))))  # the same row in two datasets is one text
+    seen = Overlap(heldout, [ex.get("messages") for _, ex in rows])  # each text read once, however many passes
     keep = list(range(len(rows)))
     while True:
-        check = HeldoutCheck(heldout, [sides[n][1] for n in keep])
-        held = list(check.grams.values())
-        index: dict[tuple, list[int]] = {}
-        for i, g in enumerate(held):
-            for x in g:
-                index.setdefault(x, []).append(i)
-        touched: dict[int, dict[tuple, list[int]]] = {}  # held-out text -> its grams found in training -> rows
+        grams, copied = seen.check(held, keep)
+        own = list(grams.values())
+        wanted = set().union(*own)
+        repeats: dict[int, list[int]] = {}  # a held-out n-gram found in training -> the rows that repeat it
+        prompts = {p for p in seen.norm if p}
+        copies = set().union(*copied.values())
         equal: set[int] = set()
-        for r, n in enumerate(keep):
-            text, _, said = sides[n]
-            for x in ngrams(text) if index else ():
-                for i in index.get(x, ()):
-                    touched.setdefault(i, {}).setdefault(x, []).append(r)
-            if not said.isdisjoint(check.prompts) or check.copies.found(text):
-                equal.add(r)
-        drop = shed(touched, [len(g) for g in held], drop=equal)
+        for n in keep:
+            for x in seen.rows[n][3]:
+                if x in wanted:
+                    repeats.setdefault(x, []).append(n)
+            if n in copies or not seen.rows[n][2].isdisjoint(prompts):
+                equal.add(n)
+        first = {x: k for k, x in enumerate(repeats)}  # texts are shed in the order the rows first repeat them
+        touched = {i: {x: repeats[x] for x in own[i] & first.keys()} for i in
+                   sorted(range(len(own)), key=lambda i: min((first[x] for x in own[i] if x in first), default=0))}
+        drop = shed(touched, [len(g) for g in own], drop=equal)
         if not drop:
             return [rows[n] for n in keep]
-        keep = [n for r, n in enumerate(keep) if r not in drop]
+        keep = [n for n in keep if n not in drop]
 
 
 SEALED_N = 8
@@ -875,7 +877,7 @@ def apply(recipe: DataRecipe, rows: list[Row], ctx: dict[str, Any] | None = None
         rows, why = FILTERS[name](rows, arg or None, ctx)
         steps.append(step(f, before, rows, why, seen))
         if name == "decontaminate" and ctx.get("heldout"):
-            cleaned = [id(ex) for _, ex in rows]
+            cleaned = {id(ex) for _, ex in rows}
     if ctx.get("require"):
         name, keep, why = ctx["require"]
         before, rows = rows, [r for r in rows if keep(r[1])]
@@ -910,9 +912,9 @@ def apply(recipe: DataRecipe, rows: list[Row], ctx: dict[str, Any] | None = None
                          weighted_in=sum(have[s] for s in sizes),
                          weighted_kept=sum(1 for s, _ in rows if s in sizes))
         steps.append(mixed)
-    if cleaned is not None and [id(ex) for _, ex in rows] != cleaned:
-        # later steps and the mix changed the rows, and with them the template the gate learns from the file:
-        # checked again on what goes in, so the decontaminated set passes the gate's check
+    if cleaned is not None and {id(ex) for _, ex in rows} != cleaned:
+        # later steps and the mix changed which rows are in (their order is nothing to the check), and with them the
+        # template the gate learns from the file: checked again on what goes in, so the set passes the gate's check
         before, rows = rows, _decontaminate_rows(rows, ctx["heldout"])
         if len(rows) < len(before):
             steps.append(step("decontaminate", before, rows, "overlaps a held-out row in the rows the later steps "
