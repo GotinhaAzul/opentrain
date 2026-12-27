@@ -9,6 +9,7 @@ import types
 
 import pytest
 from test_recipe_design import RECIPE, _chat, _filing, _said
+from test_request_lock import _asked
 
 from opentrain.kernel.tool import ToolError
 
@@ -140,6 +141,34 @@ def test_only_the_persons_words_go_without_the_research(tmp_path):
     assert cancelled == [(job["id"], {"by": "the person (go without research)", "quiet": True})]
     assert research_hold(ctx.project, ctx.session_id, "x") is None
     assert plan_set(ctx, "r", STEPS)["steps"]
+
+
+def test_an_option_the_person_picked_goes_without_the_research_and_one_nobody_picked_does_not(tmp_path):
+    """The agent asks on a card, as the hold tells it to, and the click was refused: they had to type it again."""
+    from opentrain.kernel.tools.train import recipe_skip, research_hold
+
+    ctx = _chat(tmp_path, agent="train")
+    skip, wait = "Skip the research and train now", "Wait for the research"
+    ask = lambda answer, **how: _asked(ctx, "The research takes 30 min. Wait?", [wait, skip], answer, **how)  # noqa: E731
+
+    def refused():
+        with pytest.raises(ToolError, match="nor an option they picked"):
+            recipe_skip(ctx, skip)
+
+    ask(wait)
+    refused()  # they picked the other one
+    ask(skip, by="autonomous")
+    refused()
+    for status, by in (("rejected", "person"), ("defaulted", None)):  # dismissed; the time to answer ran out
+        ctx.project.store.create("question", {"session_id": ctx.session_id, "status": status, "answers": [[skip]], "by": by,
+                                              "questions": [{"question": "Wait?", "options": [wait, skip]}]})
+        refused()
+    ask(skip)
+    with pytest.raises(ToolError, match="nor an option they picked"):
+        recipe_skip(ctx, "train now")  # part of an option is not the one they picked
+    assert recipe_skip(ctx, skip)["skipped"] and research_hold(ctx.project, ctx.session_id, "x") is None
+    kept = ctx.project.session(ctx.session_id)["metadata"]["research_skipped"]
+    assert kept["quote"] == skip and kept["asked"] == "The research takes 30 min. Wait?"
 
 
 def test_with_nobody_to_ask_the_agent_may_go_on_once_a_design_failed(tmp_path):

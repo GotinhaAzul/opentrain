@@ -8,7 +8,7 @@ description: Research the recipe for the goal before any plan or run that trains
 Goal in, one recipe out. It runs in the background as a job, often 10 to 40 minutes; a plan that trains and every
 job that trains wait for its recipe. Tell the person it is running and end your turn: the recipe wakes you. It is
 OpenTrain's recommendation: report it as that, never your own reading of the papers beside it. Only the person's own
-words go without it (`recipe skip`).
+decision goes without it (`recipe skip`).
 
 ## When
 

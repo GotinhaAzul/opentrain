@@ -74,7 +74,7 @@ def recipe_state(ctx: ToolContext) -> str | None:
 # from one search and a paper it never opened (a pretraining plan, 2026-12-24) trained what nobody researched, and a
 # recommendation written while the research ran (2026-12-27) went to the person before the research had read a
 # page. Until `recipe design` files a recipe, a plan that trains and every job that trains are held, and the agent is
-# told to wait for it. Only the person's own words go without it (``recipe_skip``).
+# told to wait for it. Only the person's own decision goes without it (``recipe_skip``).
 
 NEEDS_NO_RECIPE = ("eval", "sample_base", "serve")
 """Plan steps that use a model as it is (score it, see it try the tasks, serve it): they run before any research.
@@ -130,7 +130,7 @@ def _researching(j: dict[str, Any]) -> str:
 
 WAIT = ("Tell the person the research is running and what it is looking at, give no recommendation of your own "
         "(a method, a model, data or a plan: that is the recipe's), and end your turn: the recipe wakes you when it is "
-        "filed. Only the person can say to go without it (`recipe skip` with their words).")
+        "filed. Only the person can say to go without it (`recipe skip` with their words, or the option they picked).")
 
 
 def research_hold(project: Any, sid: str | None, doing: str) -> str | None:
@@ -151,7 +151,7 @@ def research_hold(project: Any, sid: str | None, doing: str) -> str | None:
                else "filed no recipe")
         other = ("go without it (`recipe skip`, no quote: nobody is here to ask) and say so in your report"
                  if autonomy.is_on(project, sid) else
-                 "ask the person whether to go without it (`recipe skip` with their words)")
+                 "ask the person whether to go without it (`recipe skip` with their words, or the option they picked)")
         return (f"Held, nothing ran or was spent: {doing} waits for OpenTrain's research, and the last one (job "
                 f"{last['id']}) {how}{times}. Start `recipe design` again with the goal and what you checked, or "
                 f"{other}.")
@@ -174,12 +174,14 @@ def plan_needs_recipe(steps: list[dict[str, Any]] | None) -> bool:
 
 
 def recipe_skip(ctx: ToolContext, quote: str = "") -> Any:
-    """The person said to go without research: their words, checked against what they typed in this chat. A design
+    """The person said to go without research: ``quote`` is their words, checked against what they typed in this chat, or
+    the whole option they picked on a question card (a click is their decision, though not their words). A design
     still running is stopped. Plans and training then run without a recipe, and say so. In autonomous mode nobody
     answers: once a design has ended without a recipe, the agent may decide it (no quote)."""
     from opentrain.kernel import autonomy
     from opentrain.kernel.plan import root_session
-    from opentrain.kernel.tools.recipe_design import person_messages, quoted
+    from opentrain.kernel.questions import answers
+    from opentrain.kernel.tools.recipe_design import _words, person_messages, quoted
 
     sid = ctx.session_id
     if has_recipe(ctx.project, sid):
@@ -187,19 +189,22 @@ def recipe_skip(ctx: ToolContext, quote: str = "") -> Any:
     chat = root_session(ctx.project, sid)
     alone = (not quote and autonomy.is_on(ctx.project, sid) and bool(design_jobs(ctx.project, sid))
              and not design_running(ctx.project, sid))
-    if not alone and (not quote or not quoted(person_messages(ctx, chat), quote)):
-        raise ToolError("quote is not the person's words in this chat, word for word: only they can say to go without "
-                        "OpenTrain's research. Ask them, or start `recipe design`")
+    picked = {} if alone else next((a for a in answers(ctx.project, chat)
+                                    if any(_words(quote) == _words(o) for o in a.get("options") or [])), {})
+    if not alone and (not quote or not (picked or quoted(person_messages(ctx, chat), quote))):
+        raise ToolError("quote is not the person's words in this chat, word for word, nor an option they picked: only "
+                        "they can say to go without OpenTrain's research. Ask them, or start `recipe design`")
     if running := design_running(ctx.project, sid):
         _jobs(ctx).cancel(running["id"], by="the person (go without research)", quiet=True)
     from opentrain.kernel.store import lock_for
 
     with lock_for(chat):
         ctx.project.store.update("session", chat, {"metadata": {"research_skipped": {
-            **({"autonomous": True} if alone else {"quote": quote}), "at": time.time()}}})
+            **({"autonomous": True} if alone else {"quote": quote}),
+            **({"asked": picked["question"]} if picked else {}), "at": time.time()}}})
     return {"skipped": True, **({} if alone else {"quote": quote}),
             "note": "Plans and training now run without a recipe, "
-                    + ("as you decided after the research failed. " if alone else "on the person's word. ") + "Say on the plan and in your "
+                    + ("as you decided after the research failed. " if alone else "as the person decided. ") + "Say on the plan and in your "
                     "reply that nothing was researched, and what you base each choice on."}
 
 
@@ -3121,7 +3126,7 @@ def tools() -> list[Tool]:
              "training": {"type": "object", "description": "e.g. {name, why, method, base_model, settings}"}}),
           recipe_set, title=lambda a: "recipes", changes_state=True),
         T("recipe_skip", "Go without OpenTrain's research, only when the person said so: `quote` is their words in "
-          "this chat, word for word. Until a recipe is filed, a plan that trains and every job that trains are held; "
+          "this chat, or the option they picked on a card, word for word. Until a recipe is filed, a plan that trains and every job that trains are held; "
           "this lifts that hold (and stops a design that runs). Never on your own judgment, except in "
           "autonomous mode after a design ended without a recipe: then without a quote.",
           S({"quote": {"type": "string"}}, []), recipe_skip, title=lambda a: "go without research",
