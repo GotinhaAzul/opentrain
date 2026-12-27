@@ -1377,6 +1377,11 @@ def person_messages(ctx, chat: str) -> list[str]:
     return [text for _, text in person_said(ctx, chat)]
 
 
+def message_said(m: dict[str, Any]) -> str:
+    """A message's words; of one the app wrote around the person's, only what they typed."""
+    return (m["said"] if "said" in m else "\n".join(p.get("text") or "" for p in m["parts"] if p["type"] == "text")).strip()
+
+
 def person_said(ctx, chat: str) -> list[tuple[float, str]]:
     """``person_messages``, each with when it was written."""
     from opentrain.kernel.questions import answers
@@ -1386,8 +1391,7 @@ def person_said(ctx, chat: str) -> list[tuple[float, str]]:
         if m["role"] != "user":
             continue
         at = float((m.get("time") or {}).get("created") or at)
-        text = m["said"] if "said" in m else "\n".join(p.get("text") or "" for p in m["parts"] if p["type"] == "text")
-        if text := text.strip():
+        if text := message_said(m):
             out.append((at, text))
     out += [(a["at"], a["quote"]) for a in answers(ctx.project, chat) if "quote" in a]
     return sorted(out, key=lambda x: x[0])

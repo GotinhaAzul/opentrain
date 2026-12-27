@@ -9,8 +9,9 @@ says so here.
 ### OpenTrain's research comes first, and the chat shows it is still running
 - Until `recipe design` files a recipe, a plan that trains and every job that trains (paid, or free on this machine
   with a method) are held, with how far the research is and what to do. Scoring the base, sampling it and serving
-  are not held. Only the person goes without it: `recipe skip` with their quote (checked against their
-  messages), or an option they picked on a card, lifts the hold and stops a design that runs. An outside agent's chat (`opentrain bridge`) is never held.
+  are not held. Only the person goes without it: `recipe skip` with what they typed, or an option they picked on
+  a card, lifts the hold and stops a design that runs. A model reads the chat to say whether they decided that: "4B"
+  picked on a card about the model's size does not. When no model can be asked, OpenTrain asks them on its own card. An outside agent's chat (`opentrain bridge`) is never held.
 - While the team reads, the main agent does not read papers and pages itself or write its own research page in Live;
   it is told to say the research is running, give no recommendation of its own and end its turn. The filed recipe is
   reported as OpenTrain's recommendation, never beside the agent's own reading.

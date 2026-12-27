@@ -4,6 +4,7 @@ person's own words go without it. The recipe agent sees the person's own files, 
 imported."""
 
 import asyncio
+import json
 import time
 import types
 
@@ -125,35 +126,129 @@ def test_a_free_training_run_waits_for_the_research_and_a_helper_script_does_not
         assert "research" not in str(exc), str(exc)
 
 
-def test_only_the_persons_words_go_without_the_research(tmp_path):
-    from opentrain.kernel.tools.train import plan_set, recipe_skip, research_hold
+def _reads(monkeypatch, *replies):
+    """The model that reads the chat answers these in turn; what it was shown comes back."""
+    from opentrain.kernel import complete
+
+    shown, left = [], list(replies)
+
+    def answer(model, messages, **kw):
+        shown.append(messages[-1]["content"])
+        reply = left.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return complete.Completion(reply if isinstance(reply, str) else json.dumps(reply), 0.1)
+
+    monkeypatch.setattr(complete, "complete", answer)
+    return shown
+
+
+YES, NO = {"without_research": True, "why": "They said to skip it."}, {"without_research": False, "why": "They chose a size."}
+
+
+def _skip(ctx, quote=""):
+    from opentrain.kernel.tools.train import recipe_skip
+
+    return asyncio.run(recipe_skip(ctx, quote))
+
+
+def test_only_the_persons_words_go_without_the_research(tmp_path, monkeypatch):
+    from opentrain.kernel.tools.train import plan_set, research_hold
 
     ctx = _chat(tmp_path, agent="train")
     cancelled = []
     ctx.project.services["jobs"] = types.SimpleNamespace(cancel=lambda jid, **k: cancelled.append((jid, k)))
+    shown = _reads(monkeypatch, YES)
     job = _design(ctx)
     _said(ctx, "the assistant can skip research", role="assistant")
     with pytest.raises(ToolError, match="not the person's words"):
-        recipe_skip(ctx, "skip research")
+        _skip(ctx, "skip research")
+    assert not shown  # nobody said it: no model is asked
     _said(ctx, "no research needed, just train it on my data")
-    out = recipe_skip(ctx, "no research needed")
+    out = _skip(ctx, "no research needed")
+    assert "The agent had said: the assistant can skip research\nThe person wrote: no research needed, just" in shown[0]
     assert out["skipped"] and "nothing was researched" in out["note"]
     assert cancelled == [(job["id"], {"by": "the person (go without research)", "quiet": True})]
     assert research_hold(ctx.project, ctx.session_id, "x") is None
     assert plan_set(ctx, "r", STEPS)["steps"]
 
 
-def test_an_option_the_person_picked_goes_without_the_research_and_one_nobody_picked_does_not(tmp_path):
-    """The agent asks on a card, as the hold tells it to, and the click was refused: they had to type it again."""
+@pytest.mark.parametrize("how", ["picked", "typed"])
+def test_an_answer_about_something_else_is_not_leave_to_go_without_the_research(tmp_path, monkeypatch, how):
+    """Laxman's review of #294: "4B" on a card about the model's size lifted the hold and stopped the research."""
+    from opentrain.kernel.tools.train import research_hold
+
+    ctx = _chat(tmp_path, agent="train")
+    ctx.project.services["jobs"] = types.SimpleNamespace(cancel=lambda *a, **k: pytest.fail("the research was stopped"))
+    _design(ctx)
+    if how == "picked":
+        _asked(ctx, "Which model size?", ["4B", "9B"], "4B")
+    else:
+        _said(ctx, "use 4B")
+    shown = _reads(monkeypatch, NO)
+    with pytest.raises(ToolError, match="did not decide to go without OpenTrain's research: They chose a size"):
+        _skip(ctx, "4B")
+    assert research_hold(ctx.project, ctx.session_id, "x")
+    assert ('Which model size?\nOptions: ["4B", "9B"]\nThe person picked: 4B' if how == "picked" else "wrote: use 4B") in shown[0]
+
+
+@pytest.mark.parametrize("unread", ["no JSON here", {"without_research": "true"}, RuntimeError("no such model")])
+@pytest.mark.parametrize("answer", ["Train without research", "Wait for the research", None, "autonomous"])
+def test_when_no_model_can_say_the_person_is_asked_on_opentrains_own_card(tmp_path, monkeypatch, unread, answer):
+    """Codex and Cursor answer only as the chat's agent: there the person's own click decides, on a card the agent did not
+    write."""
+    from opentrain.kernel.questions import Questions
     from opentrain.kernel.tools.train import recipe_skip, research_hold
+
+    ctx = _chat(tmp_path, agent="train")
+    ctx.message_id, ctx.call_id = "m", "c"
+    cards = ctx.project.services["questions"] = Questions(ctx.project)
+    _said(ctx, "skip the research")
+    if answer == "autonomous":
+        ctx.project.store.update("session", ctx.session_id, {"metadata": {"autonomous": {"at": time.time()}}})
+    _reads(monkeypatch, unread)
+
+    async def go():
+        call = asyncio.ensure_future(recipe_skip(ctx, "skip the research"))
+        while not cards.waiting and not call.done():
+            await asyncio.sleep(0.01)
+        if cards.waiting:
+            qid = next(iter(cards.waiting))
+            cards.answer_with_message(qid, "why?") if answer is None else cards.reply(qid, [[answer]])
+        return await call
+
+    if answer == "Train without research":
+        assert asyncio.run(go())["skipped"] and research_hold(ctx.project, ctx.session_id, "x") is None
+        return
+    with pytest.raises(ToolError, match="the hold stays"):
+        asyncio.run(go())
+    assert research_hold(ctx.project, ctx.session_id, "x")
+
+
+def test_a_long_chat_is_read_with_the_words_that_were_quoted(tmp_path, monkeypatch):
+    ctx = _chat(tmp_path, agent="train")
+    _said(ctx, "no research please")
+    for i in range(30):
+        _said(ctx, f"note {i} " + "x" * 9000)
+    shown = _reads(monkeypatch, YES)
+    assert _skip(ctx, "no research please")["skipped"]
+    assert len(shown[0]) < 90_000 and "no research please" in shown[0] and "note 29" in shown[0]
+    assert "earlier entries left out" in shown[0] and "note 3 " not in shown[0]
+    assert shown[0].index("no research please") < shown[0].index("note 28") < shown[0].index("note 29")  # oldest first
+
+
+def test_an_option_the_person_picked_goes_without_the_research_and_one_nobody_picked_does_not(tmp_path, monkeypatch):
+    """The agent asks on a card, as the hold tells it to, and the click was refused: they had to type it again."""
+    from opentrain.kernel.tools.train import research_hold
 
     ctx = _chat(tmp_path, agent="train")
     skip, wait = "Skip the research and train now", "Wait for the research"
     ask = lambda answer, **how: _asked(ctx, "The research takes 30 min. Wait?", [wait, skip], answer, **how)  # noqa: E731
+    shown = _reads(monkeypatch, YES)
 
     def refused():
         with pytest.raises(ToolError, match="nor an option they picked"):
-            recipe_skip(ctx, skip)
+            _skip(ctx, skip)
 
     ask(wait)
     refused()  # they picked the other one
@@ -165,30 +260,31 @@ def test_an_option_the_person_picked_goes_without_the_research_and_one_nobody_pi
         refused()
     ask(skip)
     with pytest.raises(ToolError, match="nor an option they picked"):
-        recipe_skip(ctx, "train now")  # part of an option is not the one they picked
-    assert recipe_skip(ctx, skip)["skipped"] and research_hold(ctx.project, ctx.session_id, "x") is None
+        _skip(ctx, "train now")  # part of an option is not the one they picked
+    assert not shown
+    assert _skip(ctx, skip)["skipped"] and research_hold(ctx.project, ctx.session_id, "x") is None
     kept = ctx.project.session(ctx.session_id)["metadata"]["research_skipped"]
-    assert kept["quote"] == skip and kept["asked"] == "The research takes 30 min. Wait?"
+    assert kept["quote"] == skip and kept["why"] == "They said to skip it."
 
 
 def test_with_nobody_to_ask_the_agent_may_go_on_once_a_design_failed(tmp_path):
     """Autonomous mode: designs that keep failing would be started again for ever, since only the person could skip."""
-    from opentrain.kernel.tools.train import recipe_skip, research_hold
+    from opentrain.kernel.tools.train import research_hold
 
     ctx = _chat(tmp_path, agent="train")
     with pytest.raises(ToolError, match="not the person's words"):
-        recipe_skip(ctx)
+        _skip(ctx)
     ctx.project.store.update("session", ctx.session_id, {"metadata": {"autonomous": {"at": time.time()}}})
     with pytest.raises(ToolError, match="not the person's words"):  # nothing was tried yet
-        recipe_skip(ctx)
+        _skip(ctx)
     _design(ctx, state="failed", error="no search answered")
     job = _design(ctx)
     with pytest.raises(ToolError, match="not the person's words"):  # one still runs
-        recipe_skip(ctx)
+        _skip(ctx)
     ctx.project.store.update("job", job["id"], {"state": "failed", "error": "no search answered"})
     why = research_hold(ctx.project, ctx.session_id, "a plan that trains")
     assert "2 ended without one so far" in why and "no search answered" in why and "nobody is here to ask" in why
-    assert "quote" not in recipe_skip(ctx) and research_hold(ctx.project, ctx.session_id, "x") is None
+    assert "quote" not in _skip(ctx) and research_hold(ctx.project, ctx.session_id, "x") is None
 
 
 def test_an_outside_agents_chat_is_never_held(tmp_path):
