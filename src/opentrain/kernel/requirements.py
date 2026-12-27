@@ -5,8 +5,10 @@ One file per project, ``<state>/requirements.json``. Each entry is one thing the
 - ``quote``: their exact words. Code checks the words appear in one of their own messages (``quote_supported``);
   a quote it cannot find is refused. A quote is never rewritten or removed: a later message of theirs can only
   replace it with a new entry (``supersedes``), and the old one stays on record, marked replaced.
-- ``asked``: for an answer they gave on a question card, the question and whether they picked an offered option. These
-  entries are OpenTrain's own: ``load`` puts in every answer the record lacks, so none depends on an agent noting it.
+- ``asked``: for an answer they gave on a question card, the question. These entries are OpenTrain's own: ``load``
+  puts in every answer the record lacks, so none depends on an agent noting it.
+- ``options``: in place of ``quote``, the card's options they picked. An agent wrote those, so such an entry is shown as
+  that, is named only by its id, is never a quote, and never replaces what they typed.
 - ``readings``: what an agent takes the words to mean, each with who read it and, for a term that is not plain
   English (a named model kind, a method, a metric), the source the reading came from. Agents add readings; the
   latest is the current one.
@@ -97,6 +99,13 @@ def _digest(rec: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
 
 
+def _said(project: Any, chat: str) -> list[tuple[float, str]]:
+    """``person_messages`` with when each was written."""
+    from opentrain.kernel.tools.recipe_design import person_said
+
+    return person_said(types.SimpleNamespace(project=project), chat)
+
+
 def _entry_id(chat: str, quote: str) -> str:
     return "q" + hashlib.sha256(f"{chat}\n{' '.join(_words(quote))}".encode()).hexdigest()[:8]
 
@@ -110,13 +119,17 @@ def load(project: Any) -> dict[str, Any]:
         rec = {"entries": [], "hash": ""}
     elif rec.get("hash") != _digest(rec):
         rec["tampered"] = rec.get("tampered") or time.time()
+    given = {a["id"]: a for a in answers(project)}
     if rec.get("tampered"):
         for e in rec["entries"]:
-            e["verified"] = bool(where(person_messages(project, e.get("chat", "")), e.get("quote", "")))
+            card = given.get((e.get("asked") or {}).get("id")) or {}
+            e["verified"] = (e["options"] == card.get("options") if e.get("options") else
+                             bool(where(person_messages(project, e.get("chat", "")), e.get("quote", ""))))
     have = {(e.get("asked") or {}).get("id") for e in rec["entries"]}
-    rec["entries"] += [{"id": _entry_id(a["chat"], a["id"]), "chat": a["chat"], "quote": a["answer"], "by": "person",
-                        "at": a["at"], "asked": {k: a[k] for k in ("id", "question", "offered")}, "ambiguous": None,
-                        "readings": [], "checks": [], "built": []} for a in answers(project) if a["id"] not in have]
+    rec["entries"] += [{"id": _entry_id(a["chat"], a["id"]), "chat": a["chat"], "by": "person", "at": a["at"],
+                        **{k: a[k] for k in ("quote", "options") if k in a},
+                        "asked": {k: a[k] for k in ("id", "question")}, "ambiguous": None,
+                        "readings": [], "checks": [], "built": []} for a in given.values() if a["id"] not in have]
     rec["entries"].sort(key=lambda e: float(e.get("at") or 0))  # a later one can overrule an earlier one
     return rec
 
@@ -128,16 +141,27 @@ def _save(project: Any, rec: dict[str, Any]) -> dict[str, Any]:
 
 
 def entries(project: Any, chat: str | None = None, current: bool = True) -> list[dict[str, Any]]:
-    """The entries of ``chat`` (every chat without one); ``current``: only those no later message replaced."""
-    return [e for e in load(project)["entries"]
-            if (chat is None or e.get("chat") == chat) and not (current and e.get("superseded_by"))]
+    """The entries of ``chat`` (every chat without one), to be read; ``current``: only those no later message replaced.
+    Words that repeat a sealed task's text are withheld, as they are among the person's messages."""
+    return _readable(project, [e for e in load(project)["entries"]
+                               if (chat is None or e.get("chat") == chat) and not (current and e.get("superseded_by"))])
+
+
+def _readable(project: Any, es: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from opentrain.kernel.tools.recipe_design import WITHHELD, _sealed_texts
+    from opentrain.recipes.research import leaks
+
+    sealed = _sealed_texts(types.SimpleNamespace(project=project))
+    return [{**{k: v for k, v in e.items() if k not in ("options", "asked")}, "quote": WITHHELD}
+            if leaks([e.get("quote", ""), *e.get("options", []), (e.get("asked") or {}).get("question", "")], sealed)
+            else e for e in es]
 
 
 def _find(rec: dict[str, Any], key: str, chat: str | None = None) -> dict[str, Any] | None:
-    """An entry by id, or by its quote's words."""
+    """An entry by id, or by its quote's words (options they picked are no quote)."""
     words = " ".join(_words(key))
     for e in rec["entries"]:
-        if e["id"] == key.strip() or (words and " ".join(_words(e["quote"])) == words
+        if e["id"] == key.strip() or (words and " ".join(_words(e.get("quote", ""))) == words
                                       and (chat is None or e.get("chat") == chat)):
             return e
     return None
@@ -146,14 +170,16 @@ def _find(rec: dict[str, Any], key: str, chat: str | None = None) -> dict[str, A
 def lock(project: Any, chat: str, quote: str, *, by: str, supersedes: str = "") -> dict[str, Any]:
     """The entry for ``quote``, added when it is new. Refused when the words are not in the person's messages in
     ``chat``. ``supersedes``: the entry (id or quote) these words replace, only when they come from a later
-    message of theirs than the one it quotes; the old entry stays on record, marked replaced."""
+    message of theirs than the one it quotes; the old entry stays on record, marked replaced. Options they picked
+    are named by their entry's id, and replace nothing."""
     quote = " ".join(str(quote or "").split())
-    msgs = person_messages(project, chat)
+    said = _said(project, chat)
+    msgs = [text for _, text in said]
     found, rec = where(msgs, quote), load(project)
     entry = _find(rec, quote, chat)
     if not found and (entry is None or not entry.get("verified", True)):
         raise RequestError(f"\"{quote[:80]}\" isn't in the person's messages; quote their exact words "
-                           "(`recipe chat` reads them)")
+                           "(`recipe chat` reads them), or name an option they picked by its entry's id")
     if entry is None:
         entry = {"id": _entry_id(chat, quote), "chat": chat, "quote": quote, "message": found[0], "by": by,
                  "at": time.time(), "ambiguous": None, "readings": [], "checks": [], "built": []}
@@ -162,7 +188,9 @@ def lock(project: Any, chat: str, quote: str, *, by: str, supersedes: str = "") 
         old = _find(rec, supersedes, chat)
         if old is None or old is entry:
             raise RequestError(f"supersedes {supersedes!r} names no other entry of this chat: give its id or quote")
-        now, was = where(msgs, entry["quote"]), where(msgs, old["quote"])  # an answer to a question has its place too
+        now, was = where(msgs, entry.get("quote", "")), where(msgs, old.get("quote", ""))
+        if old.get("options"):  # picked between two messages: its place is after those written by then
+            was = [sum(at <= old["at"] for at, _ in said)]
         if not now or (was and now[-1] <= was[-1 if old.get("supersedes") or old.get("asked") else 0]):
             raise RequestError(f"\"{quote[:80]}\" is not in a message of theirs later than the one {old['id']} "
                                "quotes: only a later message of the person's changes what they asked for; record "
@@ -416,22 +444,14 @@ def as_asked(e: dict[str, Any]) -> str:
     return f"{UNVERIFIED} (no check passed on the delivered model)"
 
 
-def _quoted(project: Any, es: list[dict[str, Any]]) -> list[str]:
-    """Each entry's words, an answer with the question it answers: "yes" says nothing without it. Words that repeat a
-    sealed task's text are withheld, as they are among the person's messages."""
-    from opentrain.kernel.tools.recipe_design import WITHHELD, _sealed_texts
-    from opentrain.recipes.research import leaks
-
-    sealed, out = _sealed_texts(types.SimpleNamespace(project=project)), []
-    for e in es:
-        a = e.get("asked")
-        if leaks([e["quote"], (a or {}).get("question", "")], sealed):
-            out.append(WITHHELD)
-        else:
-            how = ("the option they picked for" if a and a["offered"]
-                   else "their own words, none of the options, answering")
-            out.append(f"\u201c{e['quote']}\u201d" + (f" ({how}: {a['question']})" if a else ""))
-    return out
+def words(e: dict[str, Any]) -> str:
+    """An entry as every brief and report shows it: their words in quotes, an answer with its question ("yes" says
+    nothing without it), and options they picked as the agent's wording."""
+    asked = (e.get("asked") or {}).get("question", "")
+    if e.get("options"):
+        picked = ", ".join(f"\u201c{o}\u201d" for o in e["options"])
+        return f"picked on a card, in the agent's words and not theirs: {picked} (asked: {asked})"
+    return f"\u201c{e['quote']}\u201d" + (f" (typed in answer to: {asked})" if asked else "")
 
 
 def built_words(e: dict[str, Any]) -> str:
@@ -444,19 +464,45 @@ def built_words(e: dict[str, Any]) -> str:
             + (f" ({b['url']})" if b.get("url") else ""))
 
 
+SHOWN = 4000
+"""Characters of the record a brief carries, as JSON shows them. Past it whole entries are left out, options they picked
+before anything they typed, and of each the ones furthest from the first and the latest (as ``tool.clip`` cuts); the
+brief says how many and which call reads them all."""
+
+
 def brief_lines(project: Any, chat: str) -> list[str]:
-    """The record for an agent's brief: each quote, its readings so far, and its checks. It informs; nothing waits
-    on it."""
+    """The record for an agent's brief: each quote, its readings so far, and its checks, within ``SHOWN``. It informs;
+    nothing waits on it."""
     es = entries(project, chat)
     if not es:
         return []
-    out = ["The request record: their words, with the readings and checks so far (add a reading or a check "
-           "with `recipe request`; a reading can be wrong, so cite its source):"]
-    for e, words in zip(es, _quoted(project, es)):
+    head = ("The request record: their words, with the readings and checks so far (add a reading or a check "
+            "with `recipe request`; a reading can be wrong, so cite its source):")
+    lines = {}
+    for n, e in enumerate(es):
         amb = {True: ", ambiguous", False: ""}.get(e.get("ambiguous"), "")
-        out.append(f"- {e['id']} {words}{amb}: read as {_reading(e)}"
-                   + ("; checks: " + "; ".join(c["check"] for c in e["checks"]) if e.get("checks") else ""))
+        lines[n] = _cut(f"- {e['id']} {words(e)}{amb}: read as {_reading(e)}"
+                        + ("; checks: " + "; ".join(c["check"] for c in e["checks"]) if e.get("checks") else ""))
+    out = [head, *lines.values()]
+    for n in sorted(lines, key=lambda n: (not es[n].get("options"), -min(n, len(es) - 1 - n))):
+        if _size(out) <= SHOWN:
+            break
+        del lines[n]
+        out = [head, f"({len(es) - len(lines)} of {len(es)} entries are not shown here: `recipe request` with no quote "
+                     "reads the whole record)", *lines.values()]
     return out
+
+
+def _size(shown: Any) -> int:
+    return len(json.dumps(shown, indent=1))
+
+
+def _cut(line: str) -> str:
+    """``line`` within a third of ``SHOWN``, so the first and the latest always fit."""
+    whole = line
+    while _size(line) > SHOWN // 3:
+        line = line[:len(line) * 9 // 10]
+    return line if line == whole else line + "\u2026 (cut: `recipe request` with no quote reads it whole)"
 
 
 def beside_work(project: Any, sid: str) -> list[str]:
@@ -481,20 +527,21 @@ def asked_lines(project: Any, chat: str | None = None, check: bool = True) -> li
         except Exception:  # noqa: BLE001 - the record is reported as it stands
             pass
     rec = load(project)
-    es = [e for e in rec["entries"] if (chat is None or e.get("chat") == chat) and not e.get("superseded_by")]
+    es = _readable(project, [e for e in rec["entries"]
+                             if (chat is None or e.get("chat") == chat) and not e.get("superseded_by")])
     if not es:
         return []
     out = []
     if rec.get("tampered"):
         out.append("(the request record was edited outside its tools; its quotes were checked again against the "
                    "person's messages)")
-    for e, words in zip(es, _quoted(project, es)):
+    for e in es:
         if e.get("asked") and not (e.get("readings") or e.get("checks") or e.get("built")):
-            out.append(f"- {words}")  # an answer nobody read, built or checked anything for: only what they said
+            out.append(f"- {words(e)}")  # an answer nobody read, built or checked anything for: only what they said
             continue
         unv = "" if e.get("verified", True) else " [quote no longer found in their messages]"
         checks = "; ".join(f"{c['check']}: {_result(c)}" + (f" ({c['evidence']})" if c.get("evidence") else "")
                            for c in e.get("checks") or []) or f"none: {UNVERIFIED}"
-        out.append(f"- {words}{unv}: read as {_reading(e)}. Built: {built_words(e)}. "
+        out.append(f"- {words(e)}{unv}: read as {_reading(e)}. Built: {built_words(e)}. "
                    f"Checks: {checks}.")
     return out

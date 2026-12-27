@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from opentrain.kernel.jobs import JobContext
-from opentrain.kernel.tool import Tool, ToolContext, ToolError, ToolResult, schema
+from opentrain.kernel.requirements import SHOWN
+from opentrain.kernel.tool import MAX_OUTPUT, Tool, ToolContext, ToolError, ToolResult, schema
 from opentrain.kernel.views import SCHEMA as VIEW
 from opentrain.recipes.data.recipe import PRESETS
 
@@ -349,7 +350,8 @@ def plan_set(ctx: ToolContext, recipe: str, steps: list[dict[str, Any]], goal: s
 
 
 def _request(ctx: ToolContext) -> dict[str, Any]:
-    """What the person asked for, beside the plan that is to meet it."""
+    """What the person asked for, beside the plan that is to meet it. ``plan_show`` puts it first and its result may be
+    longer by as much (``max_output``: two thirds of it is the head), so nothing else of the plan is cut for it."""
     from opentrain.kernel.requirements import beside_work
 
     lines = beside_work(ctx.project, ctx.session_id)
@@ -404,7 +406,7 @@ def plan_show(ctx: ToolContext) -> Any:
 
     out = show(ctx.project, ctx.session_id) or {"plan": None, "note": "this chat has no plan yet; set one with plan_set"}
     work = worklist.shown(ctx.project, ctx.session_id)
-    return {**out, **({"work": work} if work else {}), **_request(ctx)}
+    return {**_request(ctx), **out, **({"work": work} if work else {})}
 
 
 def plan_file(ctx: ToolContext, job: str, step: str) -> Any:
@@ -3064,7 +3066,8 @@ def tools() -> list[Tool]:
             ["reason"]), work_end, changes_state=True),
         T("plan_show", "This chat's plan as it stands: each step's state, job, estimate, cost so far and result, "
           "whether it is approved, and the totals. A step's state is what all its runs come to (`all_runs`); `others`: what runs "
-          "outside the steps. States: planned, skipped, ready, running, succeeded, failed, cancelled.", S(), plan_show),
+          "outside the steps. States: planned, skipped, ready, running, succeeded, failed, cancelled.", S(), plan_show,
+          max_output=MAX_OUTPUT + 3 * (SHOWN + 100) // 2),
         T("sample_run", "Job: attempt training tasks n times each, several at once, each in its own history-free box, "
           "then verify every attempt by the task's tests. teacher: base (the default: the untrained base model), a trained "
           "version id (v1, v2: a keep-what-passes round on its own passes), or frontier (the user's Claude Code/Codex: no "

@@ -20,6 +20,7 @@ permissions:
   "attempt_show": allow
   "recipe_show": allow
   "plan_show": allow
+  "request_lock": allow
   "status": allow
   "read": allow
   "glob": allow

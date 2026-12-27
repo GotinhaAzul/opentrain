@@ -5,6 +5,7 @@ quote with its check result (UNVERIFIED until a check ran)."""
 from __future__ import annotations
 
 import json
+import time
 import types
 
 import pytest
@@ -34,7 +35,8 @@ def _chat(tmp_path, agent="recipe"):
 
 
 def _said(ctx, words, role="user"):
-    msg = ctx.project.store.create("message", {"session_id": ctx.session_id, "role": role})
+    msg = ctx.project.store.create("message", {"session_id": ctx.session_id, "role": role,
+                                                    "time": {"created": time.time()}})
     ctx.project.store.create("part", {"session_id": ctx.session_id, "message_id": msg["id"], "type": "text",
                                       "text": words})
 
@@ -303,7 +305,7 @@ def _asked(ctx, question, options, answer, by=None, **kw):
         waiting = asyncio.ensure_future(cards.ask(ctx, [{"question": question, "options": options, **kw}]))
         while not cards.waiting:
             await asyncio.sleep(0)
-        cards.reply(next(iter(cards.waiting)), [[answer]], by=by)
+        cards.reply(next(iter(cards.waiting)), [answer if isinstance(answer, list) else [answer]], by=by)
         await waiting
 
     asyncio.run(go())
@@ -324,8 +326,8 @@ def test_what_they_answer_on_a_card_is_on_the_record_with_its_question(tmp_path)
                                 "questions": [{"question": "When?", "options": ["Later"]}], "time": {"created": 1.0}})
     lines = REQ.brief_lines(p, chat)[1:]
     assert len(lines) == 4
-    assert "\u201clike our old support macros\u201d (their own words, none of the options, answering: Which tone" in lines[0]
-    assert "\u201cEnglish\u201d (the option they picked for: Which languages?)" in lines[1]
+    assert "\u201clike our old support macros\u201d (typed in answer to: Which tone" in lines[0]
+    assert "in the agent's words and not theirs: \u201cEnglish\u201d (asked: Which languages?)" in lines[1]
     assert "Keep the short ones?" in lines[2] and "And the long ones?" in lines[3]
     assert not (p.state / REQ.FILE).exists()  # reading the record writes nothing
     # an answer is a quote like any other: read, checked, and shown in the report as only their words until then
@@ -423,3 +425,103 @@ def test_the_reports_targets_start_from_what_they_asked_and_then_the_last_plans_
     line = autonomy.targets(p, chat)
     assert line.startswith("what the person asked for, by the checks on record: 0 of 2 met, 1 missed, 1 not measured")
     assert line.endswith(alone)
+
+
+def test_an_option_they_picked_is_never_their_words_and_never_replaces_what_they_typed(tmp_path):
+    from opentrain.kernel.tools.recipe_design import person_messages, quoted
+
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    _said(ctx, "train me a decision model")
+    typed = REQ.lock(p, chat, "a decision model", by="main")
+    _asked(ctx, "Which should I build?", ["A reranker (Recommended)", "A decision model"], "A reranker (Recommended)")
+    assert person_messages(ctx, chat) == ["train me a decision model"]  # what `said:` and every quote is checked against
+    assert not quoted(person_messages(ctx, chat), "A reranker") and not REQ.quote_supported(p, "A reranker", chat)
+    picked = next(e for e in REQ.entries(p, chat) if e.get("options"))
+    for words in ("A reranker", "A reranker (Recommended)", picked["id"]):
+        with pytest.raises(REQ.RequestError):
+            REQ.lock(p, chat, words, by="main", supersedes=typed["id"])
+    REQ.note(p, chat, REQ.lock(p, chat, picked["id"], by="main")["id"], by="main", reading="scores each option")
+    first, second = REQ.brief_lines(p, chat)[1:]
+    assert "\u201ca decision model\u201d" in first
+    assert "in the agent's words and not theirs: \u201cA reranker (Recommended)\u201d" in second and "scores each" in second
+    report = REQ.asked_lines(p, chat)
+    assert len(report) == 2 and "the agent's words and not theirs" in report[1]
+    # what they typed before the card does not undo it; what they type after does
+    with pytest.raises(REQ.RequestError, match="only a later message"):
+        REQ.lock(p, chat, "train me", by="main", supersedes=picked["id"])
+    _said(ctx, "no, not a reranker")
+    REQ.lock(p, chat, "not a reranker", by="main", supersedes=picked["id"])
+    assert [e["quote"] for e in REQ.entries(p, chat)] == ["a decision model", "not a reranker"]
+
+
+def test_options_and_typed_words_in_one_answer_are_kept_apart(tmp_path):
+    from opentrain.kernel.tools.recipe_design import person_messages
+
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    _asked(ctx, "Tone?", ["Formal", "Plain", "Warm"], ["Plain", "Warm", "but never rude"], multiple=True)
+    assert person_messages(ctx, chat) == ["but never rude"]
+    picked, typed = REQ.brief_lines(p, chat)[1:]
+    assert "\u201cPlain\u201d, \u201cWarm\u201d (asked: Tone?)" in picked and "but never rude" not in picked
+    assert "\u201cbut never rude\u201d (typed in answer to: Tone?)" in typed
+
+
+def test_a_long_record_is_cut_to_a_size_options_first_and_the_brief_names_the_call_that_reads_it_all(tmp_path):
+    from opentrain.kernel import plan, review
+    from opentrain.kernel.agent import Agents
+    from opentrain.kernel.permission import Permissions
+    from opentrain.kernel.tools import recipe_design
+
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    _said(ctx, "train an option picker")
+    REQ.lock(p, chat, "an option picker", by="main")
+    for n in range(40):
+        _asked(ctx, f"Question {n}: " + "which of these do you want for the thing above " * 3, ["Yes, do that", "No"],
+               f"my own words {n}" if n in (15, 25) else "Yes, do that")
+    lines = REQ.brief_lines(p, chat)
+    assert len(json.dumps(lines, indent=1)) <= REQ.SHOWN
+    assert "of 41 entries are not shown here: `recipe request`" in lines[1]
+    text = "\n".join(lines)
+    assert "an option picker" in text and "my own words 15" in text and "my own words 25" in text
+    plan.set_plan(p, chat, "r", [{"kind": "train", "estimate_usd": 1}], goal="g")
+    assert lines[1] in review.brief(p, chat, plan._record(p, chat))
+    # the call it names reads every one, for the data reviewer too
+    whole = recipe_design.request_lock(ctx)
+    assert len(whole["entries"]) == 41 and len(whole["asked_versus_built"]) == 41
+    assert not Permissions(p).hidden(Agents(p).get("review"), "request_lock")
+    # one answer longer than the whole room is cut, and says so
+    _asked(ctx, "Anything else?", ["No"], "a very long answer " * 2000)
+    last = REQ.brief_lines(p, chat)
+    assert len(json.dumps(last, indent=1)) <= REQ.SHOWN and "(cut: `recipe request`" in last[-1]
+
+
+def test_the_record_pushes_nothing_out_of_a_long_plan(tmp_path):
+    from opentrain.kernel import plan
+    from opentrain.kernel.tool import MAX_OUTPUT, _normalize
+    from opentrain.kernel.tools import train
+
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    for n in range(30):  # each approval keeps a copy of the plan, so the result is long
+        plan.set_plan(p, chat, "r", [{"kind": "train", "label": f"step {n} {k} " + "x" * 200} for k in range(5)])
+        plan.approve(p, chat)
+    tool = next(t for t in train.tools() if t.name == "plan_show")
+    before = _normalize(train.plan_show(ctx), ctx, MAX_OUTPUT).output
+    head, tail = before.split("\n\n... [")[0], before.split("] ...\n\n")[1]
+    for n in range(40):
+        _asked(ctx, f"Question {n}: " + "which of these do you want for the thing above " * 3, ["Yes", "No"], "Yes")
+    after = _normalize(train.plan_show(ctx), ctx, tool.max_output).output
+    assert '"request"' in after and head.lstrip("{") in after and after.endswith(tail)
+
+
+def test_the_record_read_whole_withholds_a_sealed_tasks_text(tmp_path, monkeypatch):
+    from opentrain.kernel.tools import recipe_design
+
+    ctx = _chat(tmp_path)
+    task = "write a function that merges two sorted lists of customer orders by their delivery date"
+    monkeypatch.setattr(recipe_design, "_sealed_texts", lambda c: [task])
+    _asked(ctx, "What should it do?", [task, "Other"], task)
+    whole = json.dumps(recipe_design.request_lock(ctx))
+    assert "customer orders" not in whole and recipe_design.WITHHELD in whole

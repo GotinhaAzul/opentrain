@@ -16,9 +16,9 @@ from opentrain.kernel.tool import ToolContext, ToolError
 
 def answers(project: Any, chat: str | None = None) -> list[dict[str, Any]]:
     """What the person answered on the question cards of ``chat`` and its subagents (every chat without one), oldest
-    first: ``{id, chat, question, answer, offered, at}``, ``offered`` when every part of the answer is an option the
-    card offered. Every answer they gave is one, whatever it says; never one taken for them (a default, autonomous
-    mode) nor a key. A message they wrote instead of answering the card is among their messages already."""
+    first: ``{id, chat, question, at}`` with ``quote``, what they typed, or ``options``, the options they picked: the
+    agent wrote those, so they are never the person's words. An answer that is both is two. Never one taken for them
+    (a default, autonomous mode) nor a key. A message they wrote instead of answering is among their messages already."""
     from opentrain.kernel.plan import root_session
 
     out = []
@@ -33,11 +33,14 @@ def answers(project: Any, chat: str | None = None) -> list[dict[str, Any]]:
             continue
         t = q.get("time") or {}
         for i, (asked, given) in enumerate(zip(q.get("questions") or [], q.get("answers") or [])):
-            if (text := " ".join(", ".join(given).split())) and not asked.get("secret"):
-                out.append({"id": f"{q['id']}.{i}", "chat": root, "answer": text,
-                            "question": " ".join(str(asked["question"]).split()),
-                            "offered": all(g in asked["options"] for g in given),
-                            "at": float(t.get("answered") or t.get("created") or 0)})
+            if asked.get("secret") or not asked.get("options"):
+                continue
+            row = {"id": f"{q['id']}.{i}", "chat": root, "question": " ".join(str(asked["question"]).split()),
+                   "at": float(t.get("answered") or t.get("created") or 0)}
+            if picked := [g for g in given if g in asked["options"]]:
+                out.append({**row, "id": f"{row['id']}.picked", "options": picked})
+            if typed := " ".join(" ".join(g for g in given if g not in asked["options"]).split()):
+                out.append({**row, "quote": typed})
     return sorted(out, key=lambda a: a["at"])
 
 
