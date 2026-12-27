@@ -41,6 +41,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from opentrain.kernel import idle as idle_limit
@@ -96,6 +97,8 @@ class Turn:
     saves: bool = False  # told to end (SIGTERM), its CLI first saves the turn to its session
     replaced: bool = False  # only its reply is cut: what its CLI started in the background goes on
     calls: set = field(default_factory=set)  # OpenTrain's tool calls, still running
+    changing: dict = field(default_factory=dict)  # those of them the calls written later wait for (task -> None)
+    held: set = field(default_factory=set)  # part ids of the calls that wait for one of those, and have not run
     own_calls: set = field(default_factory=set)  # ids of the calls to an agent provider's own shell, still running
     handed: list = field(default_factory=list)  # (message id, text) of what the person wrote, told with a call's result
     job_news: bool = False  # news of a job reached the agent during it, with a call's result
@@ -1212,6 +1215,7 @@ class Runner:
         in between tells it, ``_settle_crashed``)."""
         sid, name = turn.session_id, part["tool"]["name"]
         turn.calls.discard(task)  # the turn's end does not cancel it (``_end_calls``)
+        turn.changing.pop(task, None)  # the agent knows it still runs: its next calls do not wait for it
         self.left.setdefault(sid, {})[task] = part
         task.add_done_callback(lambda t: self._left_ended(sid, part, key, t))
         told = (f"Still running, not stopped: while this {name} call runs, the person wrote to you"
@@ -1870,15 +1874,57 @@ class Runner:
     async def _run_calls(self, turn: Turn, agent: Any, calls: list[llm.ToolCall]) -> None:
         resolved = [self._resolve(c.name, c.input) for c in calls]
         parts = [self._tool_part(turn, n, a, c.id, called) for c, (n, a, called, _) in zip(calls, resolved)]
-        await asyncio.gather(*(self._attend(turn, p, self._execute(turn, agent, n, a, c.id, p, error=err))
+        await asyncio.gather(*(self._attend(turn, p, partial(self._execute, turn, agent, n, a, c.id, p, error=err))
                                for c, (n, a, _, err), p in zip(calls, resolved, parts)))
 
-    async def _attend(self, turn: Turn, part: dict[str, Any], call: Any) -> None:
+    def _start_call(self, turn: Turn, part: dict[str, Any], call: Callable[[], Any]) -> asyncio.Task:
+        """Start a call of the turn. The calls of one reply run at once, except that a call waits for those written
+        before it that may change something (``opentrain.ot.SIDE_BY_SIDE`` are the ones that do not): an edit has
+        ended before the job written after it starts. Called in the order the agent wrote them."""
+        from opentrain.ot import SIDE_BY_SIDE
+
+        before = list(turn.changing)
+
+        async def in_order() -> ToolResult:
+            if before:
+                turn.held.add(part["id"])
+                try:
+                    await asyncio.wait(before)
+                except asyncio.CancelledError:
+                    self.store.update("part", part["id"], {"tool": {"state": "error", "error": "interrupted",
+                                                                    "time": {"end": _now()}}})
+                    raise
+                finally:
+                    turn.held.discard(part["id"])
+                self.store.update("part", part["id"], {"tool": {"time": {"start": _now()}}})
+            return await call()
+
+        task = asyncio.get_running_loop().create_task(in_order())
+        if part["tool"]["name"] not in SIDE_BY_SIDE:
+            turn.changing[task] = None
+            task.add_done_callback(lambda t: turn.changing.pop(t, None))
+        return task
+
+    async def _not_run(self, part: dict[str, Any], said: str, task: asyncio.Task | None = None) -> ToolResult:
+        """The person wrote before this call began (``task``: it waited for an earlier one): it does not run."""
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        told = (f"Not run yet: the person wrote to you{f': {said}' if said else ''}. Answer them now; then make this "
+                f"{part['tool']['name']} call again if it is still needed.")
+        self.store.update("part", part["id"], {"tool": {"state": "error", "error": "not run: you wrote first",
+                                                        "told": told, "time": {"end": _now()}}})
+        return ToolResult(told, metadata={"error": True})
+
+    async def _attend(self, turn: Turn, part: dict[str, Any], call: Callable[[], Any]) -> None:
         """Run one call of the turn until it ends, or until the person writes while it runs."""
-        task = asyncio.get_running_loop().create_task(call)
+        task = self._start_call(turn, part, call)
         try:
             if await self._written_over(turn, task):
-                self._leave_running(turn, task, part)
+                if part["id"] in turn.held:
+                    await self._not_run(part, "", task)
+                else:
+                    self._leave_running(turn, task, part)
         except asyncio.CancelledError:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
@@ -2088,15 +2134,13 @@ class Runner:
             self._read(sid)
         said = self._hand_over(sid)
         if said:  # the person wrote since the last call: they come first, and this call has not run
-            msg = (f"Not run yet: the person wrote to you: {said}. Answer them now; then make this {name} call again "
-                   "if it is still needed.")
-            self.store.update("part", part["id"], {"tool": {"state": "error", "error": "not run: you wrote first",
-                                                            "time": {"end": _now()}}})
-            return ToolResult(msg, metadata={"error": True})
-        task = asyncio.get_running_loop().create_task(self._execute(turn, agent, name, args, call_id, part,
-                                                                    error=error, begin=lambda: self.repeats.begin(key)))
+            return await self._not_run(part, said)
+        task = self._start_call(turn, part, partial(self._execute, turn, agent, name, args, call_id, part, error=error,
+                                                    begin=lambda: self.repeats.begin(key)))
         try:
             if await self._written_over(turn, task):
+                if part["id"] in turn.held:
+                    return await self._not_run(part, self._hand_over(sid), task)
                 return self._leave_running(turn, task, part, key, self._hand_over(sid))
             return task.result()
         except asyncio.CancelledError:

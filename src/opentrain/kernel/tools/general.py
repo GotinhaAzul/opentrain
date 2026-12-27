@@ -634,7 +634,8 @@ def tools() -> list[Tool]:
     return [
         Tool("shell", "Run a bash command and wait for it (up to `timeout`). Use for git, tests, inspecting repos and "
              "logs. Anything long or paid (a rollout, an eval harness, a training script) goes through `run command` "
-             "instead, so it is a tracked run; processes a command leaves in the background are followed as a job.",
+             "instead, so it is a tracked run; processes a command leaves in the background are followed as a job. A reply's "
+             "calls run together, but one written after a call that can change something (any shell) waits for it to end.",
              schema({"command": {"type": "string"}, "timeout": {"type": "number", "description": "seconds, default 120"},
                      "description": {"type": "string", "description": "5-10 words on what it does"},
                      "workdir": {"type": "string"}}, ["command"]),

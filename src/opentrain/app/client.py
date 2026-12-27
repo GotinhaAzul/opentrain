@@ -11,7 +11,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -66,11 +66,14 @@ class Client(_Base):
     """Blocking client."""
 
     def request(self, method: str, path: str, body: dict | None = None, query: dict | None = None,
-                timeout: float = 60) -> Any:
+                timeout: float = 60, taken: Callable[[], None] | None = None) -> Any:
+        """``taken`` is called once the server answers that it has the request, which may be long before its result."""
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(self._url(path, query), data=data, method=method, headers=self.headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
+                if taken is not None:
+                    taken()
                 raw = r.read()
         except urllib.error.HTTPError as exc:
             try:

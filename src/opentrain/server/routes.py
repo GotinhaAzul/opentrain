@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -175,21 +176,34 @@ def _repeat_id(b: dict) -> str | None:
 
 @routes.post("/api/session/{sid}/tool-call")
 async def tool_call(request: web.Request):
-    """An agent provider's tool call, arriving through the MCP bridge."""
-    b = await body_of(request)
-    r = _runner(request)
-    try:
-        res = await r.external_tool_call(request.match_info["sid"], b.get("name", ""), b.get("input") or {},
-                                         b.get("call_id") or "", _repeat_id(b))
-    except Exception as exc:  # noqa: BLE001 - a slash command's failure is shown to the person, not raised
-        return ok({"output": str(exc), "is_error": True})
-    if request.transport is None or request.transport.is_closing():  # nobody is there to read it
-        r.news_lost(request.match_info["sid"], res)
+    """An agent provider's tool call, arriving through the MCP bridge. The answer's headers go out as soon as the call
+    has its place among the turn's calls, so the bridge can send the reply's next one (``Bridge.serve``); the result
+    follows when the call ends."""
     from opentrain.kernel import images
+    from opentrain.kernel.tool import ToolResult
 
+    b = await body_of(request)
+    r, sid = _runner(request), request.match_info["sid"]
+    call = asyncio.ensure_future(r.external_tool_call(sid, b.get("name", ""), b.get("input") or {},
+                                                      b.get("call_id") or "", _repeat_id(b)))
+    await asyncio.sleep(0)  # the call runs up to its first wait: it has its place
+    answer = web.StreamResponse(headers={"Content-Type": "application/json; charset=utf-8"})
+    try:
+        await answer.prepare(request)
+    except ConnectionError:  # the caller is gone already; the call goes on, as it does when that happens later
+        pass
+    try:
+        res = await call
+    except Exception as exc:  # noqa: BLE001 - a slash command's failure is shown to the person, not raised
+        res = ToolResult(str(exc), metadata={"error": True})
+    if request.transport is None or request.transport.is_closing():  # nobody is there to read it
+        r.news_lost(sid, res)
+        return answer
     img = images.payload(res.metadata)
-    return ok({"output": res.output, "is_error": bool(res.metadata.get("error")),
-               **({"image": {"mime": img[0], "data": img[1]}} if img else {})})
+    await answer.write_eof(json.dumps({"output": res.output, "is_error": bool(res.metadata.get("error")),
+                                       **({"image": {"mime": img[0], "data": img[1]}} if img else {})},
+                                      default=str).encode())
+    return answer
 
 
 @routes.get("/api/outside/tools")
