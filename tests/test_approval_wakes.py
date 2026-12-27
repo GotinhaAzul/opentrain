@@ -5,7 +5,6 @@ lost, and nothing happened in the chat for 70 minutes."""
 
 from __future__ import annotations
 
-import time
 import types
 
 import pytest
@@ -173,21 +172,3 @@ def test_an_approval_saved_without_its_message_reaches_the_agent_when_it_is_sent
     c.post(f"/api/session/{sid}/plan/approve", {})
     told = _told(c, sid)
     assert len(told) == 1 and told[0]["approved"] == ["Train the reader", "Score it"]
-
-
-def test_a_decision_from_a_page_opened_before_the_update_is_told_once_and_never_lost(live):
-    c, sid, project, _ = _chat(live, "old3", [["a"], ["b"], ["c"]])
-    other = c.post("/api/session", {"model": "scripted/old3"})["id"]
-
-    def old_page(a, chat):
-        c.post(f"/api/artifacts/{a['id']}/decide", {"option": "Keep v1", "note": "", "version": 1})
-        c.post(f"/api/session/{chat}/prompt", {"text": f"Ship v2? Keep v1. (decided on Release, #/a/{a['id']})",
-                                               "decided": True, "said": "Keep v1."})
-
-    old_page(_page(project, sid), sid)
-    assert len(_said(c, sid)) == 1
-    old_page(_page(project, sid), other)  # opened beside another chat: the page's own chat is told
-    assert len(_said(c, sid)) == 2 and not _said(c, other)
-    time.sleep(1.1)  # decisions are dated to the second
-    old_page(_page(project, None), other)  # nobody was told of this one: the page's own message is the only one
-    assert len(_said(c, sid)) == 2 and len(_said(c, other)) == 1

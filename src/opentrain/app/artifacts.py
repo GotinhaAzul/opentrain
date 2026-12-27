@@ -316,9 +316,9 @@ def list_all(state: Path) -> list[dict[str, Any]]:
 
 @_locked
 def decide(state: Path, aid: str, option: str, note: str = "", by: str = "person",
-           version: int | None = None, told: str | None = None) -> dict[str, Any]:
+           version: int | None = None) -> dict[str, Any]:
     """Record the decision on the latest version (in place: it is part of that version's record).
-    With ``version``, only if that is still the latest. ``told``: the chat the caller hands it to."""
+    With ``version``, only if that is still the latest."""
     vs = _versions(state, aid)
     if not vs:
         raise ArtifactError(f"no artifact {aid!r}")
@@ -334,19 +334,13 @@ def decide(state: Path, aid: str, option: str, note: str = "", by: str = "person
         raise ArtifactError(f"choose one of: {', '.join(d['options'])}")
     if d.get("chosen"):
         raise ArtifactError(f"{aid} was already decided: {d['chosen']}")
-    d.update(chosen=option, note=str(note)[:2000], by=by, at=_now(), **({"told": told} if told else {}))
+    d.update(chosen=option, note=str(note)[:2000], by=by, at=_now())
     write_json(vs[-1], art)
     _emit(state, "artifact.decided", art)
     return art
 
 
 IN_WORDS = "Answered in their words"
-
-
-def last_decision(state: Path) -> dict[str, Any]:
-    """The person's latest decision on any page ({} without one). ``told``: the chat it was handed to with it."""
-    made = [a["decision"] for a in list_all(state) if (a.get("decision") or {}).get("by") == "person"]
-    return max(made, key=lambda d: d.get("at") or "", default={})
 
 
 def decided_words(art: dict[str, Any]) -> tuple[str, str]:

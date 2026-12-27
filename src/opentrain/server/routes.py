@@ -111,16 +111,12 @@ async def prompt(request: web.Request):
     if not text:
         raise ApiError(400, "text is required")
     sid = request.match_info["sid"]
-    if b.get("decided"):  # an app page opened before an update hands over by itself what the server now does
-        from opentrain.app import artifacts
+    if b.get("decided") and "approved" in b:  # an app page opened before an update hands over its approval by itself
         from opentrain.kernel.plan import tell_approval
 
-        if "approved" in b:  # its approval of the plan
-            tell_approval(project_of(request), sid)
-            return ok({"told": True}, 202)
-        if artifacts.last_decision(project_of(request).state).get("told"):
-            return ok({"told": True}, 202)
-    else:  # typed in the chat: it answers any decision this chat's pages are waiting on
+        tell_approval(project_of(request), sid)
+        return ok({"told": True}, 202)
+    if not b.get("decided"):  # typed in the chat: it answers any decision this chat's pages are waiting on
         from opentrain.app import artifacts
 
         closed = artifacts.answer_in_words(project_of(request).state, sid, text)

@@ -418,7 +418,7 @@ async def decide_artifact(request: web.Request):
         sid = ""
     try:  # with the version on screen: a page that changed since is never decided blind
         a = await asyncio.to_thread(artifacts.decide, p.state, request.match_info["id"], str(b.get("option") or ""),
-                                    str(b.get("note") or ""), version=v, told=sid)
+                                    str(b.get("note") or ""), version=v)
     except artifacts.StaleVersion as exc:
         raise ApiError(409, str(exc), "stale_version") from None
     except artifacts.ArtifactError as exc:
