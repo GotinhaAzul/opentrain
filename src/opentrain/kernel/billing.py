@@ -22,9 +22,9 @@ import datetime as dt
 import functools
 import logging
 import time
-from typing import Any
+from typing import Any, Literal
 
-from opentrain.kernel.cost import ACCRUED, BILLED, METERED, QUOTE, record
+from opentrain.kernel.cost import ACCRUED, BILLED, METERED, NOT_IN_BILL, QUOTE, record
 
 log = logging.getLogger(__name__)
 SETTLE_AFTER = 15 * 60
@@ -34,6 +34,9 @@ LAG_ACCEPT = 6 * 3600
 """Modal's report can lag hours. Until it has an hour at or past the job's last one, what it shows may be part of
 the bill, so it is not taken as final (the job keeps the figure measured from its run time); after this long with
 nothing later reported (an idle workspace), what is there is taken."""
+UNNAMED = "unnamed"
+"""Modal's report was read and has no row for the app. Not $0: the app may be in another account's report, or its hours
+not reported yet."""
 
 
 def _hour(ts: float) -> dt.datetime:
@@ -90,12 +93,14 @@ def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
 
 def modal_cost(*, start: float, end: float, app_name: str | None = None, app_id: str | None = None,
                others: list[tuple[float, float]] | None = None, report=None,
-               complete_by: float | None = None, now: float | None = None, tail: float = 0.0) -> float | None:
+               complete_by: float | None = None, now: float | None = None,
+               tail: float = 0.0) -> float | Literal["unnamed"] | None:
     """What Modal charged one job for an app it used between ``start`` and ``end``. Each hour's bill is
     split among the jobs that used the app in that hour (``others``: their start and end), by how long
     each used it; a job alone in an hour pays all of it (the server's start and idle minutes included).
-    None when the report cannot be read, or, with ``complete_by`` (a time), when it does not yet reach the hour
-    holding ``end`` and that time has not passed: the bill may still be coming in (``LAG_ACCEPT``). ``tail``:
+    ``UNNAMED`` when no row in those hours names the app. None when the report cannot be read, or, with
+    ``complete_by`` (a time), when it does not yet reach the hour holding ``end`` and that time has not passed: the
+    bill may still be coming in (``LAG_ACCEPT``). ``tail``:
     seconds after ``end`` the app still bills for the job (a model server's idle window before it scales down);
     an hour the tail reaches is split like the rest, and need not be reported yet."""
     rows = _rows(start, end + tail, report)
@@ -104,7 +109,7 @@ def modal_cost(*, start: float, end: float, app_name: str | None = None, app_id:
     if complete_by is not None and (now or time.time()) < complete_by and end > start \
             and not any(r["hour"] >= _hour(end - 1).timestamp() for r in rows):
         return None
-    total = 0.0
+    total, named = 0.0, False
     for r in rows:
         if (app_id and r["object_id"] != app_id) or (not app_id and r["description"] != app_name):
             continue
@@ -112,9 +117,10 @@ def modal_cost(*, start: float, end: float, app_name: str | None = None, app_id:
         mine = _overlap(start, end + tail, h0, h1)
         if mine <= 0:
             continue
+        named = True
         theirs = sum(_overlap(s0, s1, h0, h1) for s0, s1 in (others or []))
         total += r["cost"] * mine / (mine + theirs)
-    return round(total, 4)
+    return round(total, 4) if named else UNNAMED
 
 
 def runpod_cost(*, pod_id: str, start: float, end: float, others: list[tuple[float, float]] | None = None,
@@ -179,8 +185,16 @@ def _correct(project: Any, j: dict[str, Any], usd: float, source: str) -> None:
         ledger.billed(rid)
     fields: dict[str, Any] = {"cost_usd": usd, "cost_source": source, "estimate_usd_was": estimate}
     if final:
-        fields["cost"] = {**record(j), BILLED: {"usd": usd, "source": source, "through": time.time()}}
+        fields["cost"] = {**record(j), BILLED: {"usd": usd, "source": source, "through": time.time()},
+                          NOT_IN_BILL: None}
     project.store.update("job", j["id"], fields)
+
+
+def _not_in_bill(project: Any, j: dict[str, Any], apps: list[str], now: float) -> None:
+    """Modal's report names none of ``apps``: the job stays at its own figure, and its cost record says so."""
+    rec = record(j)
+    if (rec.get(NOT_IN_BILL) or {}).get("apps") != apps:
+        project.store.update("job", j["id"], {"cost": {**rec, NOT_IN_BILL: {"apps": apps, "read_at": now}}})
 
 
 def _ts(v: Any) -> float | None:
@@ -302,10 +316,14 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
                                 complete_by=last + LAG_ACCEPT if final else None, now=now) for a in j["modal_apps"]]
             if None in costs:
                 continue
-            usd = round(sum(c or 0.0 for c in costs), 4)
-            if None not in stops.values() and now - last >= SETTLE_AFTER:  # all stopped, last hour billed: final
+            missing = [a for a, c in zip(j["modal_apps"], costs, strict=True) if c == UNNAMED]
+            usd = round(sum(c for c in costs if c != UNNAMED), 4)
+            settled = final and now - last >= SETTLE_AFTER  # all stopped, and the last hour billed
+            if settled and missing:
+                _not_in_bill(project, j, missing, now)
+            if settled and not missing:
                 done += _try_correct(project, j, usd, "modal")
-            elif usd > float(j.get("cost_usd") or 0.0):  # still up: the spend gets what it has billed so far
+            elif usd > float(j.get("cost_usd") or 0.0):  # still open: the spend gets what it has billed so far
                 done += _try_correct(project, j, usd, "estimate")
             continue
         if now - end > GIVE_UP_AFTER:
@@ -318,8 +336,10 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
                           for o in jobs if o["id"] != j["id"] and name in served(o)]
                 costs.append(modal_cost(start=start, end=end, app_name=name, others=others, report=bill,
                                         complete_by=end + LAG_ACCEPT, now=now, tail=tail))
-            if None not in costs:
-                done += _try_correct(project, j, round(sum(c or 0.0 for c in costs), 4), "modal")
+            if missing := [n for n, c in zip(servers, costs, strict=True) if c == UNNAMED]:
+                _not_in_bill(project, j, missing, now)
+            elif None not in costs:
+                done += _try_correct(project, j, round(sum(costs), 4), "modal")
             continue
         app_name, app_id = j.get("serving_app"), j.get("modal_app")
         backend_rec: dict[str, Any] = {}
@@ -345,9 +365,10 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
                   for o in jobs if o["id"] != j["id"] and app_name and o.get("serving_app") == app_name]
         usd = modal_cost(start=start, end=end, app_name=app_name, app_id=app_id, others=others, report=bill,
                          complete_by=end + LAG_ACCEPT, now=now)
-        if usd is None:
-            continue
-        done += _try_correct(project, j, usd, "modal")
+        if usd == UNNAMED:
+            _not_in_bill(project, j, [app_id or app_name], now)
+        elif usd is not None:
+            done += _try_correct(project, j, usd, "modal")
     return done
 
 

@@ -56,3 +56,77 @@ def test_runpod_cost_from_its_hourly_pod_billing():
     body = {"records": [{"podId": "p1", "startTime": "2026-12-01T13:00:00Z", "endTime": "2026-12-01T14:00:00Z",
                          "totalAmount": 1.6}]}
     assert billing.runpod_cost(pod_id="p1", start=H13 + 600, end=H13 + 1800, fetch=lambda pid: body) == 1.6
+
+
+# bandr-grep, Dec 24 2026: job ...fnLvzwB as its record says it. Its GPU ran 21.8 minutes; Modal's report, read hours
+# later, had other apps' rows and none for this one. It was booked "$0.0000 billed by modal", -$0.7895 in the ledger.
+UNNAMED_START, UNNAMED_END = 1798126529.736793, 1798127839.586333
+
+
+def _unnamed_job(tmp_path, apps=("ap-zi4xkB5HpRzDFXV9cgQEXC",)):
+    from opentrain.kernel.cost import ACCRUED
+    from opentrain.kernel.spend import Ledger
+
+    store = Store(tmp_path / ".opentrain")
+    project = SimpleNamespace(store=store, state=tmp_path / ".opentrain", directory=tmp_path)
+    led = Ledger(project.state)
+    rid = led.reserve(3.5, "Screen 3 untrained small models on 80 dev tasks", "r")
+    led.settle(rid, 0.7895, ACCRUED)
+    j = store.create("job", {
+        "kind": "command", "state": "failed", "cost_usd": 0.7895, "cost_source": "accrued", "reservation": rid,
+        "estimate_usd": 3.5, "usd_per_hour": 2.17, "modal_apps": list(apps),
+        "modal_apps_stopped": {a: 1798127780.0 for a in apps},
+        "cost": {"quote": 3.5, "accrued": {"usd": 0.7895, "basis": "21.8 min at $2.17/h, to its end"}},
+        "time": {"started": UNNAMED_START, "ended": UNNAMED_END}})
+    return project, j
+
+
+def _row(app, usd, hour="2026-12-24T16:00:00"):
+    return {"object_id": app, "description": "x", "interval_start": hour, "cost": str(usd)}
+
+
+def test_a_bill_that_does_not_name_the_app_is_not_a_bill_of_zero(tmp_path):
+    from opentrain.kernel import cost
+    from opentrain.kernel.spend import summary
+
+    project, j = _unnamed_job(tmp_path)
+    app = j["modal_apps"][0]
+    hour = dt.datetime.fromtimestamp(UNNAMED_START, dt.UTC).strftime("%Y-%m-%dT%H:00:00")
+    rows = [_row("ap-someone-else", "9.00", hour)]
+    later = UNNAMED_END + 7 * 3600  # past the time Modal's report may lag
+    assert billing.reconcile(project, now=later, report=_report(rows), apps=[]) == 0
+    got = project.store.get("job", j["id"])
+    assert (got["cost_usd"], got["cost_source"]) == (0.7895, "accrued")
+    s = summary(project.state, "r")
+    assert (s["accrued_usd"], s["billed_usd"]) == (0.7895, 0.0)
+    assert got["cost"]["not_in_bill"]["apps"] == [app]
+    assert f"Modal's bill does not name {app}" in cost.how(got["cost"], "accrued")
+    # a later report names it: that is the bill, and a row of $0 is a bill too
+    assert billing.reconcile(project, now=later + 600, report=_report([*rows, _row(app, "0", hour)]), apps=[]) == 1
+    got = project.store.get("job", j["id"])
+    assert (got["cost_usd"], got["cost_source"]) == (0.0, "modal") and not got["cost"].get("not_in_bill")
+    assert summary(project.state, "r")["billed_usd"] == 0.0 == summary(project.state, "r")["accrued_usd"]
+
+
+def test_a_bill_that_names_only_some_of_a_jobs_apps_is_not_final(tmp_path):
+    project, j = _unnamed_job(tmp_path, ("ap-named", "ap-unnamed"))
+    hour = dt.datetime.fromtimestamp(UNNAMED_START, dt.UTC).strftime("%Y-%m-%dT%H:00:00")
+    later = UNNAMED_END + 7 * 3600
+    billing.reconcile(project, now=later, report=_report([_row("ap-named", "0.10", hour)]), apps=[])
+    got = project.store.get("job", j["id"])
+    assert got["cost_usd"] == 0.7895 and got["cost"]["not_in_bill"]["apps"] == ["ap-unnamed"]
+    # what is billed so far already passes the estimate: the spend takes it, still open
+    billing.reconcile(project, now=later, report=_report([_row("ap-named", "1.50", hour)]), apps=[])
+    got = project.store.get("job", j["id"])
+    assert got["cost_usd"] == 1.5 and got["cost_source"] == "estimate"
+
+
+def test_a_served_jobs_server_missing_from_the_bill_keeps_its_measured_cost(tmp_path):
+    store = Store(tmp_path / ".opentrain")
+    project = SimpleNamespace(store=store, state=tmp_path / ".opentrain", directory=tmp_path)
+    many = store.create("job", {"kind": "label", "state": "succeeded", "cost_usd": 1.0, "cost_source": "measured",
+                                "serving_apps": ["opentrain-serve-x"], "time": {"started": H13, "ended": H13 + 3600}})
+    one = store.create("job", {"kind": "train", "state": "succeeded", "cost_usd": 2.0, "cost_source": "estimate",
+                               "modal_app": "ap-1", "time": {"started": H13, "ended": H13 + 3600}})
+    assert billing.reconcile(project, now=H13 + 9 * 3600, report=_report([_row("ap-9", "9", "2026-12-01T13:00:00")])) == 0
+    assert store.get("job", many["id"])["cost_usd"] == 1.0 and store.get("job", one["id"])["cost_usd"] == 2.0

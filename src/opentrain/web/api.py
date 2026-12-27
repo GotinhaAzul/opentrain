@@ -1272,15 +1272,17 @@ ENDED_STATES = ("succeeded", "failed", "cancelled")
 
 def job_evidence(job: dict[str, Any]) -> dict[str, Any]:
     """A job's resource release and cost as recorded (shape above): ``unknown`` where nothing recorded them."""
+    from opentrain.kernel.billing import OPEN
+
     rel = job.get("release") if isinstance(job.get("release"), dict) else None
     release = {"state": "unknown", "at": None, "evidence": None, **(rel or {})}  # passed through as written
     release["state"] = str(release.get("state") or "unknown")
     usd, source = job.get("cost_usd"), job.get("cost_source")
     ended = job.get("state") in ENDED_STATES
-    if source and source != "estimate":
-        settlement = "billed"
-    elif source == "estimate":
+    if source in OPEN and source:
         settlement = "pending" if ended else "estimate"
+    elif source:
+        settlement = "billed"
     elif not ended and (usd is not None or job.get("estimate_usd")):
         settlement = "running"
     else:
