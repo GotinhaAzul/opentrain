@@ -107,7 +107,7 @@ def test_the_deliverable_exists_from_the_first_version_and_never_overwrites_a_fo
     assert sorted(p.name for p in (other / "opentrain-delivery").iterdir()) == ["notes.txt"]
 
 
-def test_the_deliverable_names_the_best_recorded_score_in_the_metrics_direction(tmp_path):
+def test_the_deliverable_lists_every_models_score_per_test_and_names_no_leader(tmp_path):
     from opentrain.app import delivery
     from opentrain.evals.datasets import save
 
@@ -117,13 +117,16 @@ def test_the_deliverable_names_the_best_recorded_score_in_the_metrics_direction(
     reg = Registry(state)
     a = reg.add(run_id=None, base_model="m", backend="fake", checkpoint="fake://a").version
     b = reg.add(run_id=None, base_model="m", backend="fake", checkpoint="fake://b").version
-    for i, (who, wer) in enumerate(((a, 0.2), (b, 0.1))):
+    for i, (who, wer) in enumerate((("org/base", 0.3), (a, 0.2), (b, 0.1))):
         save(state, {"id": f"eval_2026010100000{i}_x", "dataset": "wer-test", "target": who, "split": "heldout",
                      "slice": "final", "test": "test_1", "time": float(i),
                      "summary": {"metric": "wer", "value": wer, "higher_is_better": False, "mean_score": wer},
                      "rows": []}, [], sealed=True)
     f = delivery.facts(state)
-    assert [(x["version"], x["higher_is_better"]) for x in f["best_recorded"]] == [(b, False)]
+    assert [(x["model"], x["value"], x["higher_is_better"]) for x in f["scores"]] == [
+        (b, 0.1, False), (a, 0.2, False), ("org/base", 0.3, False)]
+    readme = delivery.render(f)
+    assert f"  - {a}: wer 0.2 (lower is better)" in readme and "best" not in readme.lower()
 
 
 def test_a_local_adapter_registers_and_a_folder_that_is_not_one_says_which_field(tmp_path):

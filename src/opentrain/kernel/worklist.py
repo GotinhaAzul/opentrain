@@ -646,54 +646,30 @@ def _target(project: Any, sid: str) -> Any:
         return None
 
 
-def _test(ev: dict[str, Any]) -> tuple[Any, ...]:
-    """Which test an eval is on: evals compare only when this is the same."""
-    return (ev.get("dataset"), ev.get("split"), ev.get("test") or ev.get("slice"), ev.get("heldout_sha"))
+def scores(project: Any, sid: str) -> list[dict[str, Any]]:
+    """What was scored in this chat (``evals.scoreboard``): its evals and its subagents', and any eval a
+    work item names as its evidence."""
+    from opentrain.evals.scoreboard import scoreboard
+    from opentrain.kernel.autonomy import _chat_evals
 
-
-def best(project: Any, sid: str) -> list[dict[str, Any]]:
-    """The leading scored result on each test the scored items were measured on, newest test first. One per test:
-    which test matters is the agent's and the person's call, so none is chosen here. A test whose direction no
-    record field gives (``kernel.metric``) lists its newest result, marked ``direction: unknown``."""
-    from opentrain.kernel import metric
-
-    target = _target(project, sid)
-    by_test: dict[tuple[Any, ...], list[tuple[dict[str, Any], dict[str, Any], float]]] = {}
+    found = {r["id"]: r for r in _chat_evals(project, sid)}
     for i in (_synced(project, sid) or {}).get("items") or []:
-        if i["status"] != "scored":
-            continue
         for e in i.get("evidence") or []:
-            ev = score_exists(project, e.get("eval") or e["id"]) if e["type"] in ("eval", "job") else None
-            if ev is not None and (v := metric.value(ev)) is not None:
-                by_test.setdefault(_test(ev), []).append((i, ev, v))
-    out = []
-    for found in by_test.values():
-        higher = metric.higher_better(found[0][1], target)
-        if higher is None:
-            i, ev, v = max(found, key=lambda f: float(f[1].get("time") or 0))
-        else:
-            i, ev, v = max(found, key=lambda f: f[2] if higher else -f[2])
-        out.append({"item": i["id"], "title": i["title"], "eval": ev["id"], "dataset": ev.get("dataset"),
-                    "target": ev.get("target"), "mean_score": v, "time": float(ev.get("time") or 0),
-                    **({"direction": "unknown"} if higher is None else {})})
-    return sorted(out, key=lambda r: -r["time"])
-
-
-def _best_text(tops: list[dict[str, Any]]) -> str:
-    return "; ".join(f"{t['target']} {t['mean_score']:.4g} on {t['dataset']} ({t['title']}, eval {t['eval']}"
-                     + (", direction unknown" if t.get("direction") else "") + ")" for t in tops)
+            ref = e.get("eval") or e.get("id")
+            if e["type"] in ("eval", "job") and ref not in found and (ev := score_exists(project, ref)):
+                found[ref] = ev
+    newest = sorted(found.values(), key=lambda r: float(r.get("time") or 0), reverse=True)
+    return scoreboard(newest, lambda r: r.get("version") or r.get("target"))
 
 
 def hand_over(project: Any, sid: str, why: str) -> dict[str, Any] | None:
-    """Budget or time is running out: the best usable result on each test so far is recorded and labelled as such
-    (only the label when nothing is scored yet)."""
+    """Money or time is running out: kept with the work list, whose report then says so beside every score there is
+    (``report_lines``). No result is picked here: with none put live by the gate, that is the agent's call in its
+    report, and the person's."""
     rec = record(project, sid)
     if rec is None:
         return None
-    tops = best(project, sid)
-    label = (f"Best usable results so far ({why}): {_best_text(tops)}" if tops else
-             f"Best usable result so far ({why}): nothing scored yet")
-    out = {"label": label, "why": why, "at": time.time(), **({"best": tops} if tops else {})}
+    out = {"why": why, "at": time.time()}
     project.store.update("work", rec["id"], {"handed_over": out})
     return out
 
@@ -754,9 +730,9 @@ def _self_scored_text(project: Any, sid: str) -> str:
 
 
 def shipped_line(project: Any, sid: str, w: dict[str, Any]) -> str:
-    """What shipped, from the record only: a model version the delivery step registered, else the best scored
-    result so far and why the delivery step registered none. The agent may close the step whenever it judges; it
-    is called delivered only when a registered version shows it."""
+    """What shipped, from the record only: a model version the delivery step registered, else why it registered none;
+    and which version of the chat the gate put live, also when the delivery step names another. The agent may close
+    the step whenever it judges; it is called delivered only when a registered version shows it."""
     ship = next((i for i in w["items"] if i.get("kind") == "final"), None)
     if ship is None:
         return ""
@@ -765,9 +741,10 @@ def shipped_line(project: Any, sid: str, w: dict[str, Any]) -> str:
         return f"Delivered: {live}, promoted by the gate{_gate_said(project, live)}" + _deliverable(project)
     if ship.get("version") and ship["status"] in ("scored", "done"):
         return (f"Delivered: delivery step ({ship['version']})"
-                + ("" if ship["status"] == "scored" else ", with no eval of it recorded"))
-    tops = best(project, sid)
-    pilot = f"best so far: {_best_text(tops)}" if tops else _self_scored_text(project, sid)
+                + ("" if ship["status"] == "scored" else ", with no eval of it recorded")
+                + (f"; the gate put {live} live" if live else ""))
+    gate = (f"the gate put {live} live" if live else "no version of this chat is live through the gate"
+            if scores(project, sid) else _self_scored_text(project, sid))
     if ship["status"] in ("scored", "done"):
         why = f"marked {ship['status']} by the agent, with no model version registered by it"
     elif ship["done"]:
@@ -777,7 +754,7 @@ def shipped_line(project: Any, sid: str, w: dict[str, Any]) -> str:
                else "it is still running",
                "failed": "the final run failed", "inconclusive": ship.get("reason") or "inconclusive"
                }.get(ship["status"], "not started")
-    return f"Delivered: {pilot}; delivery step not done: {why}"
+    return f"Delivered: {gate}; delivery step not done: {why}"
 
 
 def _gate_said(project: Any, version: str) -> str:
@@ -807,8 +784,9 @@ def _deliverable(project: Any) -> str:
 
 
 def report_lines(project: Any, sid: str) -> list[str]:
-    """What shipped, then every item and its status, then the next-to-try list: the report's work section, made
-    from the record."""
+    """What shipped, how many scores there are and where they are listed, every item and its status, then the
+    next-to-try list: the report's work section, made from the record."""
+    from opentrain.evals.scoreboard import table_at
     from opentrain.kernel.plan import unseen_ends
 
     w = shown(project, sid)
@@ -817,6 +795,12 @@ def report_lines(project: Any, sid: str) -> list[str]:
     lines = [x for x in (shipped_line(project, sid, w),) if x]
     if (said := _deliverable(project)) and not any(said[2:] in x for x in lines):
         lines.append(said[2:])
+    if w.get("handed_over"):
+        lines.append(f"The work stopped with items open: {w['handed_over']['why']}.")
+    if scored := scores(project, sid):
+        tests = {(s["dataset"], s["split"], s["test"], s["rows_sha"]) for s in scored}
+        lines.append(f"Scores recorded here: {len(scored)}, of {len({s['model'] for s in scored})} model(s) on "
+                     f"{len(tests)} test(s), none ranked; each with its groups is in {table_at(project.state)}")
     lines.append(f"Work list ({len(w['items']) - w['open']} of {len(w['items'])} items have an outcome):")
     for i in w["items"]:
         status = i["status"] if i["done"] else "not done"
@@ -826,8 +810,6 @@ def report_lines(project: Any, sid: str) -> list[str]:
         lines.append(f"- {i['id']} {i['title']}: {status}" + (f" ({why})" if why else "")
                      + (f" [{refs}]" if refs else ""))
     lines += [f"- plan step {x}" for x in unseen_ends(project, sid)]
-    if w.get("handed_over"):
-        lines.append(w["handed_over"]["label"])
     if w["next_to_try"]:
         lines.append("Next to try: " + "; ".join(f"{e['title']} ({e['status']}" + (f": {e['reason']}" if e.get("reason") else "")
                                                  + ")" for e in w["next_to_try"]))

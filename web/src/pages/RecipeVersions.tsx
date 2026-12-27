@@ -105,7 +105,6 @@ export function RecipeVersionBar({ page, at, latest }: { page: string; at: numbe
   if (entries.length < 2) return null;
   const shown = shownEntry(entries, at)!;
   const current = entries[entries.length - 1];
-  const best = entries.reduce<Entry | null>((b, e) => (e.delta !== null && e.delta > 0 && (!b || e.delta > (b.delta ?? -Infinity)) ? e : b), null);
   const href = (e: Entry) => `#/a/${encodeURIComponent(page)}${e === current && latest === current.version ? "" : `?v=${e.version}`}`;
   const what = shown.kind === "Variant" ? `Variant of v${shown.of ?? "?"}: ${shown.changes.join(", ")}`
     : shown.kind === "Redesign" ? `Redesign: ${shown.changes.join(", ")}` : "The recipe as first designed";
@@ -116,7 +115,7 @@ export function RecipeVersionBar({ page, at, latest }: { page: string; at: numbe
         {entries.map((e) => (
           <a key={e.n} href={href(e)} className={`rvb-pill${e === shown ? " on" : ""}`} aria-current={e === shown ? "page" : undefined}
             title={`v${e.n}: ${e.kind}${e.delta !== null ? ` · ${signed(e.delta)}` : " · not run yet"}`}>
-            v{e.n}{e === current && <span className="rvb-cur">Current</span>}{e === best && <span className="rvb-best" aria-label="best score">★</span>}
+            v{e.n}{e === current && <span className="rvb-cur">Current</span>}
           </a>
         ))}
       </div>
@@ -124,7 +123,7 @@ export function RecipeVersionBar({ page, at, latest }: { page: string; at: numbe
         <span className="rvb-what">{what}</span>
         <span className="rvb-score">
           {shown.delta !== null
-            ? <><b className={shown.delta > 0 ? "up" : "down"}>{signed(shown.delta)}</b>{shown.model ? ` on ${shown.model}` : ""}{shown === best ? " · best so far" : ""}</>
+            ? <><b className={shown.delta > 0 ? "up" : "down"}>{signed(shown.delta)}</b>{shown.model ? ` on ${shown.model}` : ""}</>
             : "not run yet"}
         </span>
         {old && <a className="rvb-go" href={href(current)}>Older version · go to v{current.n} →</a>}

@@ -139,7 +139,7 @@ def board(state: Path, directory: Path, *, dataset: str | None = None, jobs: lis
     elif baselines:
         best = baselines[0]
         stages["baseline"] = {"state": "done", "summary": f"{len(baselines)} model{'s' * (len(baselines) > 1)} · "
-                                                          f"best {round(best['score'] * 100)}%"}
+                                                          f"highest {round(best['score'] * 100)}%"}
     else:
         stages["baseline"] = {"state": "todo", "summary": "no scores yet"}
     tr = next((j for j in train_jobs if j.get("state") == "running"), None)

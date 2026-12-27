@@ -81,24 +81,24 @@ def test_with_a_limit_it_keeps_waking_while_another_job_is_affordable_and_hands_
     _run(c, s["id"], "go")
     assert _synthetic(c, s["id"])
 
-    # the cheapest measured job costs more than what is left: no room, the best so far is handed over
+    # the cheapest measured job costs more than what is left: no room, what there is is handed over
     monkeypatch.setattr(costs, "measured", lambda project: {"run": {"usd": 1.2, "minutes": 9, "jobs": 3}})
     c, s, p = _done_plan(live, "w3b", [["Trained."]] * 4, shipped=True)
     _run(c, s["id"], "go")
     assert _synthetic(c, s["id"]) == []
-    assert "no room for another job" in worklist.record(p, s["id"])["handed_over"]["label"]
+    assert "no room for another job" in worklist.record(p, s["id"])["handed_over"]["why"]
 
 
 def test_a_flat_last_step_is_shown_with_its_interval_and_never_ends_the_run(live, monkeypatch):
     _room(monkeypatch)
     flat = {"gain": 0.004, "beyond": False, "interval": (-0.02, 0.03), "level": 0.9, "dataset": "qa",
-            "eval": "eval_2", "against": "eval_1"}
+            "eval": "eval_2", "against": "eval_1", "higher": True}
     monkeypatch.setattr(autonomy, "last_gain", lambda project, sid: flat)
     c, s, p = _done_plan(live, "w5", [["Trained."]] * 4)
     _run(c, s["id"], "go")
     said = _synthetic(c, s["id"])
-    assert said and ("no spend limit; newest trained version eval_2 against the best earlier eval_1 on qa (same "
-                     "rows, grader and settings): +0.004 in the metric's better direction (90% interval -0.020 to "
+    assert said and ("no spend limit; newest trained version eval_2 against eval_1, the highest "
+                     "earlier mean on qa (same rows, grader and settings): +0.004 in the metric's better direction (90% interval -0.020 to "
                      "+0.030)") in said[0]
     # what is untried stays in front of the agent: one flat step says nothing about a different idea
     assert f"Delivery step open: {_ship(p, s['id'])['id']}" in said[0] and "Untried or open:" in said[0] and "w2 Try data: b" in said[0]

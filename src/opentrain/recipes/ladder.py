@@ -123,7 +123,7 @@ def judge(rung: str, score: float, vs: dict[str, Any], bar: str, goal: float | N
     if goal is not None and score >= goal:
         return f"meets the goal {goal:g}: stop here", True, True
     if vs["better"]:
-        return f"beats {bar} beyond noise: the new best", True, False
+        return f"beats {bar} beyond noise: later rungs are compared with it", True, False
     rows, (low, high) = vs.get("rows", 0), vs["ci"]
     if vs["decided"]:  # not better, and the interval rules out a gain worth having
         if rung in PROMPT:
@@ -141,7 +141,7 @@ def judge(rung: str, score: float, vs: dict[str, Any], bar: str, goal: float | N
 
 def table(rows: list[dict[str, Any]]) -> str:
     """The rungs so far, one line each: what the agent reads each time a rung ends."""
-    out = ["rung | version | dev score | vs best (95% CI) | cost | minutes | decision", "--- | --- | --- | --- | --- | --- | ---"]
+    out = ["rung | version | dev score | difference (95% CI) | cost | minutes | decision", "--- | --- | --- | --- | --- | --- | ---"]
     for r in rows:
         vs = r.get("vs") or {}
         diff = (f"{vs['delta']:+.3f} [{vs['ci'][0]:+.3f}, {vs['ci'][1]:+.3f}] vs {r.get('bar')}"

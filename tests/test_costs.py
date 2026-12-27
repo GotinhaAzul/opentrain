@@ -83,7 +83,7 @@ def test_a_one_setting_sweep_whose_best_is_at_the_edge_is_named(tmp_path):
     project, sid = _project(tmp_path)
     for epochs, score in ((4, 0.50), (8, 0.61), (12, 0.70)):
         _scored(project, sid, score, settings={"epochs": epochs})
-    assert costs.edge_note(project, sid) == "best is at the edge (epochs 12 tried; higher untested)"
+    assert costs.edge_note(project, sid) == "highest score is at the edge (epochs 12 tried; higher untested)"
     _scored(project, sid, 0.65, settings={"epochs": 16})
     assert costs.edge_note(project, sid) == ""  # the best is inside the range now
 
@@ -93,11 +93,11 @@ def test_a_lower_is_better_metric_takes_its_best_from_the_low_scores(tmp_path):
     for lr, err in ((1, 0.30), (2, 0.20), (3, 0.10)):
         _job(project, sid, "eval", 0.1, 2, dataset="d", split="dev", settings={"lr": lr},
              result={"mean_score": err, "metric": "wer", "lower_is_better": True})
-    assert costs.edge_note(project, sid) == "best is at the edge (lr 3 tried; higher untested)"
+    assert costs.edge_note(project, sid) == "lowest score is at the edge (lr 3 tried; higher untested)"
     for lr, err in ((1, 0.10), (2, 0.20), (3, 0.30)):
         _job(project, sid, "eval", 0.1, 2, dataset="e", split="dev", settings={"lr": lr},
              result={"mean_score": err, "metric": "wer", "lower_is_better": True})
-    assert costs.edge_note(project, sid) == "best is at the edge (lr 1 tried; lower untested)"
+    assert costs.edge_note(project, sid) == "lowest score is at the edge (lr 1 tried; lower untested)"
 
 
 def test_titles_are_never_read_as_settings_and_unknown_direction_says_nothing(tmp_path):

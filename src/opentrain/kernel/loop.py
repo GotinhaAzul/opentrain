@@ -578,9 +578,9 @@ class Runner:
         the room left, what the last step gained with its interval, what the room buys and what is untried, and
         decides what is worth running. It ends when the agent ends it (``plan end``, with its reason, recorded),
         answers ``WORK_IDLE`` wake-ups in a row with no work, when a spend limit has no room for another measured
-        job, at ``WORK_NUDGES`` a chat, or when the person cancels. Out of room with a limit, the best usable
-        result on each test so far is recorded, labelled. When the run ends the work list is shown as the record
-        has it. Nothing here reads the agent's or the person's words."""
+        job, at ``WORK_NUDGES`` a chat, or when the person cancels. Out of room with a limit,
+        that is recorded (``worklist.hand_over``). When the run ends the work list and every score are shown as the
+        record has them. Nothing here reads the agent's or the person's words."""
         from opentrain.kernel import autonomy, worklist
         from opentrain.kernel.plan import root_session, unsettled
 

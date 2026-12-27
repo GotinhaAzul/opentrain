@@ -683,7 +683,7 @@ def project_status(project: Any, session_id: str | None = None) -> dict[str, Any
 
 
 def _scoreboard(state: Path) -> dict[str, Any]:
-    """Per dataset or goal: the best measured recipe by gain per dollar, and each run's regret."""
+    """Per dataset or goal: each measured recipe's gain, gain per dollar and regret."""
     from opentrain.recipes.ledger import scoreboard
 
     try:
