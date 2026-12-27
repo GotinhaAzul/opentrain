@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -637,6 +638,13 @@ def apps_of(key: str, ids: list[str] | tuple[str, ...] = ()) -> list[dict[str, A
     return sorted(mine, key=lambda a: modal_stopped(a.get("state")))
 
 
+def apps_stopped(key: str, ids: list[str] | tuple[str, ...] = ()) -> bool | None:
+    """Whether Modal lists every app of the job as stopped. One that is "stopping..." is not: its container may still
+    save. None when Modal could not be asked."""
+    apps = apps_of(key, ids)
+    return None if apps is None else all(str(a.get("state") or "").strip().lower() == "stopped" for a in apps)
+
+
 def stop_apps(key: str) -> tuple[bool, list[str]]:
     """Stop every live app of the job on Modal. Returns whether all stopped, and what was said."""
     from opentrain.serve.gpus import modal_stop, modal_stopped
@@ -781,13 +789,22 @@ def ran(key: str) -> tuple[bool, float | None, float | None]:
             float(ended) if isinstance(ended, (int, float)) else None)
 
 
+def read_at(facts: dict[str, Any]) -> str:
+    """When the volume was read, for a job that was stopped (" as read at 18:30:05"), and whether Modal had stopped its
+    app by then. "" for one that ended by itself: its last save came before its end."""
+    if "app_stopped" not in facts:
+        return ""
+    return (f" as read at {time.strftime('%H:%M:%S', time.localtime(facts['at']))}"
+            + ("" if facts["app_stopped"] else ", before Modal said its app had stopped (what it saved later is not in this)"))
+
+
 def left_line(facts: dict[str, Any] | None) -> str:
     """``left_on_volume`` in words, for the job's end message."""
     if not facts:
         return ""
     if facts.get("error"):
         return f"What it left at {facts['path']} on the {VOLUME} volume could not be read ({facts['error']})."
-    parts = [f"{facts.get('files', 0)} files at {facts['path']} on the {VOLUME} volume"]
+    parts = [f"{facts.get('files', 0)} files at {facts['path']} on the {VOLUME} volume{read_at(facts)}"]
     ex = facts.get("exit")
     parts.append(f"its entry ended with exit code {ex.get('code')}" if isinstance(ex, dict)
                  else "no record of its entry ending")
@@ -808,12 +825,12 @@ def fetch_small(key: str, local_out: Path, facts: dict[str, Any] | None = None) 
         entries = _vol_list(root)
     except Exception:  # noqa: BLE001 - nothing copied; the listing in ``left_on_volume`` says why
         return 0
-    n, total, listing = 0, 0, []
-    for path, size, is_dir in entries:
-        if is_dir:
-            continue
-        rel = path[len(root):].lstrip("/") if path.startswith(root) else path
-        listing.append([rel, size])
+    found = [(path[len(root):].lstrip("/") if path.startswith(root) else path, size)
+             for path, size, is_dir in entries if not is_dir]
+    (local_out / "remote_files.json").write_text(json.dumps(  # before the copies: they can be cut short
+        {"volume": VOLUME, "path": f"{REMOTE_ROOT}/{key}", "files": found}, indent=1))
+    n, total = 0, 0
+    for rel, size in found:
         if size > SMALL or not rel.endswith(SMALL_SUFFIXES) or total + size > SMALL_TOTAL:
             continue
         dest = (local_out / rel).resolve()
@@ -826,8 +843,6 @@ def fetch_small(key: str, local_out: Path, facts: dict[str, Any] | None = None) 
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
         n, total = n + 1, total + size
-    (local_out / "remote_files.json").write_text(json.dumps(
-        {"volume": VOLUME, "path": f"{REMOTE_ROOT}/{key}", "files": listing}, indent=1))
     return n
 
 

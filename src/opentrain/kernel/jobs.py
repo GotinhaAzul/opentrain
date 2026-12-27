@@ -1038,7 +1038,7 @@ class Jobs:
         # that it ended is the news; every other part is a help, and one that cannot be written is left out
         lines = [f"Job {job_id} ({j.get('kind')}: {j.get('title')}) {j['state']}."]
         for part in (self._error_lines, self._measured_lines, lambda _: [summary] if summary else [],
-                     self._weights_lines, self._spent_lines, self._cost_lines, self._graph_lines):
+                     self._left_lines, self._weights_lines, self._spent_lines, self._cost_lines, self._graph_lines):
             try:
                 lines += part(j)
             except Exception:  # noqa: BLE001
@@ -1084,6 +1084,19 @@ class Jobs:
                     "model was measured."]
         return [f"Measured outcome: {measured['passed']}/{measured['graded']} graded attempts passed; "
                 f"{measured['ungraded']} ungraded. Only graded attempts say how the model did, not the job's state."]
+
+    @staticmethod
+    def _left_lines(j: dict[str, Any]) -> list[str]:
+        """What a job that did not succeed wrote and left on its volume, where its error does not say it already (a
+        cancel, a timeout)."""
+        if j["state"] == "succeeded":
+            return []
+        from opentrain.kernel.job_facts import wrote_line
+        from opentrain.kernel.managed_job import left_line
+
+        said, w = j.get("error") or "", j.get("wrote") or {}
+        lines = (left_line(j.get("left_on_volume")), wrote_line(w) if w.get("files") is not None else "")
+        return [x for x in lines if x and x not in said]
 
     def _weights_lines(self, j: dict[str, Any]) -> list[str]:
         where = weights_line(self.project.state, j.get("result"), j.get("version")) if j["state"] == "succeeded" else None

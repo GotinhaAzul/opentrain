@@ -13,6 +13,7 @@ and the agent is woken when it ends. ``attach_pid`` follows something already ru
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -20,6 +21,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
@@ -917,7 +919,8 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                 **({"remote": {"app": remote[0], "state": remote[1], "verified": False}} if remote else {})}
 
     # model folders it wrote, however it ends: candidates the deliverable lists until one is a version
-    work = _keeps_written(_on_account(run, account), ctx.project, local_out, None if managed else output_dir, cwd, in_workdir=kspec is None)
+    work = _on_account(_keeps_written(run, ctx.project, local_out, None if managed else output_dir, cwd,
+                                      key=key if managed else None), account)
 
     def summary(r: Any) -> str:
         tail = _jobs(ctx).logs(job["id"], TAIL)
@@ -1040,8 +1043,8 @@ def _end_facts(job: JobContext, state: Path, local_out: Path, output_dir: str | 
     from opentrain.kernel.job_facts import wrote
 
     try:
-        job.note(wrote=wrote(local_out, output_dir, cwd, began, in_workdir=kspec is None,
-                             state=state))
+        job.note(wrote=wrote(local_out, output_dir, cwd, began, in_workdir=kspec is None, state=state,
+                             left=(job.jobs.get(job.job_id).get("left_on_volume") if kspec is not None else None)))
     except Exception:  # noqa: BLE001 - a fact about the result, never a reason to lose it
         logging.getLogger("opentrain").exception("what job %s wrote", job.job_id)
     if kspec is None:
@@ -1078,14 +1081,15 @@ def _on_account(work: Callable[[JobContext], Any], profile: str | None) -> Calla
 
 
 def _keeps_written(work: Callable[[JobContext], Any], project: Any, local_out: Path, output_dir: str | None,
-                   cwd: Path, in_workdir: bool) -> Callable[[JobContext], Any]:
+                   cwd: Path, key: str | None = None) -> Callable[[JobContext], Any]:
     """``work`` with the model folders it wrote recorded as candidates (``candidates.from_job``) whatever its
     end: a job that saved weights and then crashed, timed out or was cancelled still wrote them. Its ``wrote``
-    record is taken first when the end it reached did not take it. A failed record never changes how the job
-    ends."""
+    record is taken first when the end it reached did not take it; for OpenTrain's Modal job (``key``) that is read
+    from the volume (``_left_by_stopped``). A failed record never changes how the job ends."""
 
     def run(job: JobContext) -> Any:
         exc: BaseException | None = None
+        started = time.time()
         try:
             return work(job)
         except BaseException as e:
@@ -1094,11 +1098,16 @@ def _keeps_written(work: Callable[[JobContext], Any], project: Any, local_out: P
         finally:
             try:
                 j = job.jobs.get(job.job_id) or {}
-                if j.get("wrote") is None:
+                unread = bool(key) and ((j.get("left_on_volume") or {}).get("at") or 0) < started
+                if unread:
+                    _left_by_stopped(job, key, local_out)
+                    j = job.jobs.get(job.job_id) or j
+                if unread or j.get("wrote") is None:
                     from opentrain.kernel.job_facts import wrote
 
                     job.note(wrote=wrote(local_out, output_dir, cwd, float(j.get("began") or time.time()),
-                                         in_workdir=in_workdir, state=project.state))
+                                         in_workdir=key is None, state=project.state,
+                                         left=j.get("left_on_volume") if key else None))
                     j = job.jobs.get(job.job_id) or j
                 from opentrain.evals.candidates import from_job
 
@@ -1531,8 +1540,8 @@ def resume(jobs: Any, j: dict[str, Any]) -> bool:
 
     out_dir = Path(j["outputs"]) if j.get("outputs") else workdir / ".no-outputs"
     jobs.start_local(j.get("session_id"), "command", j.get("title") or "command",
-                     _keeps_written(_on_account(work, j.get("modal_profile")), project, out_dir, j.get("output_dir"),
-                                    workdir, in_workdir=True),
+                     _on_account(_keeps_written(work, project, out_dir, j.get("output_dir"), workdir),
+                                 j.get("modal_profile")),
                      summarize=summary, job_id=j["id"])
     return True
 
@@ -1558,7 +1567,7 @@ def _ended_on_volume(job: JobContext, key: str, local_out: Path, seen: Any) -> t
     the facts, how many files came back). Nothing here depends on a local client having lived to the end."""
     from opentrain.kernel import managed_job as mj
 
-    facts = mj.left_on_volume(key)
+    facts = {"at": time.time(), **mj.left_on_volume(key)}
     job.note(left_on_volume=facts)
     try:
         copied = mj.fetch_small(key, local_out, facts)
@@ -1575,6 +1584,40 @@ def _ended_on_volume(job: JobContext, key: str, local_out: Path, seen: Any) -> t
         return (int(code) if code is not None else None), facts, copied
     except (TypeError, ValueError):
         return None, facts, copied
+
+
+def _left_by_stopped(job: JobContext, key: str, local_out: Path) -> None:
+    """What OpenTrain's Modal job left when it did not end by itself (stopped, past its timeout, cut at its launch): the
+    same record ``_ended_on_volume`` keeps, with ``app_stopped``. A container being stopped may still save, so the volume
+    is read at once and again when Modal lists the app as stopped. The stop was sent before this, and the reads have
+    ``LOOK_SECONDS`` in all, in a thread of their own: the job ends whatever Modal answers. With no answer, that is what
+    is kept."""
+    from opentrain.kernel import managed_job as mj
+
+    ids = list((job.jobs.get(job.job_id) or {}).get("modal_apps") or [])
+    got: list[dict[str, Any]] = []
+    over = threading.Event()
+
+    def read() -> None:
+        while not over.is_set():
+            stopped = mj.apps_stopped(key, ids)  # asked first: whatever a stopped app saved is there to read
+            if stopped or not got:
+                facts = {"at": time.time(), "app_stopped": bool(stopped), **mj.left_on_volume(key)}
+                if not got or not facts.get("error"):
+                    got.append(facts)
+                mj.fetch_small(key, local_out, facts)
+            if stopped is not False:
+                return
+            over.wait(2)
+
+    reader = threading.Thread(target=contextvars.copy_context().run, args=(read,), daemon=True)  # the job's Modal account
+    reader.start()
+    reader.join(mj.LOOK_SECONDS)
+    over.set()
+    facts = got[-1] if got else {"at": time.time(), "path": f"{mj.REMOTE_ROOT}/{key}",
+                                 "error": f"no answer from Modal in {mj.LOOK_SECONDS:g} s"}
+    job.note(left_on_volume=facts)
+    job.log(mj.left_line(facts), own=True)
 
 
 def _note_up(job: JobContext, text: str) -> None:
@@ -1785,7 +1828,7 @@ def resume_managed(jobs: Any, j: dict[str, Any]) -> bool:
                             + "\n".join(jobs.logs(j["id"], TAIL)), jobs.get(j["id"]), workdir, project)
 
     jobs.start_local(j.get("session_id"), "command", j.get("title") or "command",
-                     _keeps_written(_on_account(work, j.get("modal_profile")), project, local_out, None, workdir,
-                                    in_workdir=False),
+                     _on_account(_keeps_written(work, project, local_out, None, workdir, key=key),
+                                 j.get("modal_profile")),
                      summarize=summary, job_id=j["id"])
     return True

@@ -344,17 +344,25 @@ def _scan(root: Path, since: float | None, limit: int, skip: Path | None = None,
 
 
 def wrote(local_out: Path, output_dir: str | None, cwd: Path, began: float | None,
-          in_workdir: bool = False, state: Path | None = None) -> dict[str, Any]:
+          in_workdir: bool = False, state: Path | None = None, left: dict[str, Any] | None = None) -> dict[str, Any]:
     """What a job wrote, as facts: per folder looked in, the files created or changed since it began, their bytes
     and the row counts of its jsonl/csv/tsv files. The folders are its output folder, ``output_dir`` and, for a
     command that ran here (``in_workdir``), its working folder (hidden folders, environments and OpenTrain's own
     ``state`` skipped): only
     those were looked at, and the record names them. A Modal job's volume folder is read from the listing it
-    sent back (``remote_files.json``: every file and its size; rows only for the small files that came back)."""
+    sent back (``remote_files.json``: every file and its size; rows only for the small files that came back).
+    ``left``: what the volume said of such a job (``managed_job.left_on_volume``). When it could not be read, its folder
+    is recorded as not read, and ``files`` is None when no folder was: not looked at is not 0 files."""
     places: list[dict[str, Any]] = []
     remote = local_out / "remote_files.json"
     seen: set[str] = set()
-    if remote.is_file():
+    if left is not None and (left.get("error") or not remote.is_file()):
+        from opentrain.kernel.managed_job import VOLUME
+
+        places.append({"folder": f"{left.get('path')} on the {VOLUME} Modal volume", "files": [],
+                       "not_read": left.get("error") or "its files could not be listed"})
+        seen.add(str(local_out.resolve()))
+    elif remote.is_file():
         try:
             listing = json.loads(remote.read_text())
         except (OSError, ValueError):
@@ -362,12 +370,14 @@ def wrote(local_out: Path, output_dir: str | None, cwd: Path, began: float | Non
         if isinstance(listing, dict):
             files = []
             for rel, size in listing.get("files") or []:
+                if rel in OURS:
+                    continue
                 item: dict[str, Any] = {"path": rel, "bytes": size}
                 if str(rel).lower().endswith(TABULAR) and (local_out / rel).is_file():
                     item["rows"] = _rows(local_out / rel)
                 files.append(item)
             places.append({"folder": f"{listing.get('path')} on the {listing.get('volume')} Modal volume",
-                           "files": files})
+                           "files": files, **({k: left[k] for k in ("at", "app_stopped") if k in left} if left else {})})
             seen.add(str(local_out.resolve()))
     roots = [local_out]
     if output_dir and "://" not in output_dir:
@@ -392,8 +402,9 @@ def wrote(local_out: Path, output_dir: str | None, cwd: Path, began: float | Non
         if cut:
             place["cut_short_at"] = FILES_MAX
         places.append(place)
-    return {"places": places, "files": sum(len(p["files"]) for p in places),
-            "bytes": sum(int(f.get("bytes") or 0) for p in places for f in p["files"])}
+    read = [p for p in places if not p.get("not_read")]
+    return {"places": places, "files": sum(len(p["files"]) for p in read) if read or not places else None,
+            "bytes": sum(int(f.get("bytes") or 0) for p in read for f in p["files"]) if read or not places else None}
 
 
 def _size(n: float) -> str:
@@ -408,8 +419,13 @@ def wrote_line(w: dict[str, Any] | None) -> str:
     """The job's ``wrote`` facts as one paragraph ("" when not recorded)."""
     if not w or not w.get("places"):
         return ""
+    from opentrain.kernel.managed_job import read_at
+
     parts = []
     for p in w["places"]:
+        if p.get("not_read"):
+            parts.append(f"not known for {p['folder']}, which could not be read ({p['not_read']})")
+            continue
         files = p["files"]
         head = f"{len(files)} file{'s' if len(files) != 1 else ''} ({_size(sum(int(f.get('bytes') or 0) for f in files))})"
         if p.get("unchanged_files"):
@@ -420,6 +436,6 @@ def wrote_line(w: dict[str, Any] | None) -> str:
         detail = ", ".join(f"{f['path']} ({_size(int(f.get('bytes') or 0))}"
                            + (f", {f['rows']:,} rows" if isinstance(f.get("rows"), int) else "") + ")" for f in named)
         more = f", +{len(files) - len(named)} more" if len(files) > len(named) else ""
-        parts.append(f"{head} under {p['folder']}" + (f": {detail}{more}" if detail else ""))
+        parts.append(f"{head} under {p['folder']}{read_at(p)}" + (f": {detail}{more}" if detail else ""))
     return ("Wrote (files created or changed since it began, in the folders named; no other folder was looked at): "
             + "; ".join(parts) + ".")
