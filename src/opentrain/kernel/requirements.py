@@ -478,11 +478,9 @@ def brief_lines(project: Any, chat: str) -> list[str]:
         return []
     head = ("The request record: their words, with the readings and checks so far (add a reading or a check "
             "with `recipe request`; a reading can be wrong, so cite its source):")
-    lines = {}
-    for n, e in enumerate(es):
-        amb = {True: ", ambiguous", False: ""}.get(e.get("ambiguous"), "")
-        lines[n] = _cut(f"- {e['id']} {words(e)}{amb}: read as {_reading(e)}"
-                        + ("; checks: " + "; ".join(c["check"] for c in e["checks"]) if e.get("checks") else ""))
+    lines = {n: _line(e) for n, e in enumerate(es)}
+    if _size([head, *lines.values()]) > SHOWN:
+        lines = {n: _line(e, SHOWN // 3) for n, e in enumerate(es)}  # so the first and the latest always fit
     out = [head, *lines.values()]
     for n in sorted(lines, key=lambda n: (not es[n].get("options"), -min(n, len(es) - 1 - n))):
         if _size(out) <= SHOWN:
@@ -497,12 +495,26 @@ def _size(shown: Any) -> int:
     return len(json.dumps(shown, indent=1))
 
 
-def _cut(line: str) -> str:
-    """``line`` within a third of ``SHOWN``, so the first and the latest always fit."""
-    whole = line
-    while _size(line) > SHOWN // 3:
-        line = line[:len(line) * 9 // 10]
-    return line if line == whole else line + "\u2026 (cut: `recipe request` with no quote reads it whole)"
+def _line(e: dict[str, Any], room: int | None = None) -> str:
+    """An entry in a brief: their words, then how they were read and the checks. Within ``room`` the middle of the
+    words is cut first: the reading, the checks and how the words end stay."""
+    amb = {True: ", ambiguous", False: ""}.get(e.get("ambiguous"), "")
+    said, read = f"- {e['id']} {words(e)}", (f"{amb}: read as {_reading(e)}" + (
+        "; checks: " + "; ".join(c["check"] for c in e["checks"]) if e.get("checks") else ""))
+    if room and _size(said + read) > room:
+        read = _middle_cut(read, room * 2 // 3)
+        said = _middle_cut(said, room - _size(read))
+    return said + read
+
+
+def _middle_cut(text: str, room: int) -> str:
+    """``text`` with its start and its end, within ``room``."""
+    keep, out = len(text), text
+    while _size(out) > room:
+        keep = keep * 9 // 10
+        out = (text[:keep // 2] + " \u2026 (cut: `recipe request` with no quote reads it whole) \u2026 "
+               + text[len(text) - keep // 2:])
+    return out
 
 
 def beside_work(project: Any, sid: str) -> list[str]:

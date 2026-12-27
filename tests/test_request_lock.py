@@ -497,6 +497,22 @@ def test_a_long_record_is_cut_to_a_size_options_first_and_the_brief_names_the_ca
     assert len(json.dumps(last, indent=1)) <= REQ.SHOWN and "(cut: `recipe request`" in last[-1]
 
 
+def test_one_long_message_keeps_its_reading_its_check_and_its_end(tmp_path):
+    """A pasted spec as the first message: its last sentence, its reading and its check were cut off the brief."""
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    for size, whole in ((40, True), (400, False)):
+        spec = f"train a picker {size}. " + "it reads the ticket and picks one option. " * size + f"answer in under {size} ms"
+        _said(ctx, spec)
+        e = REQ.lock(p, chat, spec, by="main")
+        REQ.note(p, chat, e["id"], by="main", reading="a small classifier", check="p95 latency on the test rows")
+        line = REQ.brief_lines(p, chat)[-1]
+        assert f"train a picker {size}." in line and f"answer in under {size} ms\u201d" in line
+        assert line.endswith("read as a small classifier; checks: p95 latency on the test rows")
+        assert ("(cut: `recipe request`" not in line) == whole
+    assert len(json.dumps(REQ.brief_lines(p, chat), indent=1)) <= REQ.SHOWN
+
+
 def test_the_record_pushes_nothing_out_of_a_long_plan(tmp_path):
     from opentrain.kernel import plan
     from opentrain.kernel.tool import MAX_OUTPUT, _normalize
