@@ -186,9 +186,8 @@ ABOUT: dict[str, str] = {
                     "already showed the work stopped, with no record of how its entry ended. The facts say what "
                     "was found on the provider (its state, the files on its volume); work saved there before it "
                     "stopped is still there.",
-    "provider_stopped": "OpenTrain followed this job again after a restart and the provider then reported its app "
-                        "stopped, with no record of its entry ending. The facts say what was found on the provider "
-                        "(its state, the files on its volume).",
+    "provider_stopped": "The provider reported this job's app stopped, with no record of its entry ending. The facts say "
+                        "what was found on the provider (its state, the files on its volume).",
     "predict_timeout": "The predict command ran past its time limit (the facts give the limit) and was stopped; no "
                        "predictions were read. How long it takes depends on the rows, the model's speed where the "
                        "command runs it, and the answer cap.",
@@ -300,9 +299,19 @@ class JobFailure(Exception):
         head = (str(self).strip().splitlines() or [""])[0][:300]
         mine = {"kind": self.kind, "evidence": head, "about": about_for(self.kind, job_kind), "facts": self.facts}
         inner = classify(self.output, job_kind=job_kind) if self.output else None
+        if inner and is_unknown(self.kind):
+            return {**inner, "facts": self.facts}
         if inner and not is_unknown(inner["kind"]):
             return {**inner, "raised": self.kind, "facts": self.facts}
         return {**mine, **({"traceback": inner["traceback"]} if inner and inner.get("traceback") else {})}
+
+
+class ExitError(JobFailure, RuntimeError):
+    """A job's own process ended with an exit code: that is the fact, and what the job printed (``output``) is all that is
+    read for why. ``message`` also carries OpenTrain's report on the job, which is never evidence."""
+
+    def __init__(self, message: str, code: int, output: list[str]) -> None:
+        super().__init__(message, kind=UNKNOWN, facts={"exit_code": code}, output=[f"exit code {code}", *output])
 
 
 LOCAL_KINDS = {"eval", "score", "check"}

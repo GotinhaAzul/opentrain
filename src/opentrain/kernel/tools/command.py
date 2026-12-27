@@ -715,7 +715,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                  deadline=time.time() + timeout_minutes * 60 if timeout_minutes else None)  # a restart keeps it
         # Modal apps the command starts, whatever their name: listed in `gpus`, billed to this job when its own
         # output names them (or no other job ran when they appeared)
-        watch = ModalWatch(job.job_id, str(ctx.project.state), usd_per_hour, job.log,
+        watch = ModalWatch(job.job_id, str(ctx.project.state), usd_per_hour, lambda text: job.log(text, own=True),
                            on_claim=lambda apps: job.note(modal_apps=apps)).start() if command else None
         prog = _Progress(job, cwd, progress_regex, progress_files, total, watch.line if watch is not None else None) \
             .follow(own_progress=bool(progress_regex or progress_files), usd_per_hour=usd_per_hour)
@@ -904,11 +904,13 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                         "be read", own=True)
         prog.tick()
         _end_facts(job, ctx.project.state, local_out, None if managed else output_dir, cwd, t0, kspec)
+        from opentrain.kernel.failures import ExitError, passed_errors
+
         if code:
-            raise RuntimeError(_with_report(f"exit code {code}. Last log lines:\n"
-                                            + "\n".join(_jobs(ctx).logs(job.job_id, TAIL)),
-                                            _jobs(ctx).get(job.job_id), cwd, ctx.project))
-        from opentrain.kernel.failures import passed_errors
+            raise ExitError(_with_report(f"exit code {code}. Last log lines:\n"
+                                         + "\n".join(_jobs(ctx).logs(job.job_id, TAIL)),
+                                         _jobs(ctx).get(job.job_id), cwd, ctx.project),
+                            code, _jobs(ctx).logs(job.job_id))
 
         pred = mj.check_predictions(local_out / mj.PREDICTIONS)
         job.note(predictions=pred, lineage={**lin, "output_checkpoint": remote_ckpt or _checkpoint(output_dir,
@@ -1537,9 +1539,12 @@ def resume(jobs: Any, j: dict[str, Any]) -> bool:
         # it writes its exit code last, whatever the code: with none, it was killed
         killed = code is None and bool(j.get("keeps_exit")) and not remote
         if code or killed:
+            from opentrain.kernel.failures import ExitError
+
             why = f"exit code {code}" if code else "the process was killed before it could finish (it left no exit code)"
-            raise RuntimeError(_with_report(f"{why}. Last log lines:\n" + "\n".join(jobs.logs(j["id"], TAIL)),
-                                            jobs.get(j["id"]), workdir, project))
+            message = _with_report(f"{why}. Last log lines:\n" + "\n".join(jobs.logs(j["id"], TAIL)),
+                                   jobs.get(j["id"]), workdir, project)
+            raise ExitError(message, code, jobs.logs(j["id"])) if code else RuntimeError(message)
         return {"exit": code, "seconds": round(ended() - t0, 1), "cost_usd": spent or None,
                 **_log_ends_in(jobs, j["id"]),
                 **({"remote": {"app": remote[0], "state": remote[1], "verified": False}} if remote else {})}
@@ -1719,8 +1724,12 @@ def _follow_managed(job: JobContext, key: str, local_out: Path, cancel_command: 
                      on_cancel=lambda: cancel_remote(cancel_command, cwd, job.log))
     code, facts, _ = _ended_on_volume(job, key, local_out, seen)
     if code is None:
-        raise RuntimeError(f"Modal says the work stopped ({seen.said}), and no record of its entry ending was found. "
-                           f"{mj.left_line(facts)}")
+        from opentrain.kernel.failures import JobFailure
+
+        left = mj.left_line(facts)
+        raise JobFailure(f"Modal says the work stopped ({seen.said}), and no record of its entry ending was found. {left}",
+                         kind="provider_stopped", facts={"app": ref.get("app_id"), "provider_state": seen.state,
+                                                         "left_on_volume": left})
     return code
 
 
@@ -1824,10 +1833,10 @@ def resume_managed(jobs: Any, j: dict[str, Any]) -> bool:
             how = f"its entry exited {code}" if code is not None else "no record of its entry ending was found"
             message = f"followed after a server restart: {how}. {said} Last log lines:\n" + "\n".join(
                 jobs.logs(j["id"], TAIL))
-            if code is not None:  # its own code's exit: what it printed says why
-                raise RuntimeError(message)
-            from opentrain.kernel.failures import JobFailure
+            from opentrain.kernel.failures import ExitError, JobFailure
 
+            if code is not None:  # its own code's exit: what it printed says why
+                raise ExitError(message, code, jobs.logs(j["id"]))
             raise JobFailure(message, kind="provider_stopped" if live else "restart_lost",
                              facts={"app": ref.get("app_id"), "provider_state": seen.state, "left_on_volume": said})
         return {"exit": 0, "seconds": round(time.time() - t0, 1), "cost_usd": spent or None,
