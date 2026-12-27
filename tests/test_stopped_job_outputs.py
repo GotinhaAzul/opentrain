@@ -272,6 +272,22 @@ def test_the_end_is_read_from_the_job_s_own_app_not_from_another_app_linked_to_i
     own = {"app_id": APP, "description": "opentrain-job-5ee2f263de", "state": "stopped"}
     served = {"app_id": "ap-served1", "description": "a-server-it-deployed", "state": "deployed"}
     monkeypatch.setattr(gpus, "_modal_apps", lambda *a: [served, own])
-    assert mj.app_end("5ee2f263de", [APP, "ap-served1"]) == "stopped"
+    assert mj.app_end("5ee2f263de", APP) == "stopped"
     own["state"] = "stopping..."
-    assert mj.app_end("5ee2f263de", [APP, "ap-served1"]) == "running"
+    assert mj.app_end("5ee2f263de", APP) == "running"
+    monkeypatch.setattr(gpus, "_modal_apps", lambda *a: [served])  # Modal lists a stopped app only for a while
+    assert mj.app_end("5ee2f263de", APP) == "not listed"
+
+
+def test_a_volume_that_never_answers_is_waited_for_once(env, monkeypatch):
+    monkeypatch.setattr(mj, "LOOK_SECONDS", 1.0)
+    modal = FakeModal(SAVED, hangs=True)
+    _use(monkeypatch, modal)
+    jid = _launch(env, monkeypatch, False)
+    env.jobs.cancel(jid)
+    job, _ = _ended(env, jid)
+    assert job["state"] == "cancelled" and job.get("detail") != "cancelling"
+    asked, before = time.time(), modal.reads
+    for _ in range(3):
+        assert train.job_status(env.ctx, jid)["state"] == "cancelled"
+    assert time.time() - asked < 1 and modal.reads == before  # the look that has no answer yet is still open

@@ -662,8 +662,9 @@ class Jobs:
                 done.set()
             # nothing between the work's end and its record may leave the job running forever or its chat unwoken:
             # a failed look at the evidence is logged, and the end is recorded and told either way
-            failure = None
+            failure, stale = None, False
             try:
+                stale = self.get(job["id"]).get("detail") == "cancelling"  # it has ended: it no longer is
                 ctx.observe({"event": "settled", "cancelled": state == "cancelled"})
                 if ctx.observe.data is None and (exp := self.get(job["id"]).get("experiment")):
                     from opentrain.kernel.experiments import finish
@@ -685,6 +686,7 @@ class Jobs:
             end = {"state": state, "error": err, "news": {"told": ctx.quiet},
                    "progress": 1.0 if state == "succeeded" else None, "progress_of": None,
                    **({"cost_usd": cost} if isinstance(cost, (int, float)) else {}),
+                   **({"detail": None} if stale else {}),
                    **({"failure": failure} if failure else {}), "time": {"ended": _now()}}
             self._ending.add(job["id"])
             if not ctx.quiet:

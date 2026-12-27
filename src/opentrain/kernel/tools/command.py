@@ -1611,7 +1611,12 @@ def _ended_on_volume(job: JobContext, key: str, local_out: Path, seen: Any) -> t
         return None, facts, copied
 
 
-def _read_stopped(key: str, ids: list[str], local_out: Path, wait: bool) -> dict[str, Any]:
+def _reader(key: str) -> str:
+    """The name of the thread that reads a stopped job's folder."""
+    return f"read {key}"
+
+
+def _read_stopped(key: str, launched: str | None, local_out: Path, wait: bool) -> dict[str, Any]:
     """What a stopped Modal job left on the volume, with where its app stood when it was read (``app``, ``mj.APP_END``).
     The volume is read before the app list is asked, so a slow list costs no file, and again once Modal lists the app as
     stopped: a container being stopped may still save. ``wait``: ask again while the app is stopping. It has
@@ -1632,7 +1637,7 @@ def _read_stopped(key: str, ids: list[str], local_out: Path, wait: bool) -> dict
         nonlocal got
         read("not asked")
         while not over.is_set():
-            app = mj.app_end(key, ids)
+            app = mj.app_end(key, launched)
             got = {**got, "app": "running" if app == "stopped" else app}  # what is read so far was read before it stopped
             if app == "stopped":
                 return read(app)
@@ -1640,7 +1645,8 @@ def _read_stopped(key: str, ids: list[str], local_out: Path, wait: bool) -> dict
                 return
             over.wait(2)
 
-    reader = threading.Thread(target=contextvars.copy_context().run, args=(look,), daemon=True)  # the job's Modal account
+    reader = threading.Thread(target=contextvars.copy_context().run, args=(look,), daemon=True,  # the job's Modal account
+                              name=_reader(key))
     reader.start()
     reader.join(mj.LOOK_SECONDS)
     over.set()
@@ -1653,8 +1659,8 @@ def _left_by_stopped(job: JobContext, key: str, local_out: Path) -> None:
     answers."""
     from opentrain.kernel import managed_job as mj
 
-    ids = list((job.jobs.get(job.job_id) or {}).get("modal_apps") or [])
-    facts = _read_stopped(key, ids, local_out, wait=True)
+    launched = ((job.jobs.get(job.job_id) or {}).get("provider_ref") or {}).get("app_id")
+    facts = _read_stopped(key, launched, local_out, wait=True)
     job.note(left_on_volume=facts)
     job.log(mj.left_line(facts), own=True)
 
@@ -1671,9 +1677,11 @@ def look_again(jobs: Any, job_id: str) -> None:
     if j["state"] not in ("succeeded", "failed", "cancelled") or not j.get("run_key") or left.get("last") or not (
             left.get("error") or left.get("app", "stopped") != "stopped"):
         return
+    if any(t.name == _reader(j["run_key"]) for t in threading.enumerate()):  # Modal has not answered the last look yet
+        return
     local_out, project = Path(j["outputs"]), jobs.project
     with using(j.get("modal_profile")):
-        facts = _read_stopped(j["run_key"], list(j.get("modal_apps") or []), local_out, wait=False)
+        facts = _read_stopped(j["run_key"], (j.get("provider_ref") or {}).get("app_id"), local_out, wait=False)
     if facts.get("error"):
         return
     facts["last"] = facts["app"] == "not listed"
