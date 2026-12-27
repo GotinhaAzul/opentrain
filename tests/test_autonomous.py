@@ -326,6 +326,32 @@ def test_the_time_limit_is_set_and_cleared_from_the_switch(live):
     assert again["auto_until"] == kept["session"]["metadata"]["auto_until"]
 
 
+def test_after_an_extension_the_agent_is_told_the_runs_length_from_its_start(tmp_path, monkeypatch):
+    """Four hours, then two more an hour before the end, was told as "2 hours, counted from its start"."""
+    import time
+
+    from opentrain.kernel import autonomy
+    from opentrain.kernel.project import Project
+
+    p, now = Project(tmp_path), [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    sid = p.create_session()["id"]
+    said = lambda: autonomy.system(p, sid).split("The person gave this run ")[1].split(" to reach")[0]  # noqa: E731
+    autonomy.set_mode(p, sid, True, 240)  # before the first message: the clock starts with the first step
+    now[0] += 600
+    assert said() == "4 hours, counted from its start,"
+    p.store.create("message", {"session_id": sid, "role": "user"})
+    now[0] += 3 * 3600
+    until = autonomy.set_mode(p, sid, True, 120)["session"]["metadata"]["auto_until"]
+    assert said() == "5 hours, counted from its start," and until == now[0] + 2 * 3600
+    now[0] += 1800
+    autonomy.set_mode(p, sid, True, 120)  # and once more
+    assert said() == "330 minutes, counted from its start,"
+    autonomy.set_mode(p, sid, False)
+    autonomy.set_mode(p, sid, True, 60)  # turned off and on: a run of its own
+    assert said() == "1 hour, counted from its start,"
+
+
 def test_without_a_time_limit_finished_work_is_still_left_alone(live):
     c, s = _session(live, "t4", [["All done: shipped."], ["unused"]], metadata={"autonomous": True})
     _run(c, s["id"], "go")

@@ -19,7 +19,8 @@ In it:
 
 A time limit (``metadata.auto_minutes``, chosen beside the switch: 1h, 4h, 24h, any number of minutes, or none
 for "until done") changes when the run ends. Until ``metadata.auto_until`` (stamped when the mode is turned on in a chat
-already under way, else at its first step), the agent is pushed on even once the work is finished: to check it and keep improving
+already under way, else at its first step; ``auto_from`` keeps when the run began, which a limit chosen again does not
+move), the agent is pushed on even once the work is finished: to check it and keep improving
 toward the goal. The agent is told the limit the person set (its whole length) but never a countdown or the clock;
 it decides what to run, and the run ends before its time only when the agent says the goal is met: ``plan end`` with
 ``goal_met``. Where the record reads the plan's target otherwise (``target_check``), the agent is told, and its word
@@ -437,8 +438,9 @@ def deadline(project: Any, sid: str | None) -> float | None:
         return None
     until = meta.get("auto_until")
     if not until:
-        until = time.time() + float(minutes) * 60
-        project.store.update("session", root["id"], {"metadata": {"auto_until": until}})
+        now = time.time()
+        until = now + float(minutes) * 60
+        project.store.update("session", root["id"], {"metadata": {"auto_from": now, "auto_until": until}})
     return float(until)
 
 
@@ -474,8 +476,15 @@ def system(project: Any, sid: str | None) -> str:
     agent sizes its work to it) and that OpenTrain ends it, never a countdown of what is left."""
     if not timed(project, sid):
         return SYSTEM
-    minutes = float(((_root(project, sid).get("metadata") or {}).get("auto_minutes")) or 0)
-    return SYSTEM + "\n" + TIMED.format(limit=say_limit(minutes))
+    meta = _root(project, sid).get("metadata") or {}
+    began = _began(meta)
+    return SYSTEM + "\n" + TIMED.format(limit=say_limit((float(meta["auto_until"]) - began) / 60))
+
+
+def _began(meta: dict[str, Any]) -> float:
+    """When the timed run a chat is in began: a limit chosen again moves its end, never this. A run from before it
+    was kept began its limit's length before its end."""
+    return float(meta.get("auto_from") or float(meta["auto_until"]) - float(meta["auto_minutes"]) * 60)
 
 
 def say_limit(minutes: float) -> str:
@@ -546,7 +555,10 @@ def set_mode(project: Any, sid: str, on: bool, minutes: Any = _KEEP) -> dict[str
             raise ValueError("minutes must be 0 or more")
         # the clock starts when the work does: now in a chat already under way, else at its first step
         started = bool(project.store.find("message", session_id=root, limit=1))
-        meta.update({"auto_minutes": m or None, "auto_until": time.time() + m * 60 if m and started else None,
+        now, was = time.time(), (project.session(root) or {}).get("metadata") or {}
+        goes_on = was.get("autonomous") and was.get("auto_minutes") and float(was.get("auto_until") or 0) > now
+        meta.update({"auto_minutes": m or None, "auto_until": now + m * 60 if m and started else None,
+                     "auto_from": (_began(was) if goes_on else now) if m and started else None,
                      "auto_time_up": None, "auto_nudges": None})
     session = project.store.update("session", root, {"metadata": meta})
     settled = settle_waiting(project, sid) if on else {}
