@@ -1798,6 +1798,22 @@ button.live-result { width: 100%; border: 0; background: none; font: inherit; te
 .live-recipe-mark { width: 1em; flex: none; text-align: center; }
 .live-recipe-completed { color: var(--text); }
 .live-recipe-error, .live-recipe-fixing { color: var(--warn, #b45309); }
+/* OpenTrain's research while it runs (Research.tsx): in the chat, above the message box and in Live */
+.research-card { display: grid; gap: 6px; padding: 12px 14px; background: var(--sunken); border-radius: 9px; min-width: 0; }
+.research-card.on { border: 1px solid color-mix(in srgb, var(--busy) 35%, var(--line)); }
+.research-card header { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; }
+.research-card header b { font-weight: 600; }
+.research-card header .btn { margin-left: 4px; }
+.research-time { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.research-now, .research-wait { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.research-wait { color: var(--muted); }
+.research-live .research-now { margin-top: var(--sp-2); font: var(--t-label); }
+.research-questions li { align-items: start; white-space: normal; }
+.research-q { display: grid; gap: 1px; min-width: 0; }
+.research-q > span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.research-q small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-recipe-running { color: var(--text); }
+.research-waiting .working-dot { background: var(--busy); }
 .live-recipe-web { margin: var(--sp-2) 0 0; font: var(--t-label); color: var(--faint, var(--muted)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .pstep-nums.over { color: var(--warn, #b45309); }

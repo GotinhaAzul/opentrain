@@ -177,7 +177,15 @@ export type Job = {
   /** Running counts some local jobs report (generated bugs: kept, tried, dropped by reason). */
   counts?: { kept: number; tried: number; dropped: Record<string, number>; limit: number };
   time?: { created?: number; started?: number; ended?: number };
+  /** OpenTrain's research (`recipe design`): plans and training wait for the recipe it files. */
+  recipe_design?: boolean;
+  /** How far that research is, recorded by the job itself. */
+  research?: { phase?: string; said?: string; reads?: number; questions?: ResearchQuestion[];
+    recipe?: { session?: string; last?: string } };
 };
+
+export type ResearchQuestion = { id: string; question: string; state: "working" | "done" | "failed"; session?: string;
+  last?: string; reads?: number };
 
 /** Where in a run a reading was taken; each is a possible x axis. `t` is seconds since the job started. */
 export type At = { step?: number; epoch?: number; round?: number; candidate?: number; t?: number };

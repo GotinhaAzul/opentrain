@@ -6,6 +6,20 @@ says so here.
 
 ## [Unreleased]
 
+### OpenTrain's research comes first, and the chat shows it is still running
+- Until `recipe design` files a recipe, a plan that trains and every job that trains (paid, or free on this machine
+  with a method) are held, with how far the research is and what to do. Scoring the base, sampling it and serving
+  are not held. Only the person's own words go without it: `recipe skip` with their quote (checked against their
+  messages) lifts the hold and stops a design that runs. An outside agent's chat (`opentrain bridge`) is never held.
+- While the team reads, the main agent does not read papers and pages itself or write its own research page in Live;
+  it is told to say the research is running, give no recommendation of its own and end its turn. The filed recipe is
+  reported as OpenTrain's recommendation, never beside the agent's own reading.
+- The lead's follow-up rounds run before the recipe is designed, so it is built from every round (before, follow-ups
+  ran after training could start on the first round's recipe).
+- The design job records its phase, each question, what each researcher last did and how many reads it made. The
+  chat shows a running research card (time, questions answered, Stop) instead of a finished step, the message box
+  says "Waiting for OpenTrain's research" while the agent waits, and Live lists the questions as they are answered.
+- A design cut by a restart tells the chat to start it again, since plans and training still wait for a recipe.
 ### Fireworks: free training, and coding traces
 - GLM 5.3 Flash and Inkling 2 Small train on Fireworks, on its free tier by default ($0, one run per model at a time,
   behind paid work; Fireworks says through January 7). `training_tier=paid` picks the paid one. A free run Fireworks

@@ -475,7 +475,7 @@ async def _subagent(ctx: ToolContext, agent: str, prompt: str, description: str 
     if cancelled and cancelled():
         raise asyncio.CancelledError()
     child = _child(ctx, agent, prompt, description, session_id)
-    ctx.progress(session_id=child["id"], agent=agent)
+    ctx.progress(session_id=child["id"], agent=agent, description=description)
     item = runner.prompt(child["id"], prompt, by_agent=True)
     await asyncio.sleep(0)
     try:

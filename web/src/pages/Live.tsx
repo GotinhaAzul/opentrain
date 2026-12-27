@@ -16,6 +16,7 @@ import { ended, isWork, openFailures, Spot, spotOf, written } from "./liveOrder"
 import { doneOf, planPending, PlanView, Station, stationOf, stepsOf, usePlan } from "./Plan";
 import { ThisRun } from "./Recipes";
 import { RecipeDesignLive } from "./RecipeLive";
+import { isResearch, ResearchLive, runningResearch } from "./Research";
 
 // Live views, so nobody has to ask the agent "how is it going". Everything here updates from server events.
 //   ChatLive       one chat: what it is doing this minute, its jobs with live curves, what waits for you
@@ -176,6 +177,8 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
   // the recipe agent works in its own chat: while it designs, its real steps are this chat's status
   const designing = sessions.filter((s) => s.parent_id === sid && s.agent === "recipe")
     .find((s) => { const st = busy[s.id] ?? s.status; return !!st && st !== "idle"; });
+  // OpenTrain's research for this chat, while it runs: plans and training wait for its recipe
+  const researching = runningResearch(mine, sid);
 
   const inTab = (tab: string) => (artifacts || []).filter((a) => a.session_id === sid && a.tab === tab);
   const dataPages = inTab("data").sort((a, b) => written(b) - written(a)), scorePages = inTab("metrics"), runPages = inTab("runs");
@@ -234,12 +237,13 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
     return () => window.removeEventListener("opentrain:open-live", f);
   }, []);
 
-  const any = !!plan || mine.length > 0 || decisions.length > 0 || !!main || earlier.length > 0 || hasData || hasScores || runPages.length > 0 || pages.length > 0 || cut || !!designing;
+  const any = !!plan || mine.length > 0 || decisions.length > 0 || !!main || earlier.length > 0 || hasData || hasScores || runPages.length > 0 || pages.length > 0 || cut || !!designing || !!researching;
   useEffect(() => { onContent?.(any); }, [any, onContent]);
 
   // What the agent is doing, above what runs. A turn cut off says so, with a way to carry on.
   let status: ReactNode = null;
-  if (designing) status = <RecipeDesignLive sid={designing.id} />;
+  if (researching) status = <>{<ResearchLive job={researching} />}{designing && <RecipeDesignLive sid={designing.id} />}</>;
+  else if (designing) status = <RecipeDesignLive sid={designing.id} />;
   else if (cut || (working && !running.length && !asked && !pendingPlan)) status = <DoingNow sid={sid} steps={steps} working={working} cut={cut} />;
   const section = (id: string, label: string, summary: ReactNode, body: ReactNode) =>
     <Section key={id} id={id} label={label} summary={summary} open={at.isOpen(id)} onToggle={() => at.toggle(id)} onUse={() => at.show(id)}>{body}</Section>;
@@ -251,8 +255,8 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
       {plan && plan.steps.length > 0 && <PlanBoard sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
       {pendingPlan && <PlanView sid={sid} />}
       {status}
-      {running.length > 0 && <section className="live-evidence" aria-label="Current work">
-        {running.map((j) => <LiveRun key={j.id} job={j} />)}
+      {running.some((j) => !isResearch(j)) && <section className="live-evidence" aria-label="Current work">
+        {running.filter((j) => !isResearch(j)).map((j) => <LiveRun key={j.id} job={j} />)}
       </section>}
       {failures.length > 0 && <section className="live-results" aria-label="Not fixed yet">
         <h3 className="live-k">{failures.length === 1 ? "Failed, not fixed yet" : `${failures.length} failed, not fixed yet`}</h3>

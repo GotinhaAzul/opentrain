@@ -1,17 +1,19 @@
 ---
 name: recipe/design
-description: Research a recipe for the goal when that helps (optional; not needed when the person gave the whole recipe). A background subagent keeps what the person said, searches datasets on Hugging Face and Kaggle and what papers measured, compares that with the recipes that already exist, and files one recommended recipe (datasets, data recipe, method and settings, eval) where every choice has a source it saw. It becomes the recipe the chat trains with.
+description: Research the recipe for the goal before any plan or run that trains (when the person gave the whole recipe, it checks that recipe). A background subagent keeps what the person said, searches datasets on Hugging Face and Kaggle and what papers measured, compares that with the recipes that already exist, and files one recommended recipe (datasets, data recipe, method and settings, eval) where every choice has a source it saw. It becomes the recipe the chat trains with.
 ---
 
 # recipe/design
 
-Goal in, one recipe out. It runs in the background as a job; training does not wait for it.
+Goal in, one recipe out. It runs in the background as a job, often 10 to 40 minutes; a plan that trains and every
+job that trains wait for its recipe. Tell the person it is running and end your turn: the recipe wakes you. It is
+OpenTrain's recommendation: report it as that, never your own reading of the papers beside it. Only the person's own
+words go without it (`recipe skip`).
 
 ## When
 
-- **When the choice of data, method or settings has no evidence here yet** and sources would settle it. Nothing
-  waits for it: a run can start meanwhile, and a filed recipe becomes this chat's recipe. When the person gave
-  the whole recipe, it only checks it can run.
+- **Before the first plan or run that trains**, whatever the goal: the plan is built from its recipe. When the
+  person gave the whole recipe, it only checks it can run.
 - **After a run that did not gain beyond noise**: `eval doctor` says whether the setup was broken (fixed and run
   again) or the gap is within noise (more held-out rows narrow it). A new design with `tried` (what ran and the
   numbers) is one option among those.

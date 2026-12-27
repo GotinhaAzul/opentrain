@@ -1,8 +1,9 @@
-"""Research leads without holding training back, and an early end sees what it leaves.
+"""The recipe is designed from every round of research, and an early end sees what it leaves.
 
-A run waited 80 minutes on a second research round with its training ready: the recipe now files after the
-first round and the lead's follow-ups revise it later. Runs ended with research's options untried and money
-left: `plan end` still ends the run, and its answer lists both as facts."""
+Plans and training wait for the recipe (``train.research_hold``), so the lead's follow-ups run before it is
+designed: a recipe filed from a first look, then overturned by a follow-up the run never read, is what the wait is
+for. Runs ended with research's options untried and money left: `plan end` still ends the run, and its answer lists
+both as facts."""
 
 from __future__ import annotations
 
@@ -47,60 +48,36 @@ def _research(ctx, monkeypatch, reviews):
     return RD, seen, asyncio.run(RD.research(ctx, ctx.session_id, [], {}, ["Improve the model."]))
 
 
-def test_the_recipe_files_from_the_first_round_and_follow_ups_run_after(tmp_path, monkeypatch):
+def test_the_follow_ups_run_before_the_recipe_and_its_brief_has_every_round(tmp_path, monkeypatch):
     ctx = _filing(tmp_path)
     ask = {"question": "which mix", "known": "k", "missing": "m", "affects": "the data"}
-    RD, seen, (lines, later) = _research(ctx, monkeypatch, [
+    RD, seen, lines = _research(ctx, monkeypatch, [
         {"follow_ups": [ask], "summary": "first look"}, {"follow_ups": [], "summary": "settled"}])
-    assert later is not None and any("first look" in x for x in lines)
-    first = [d for _, d, _ in seen]
-    assert first.count("recipe: research review 1") == 1 and "recipe: research review 2" not in first
-    assert not any(d.startswith("recipe: research 2.") for d in first)  # no follow-up ran before the recipe
+    ran = [d for _, d, _ in seen]
+    assert ran.index("recipe: research review 1") < ran.index("recipe: research 2.1") < ran.index(
+        "recipe: research review 2")
+    assert any("settled" in x for x in lines) and not any("first look" in x for x in lines)  # the last review's
     review_brief = next(t for _, d, t in seen if d == "recipe: research review 1")
-    assert "follow-ups run after" in review_brief
-    more = asyncio.run(later(ctx))
-    after = [d for _, d, _ in seen]
-    assert "recipe: research 2.1" in after and "recipe: research review 2" in after
-    assert any("settled" in x for x in more)
+    assert "nothing trains before it" in review_brief and "follow-ups run after" not in review_brief
 
 
-def test_no_follow_ups_means_nothing_runs_later(tmp_path, monkeypatch):
+def test_no_follow_ups_means_one_round(tmp_path, monkeypatch):
     ctx = _filing(tmp_path)
-    _, _, (lines, later) = _research(ctx, monkeypatch, [{"follow_ups": [], "summary": "done"}])
-    assert later is None and any("done" in x for x in lines)
+    _, seen, lines = _research(ctx, monkeypatch, [{"follow_ups": [], "summary": "done"}])
+    assert any("done" in x for x in lines)
+    assert not any(d.startswith("recipe: research 2.") for _, d, _ in seen)
 
 
-def test_follow_ups_report_their_findings_and_never_file_over_the_recipe(tmp_path, monkeypatch):
-    """The run may already train on the first recipe: a filing would replace its recipe, work list and model, so
-    the follow-ups only report, and the agent running the work decides."""
-    from opentrain.kernel.tools import general
+def test_follow_ups_stop_after_the_last_round_the_lead_may_ask(tmp_path, monkeypatch):
     from opentrain.kernel.tools import recipe_design as RD
 
     ctx = _filing(tmp_path)
-    called = []
-
-    async def any_agent(*a, **k):
-        called.append(a)
-        raise AssertionError("no recipe agent runs for follow-ups")
-
-    async def later(c):
-        return ["ToolACE parsed from the original release beats the pre-parsed copy."]
-
-    monkeypatch.setattr(general, "_subagent", any_agent)
-    out = asyncio.run(RD.follow_up(ctx, later))
-    assert "unchanged" in out.output and "pre-parsed copy" in out.output
-    assert "say what and why" not in out.output  # what to do with the findings is the agent's call
-    assert not called and not (RD._meta(ctx, ctx.session_id).get("recipe_design"))
-
-
-def test_follow_up_research_is_not_a_design_already_running(tmp_path):
-    """A new `recipe design` while follow-ups run is a new design, not "already running"."""
-    from opentrain.kernel.tools import recipe_design as RD
-
-    ctx = _filing(tmp_path)
-    jobs = types.SimpleNamespace(list=lambda chat, active=True: [{"id": "job_f", "research_follow_up": True}])
-    ctx.project.services["jobs"] = jobs
-    assert RD._running_design(ctx, ctx.session_id) is None
+    ask = {"question": "more", "known": "k", "missing": "m", "affects": "x"}
+    reviews = [{"follow_ups": [ask], "summary": f"round {n}"} for n in range(RD.REVIEW_ROUNDS + 3)]
+    _, seen, lines = _research(ctx, monkeypatch, reviews)
+    rounds = {d.split(" ")[-1].split(".")[0] for _, d, _ in seen if d.startswith("recipe: research ") and "." in d}
+    assert rounds == {str(n) for n in range(1, RD.REVIEW_ROUNDS + 2)}
+    assert any(f"round {RD.REVIEW_ROUNDS}" in x for x in lines)
 
 
 def test_plan_end_ends_the_run_and_lists_what_research_proposed_that_has_no_outcome(tmp_path):

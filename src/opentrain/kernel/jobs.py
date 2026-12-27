@@ -416,6 +416,9 @@ class Jobs:
             return
         where = (f" Its work so far is in session {child}; to let it carry on, call subagent with session_id={child} "
                  "and what is left.") if child else ""
+        if j.get("recipe_design"):  # the chat's plans and training wait for a recipe this design never filed
+            where = (" It filed no recipe, so plans and training still wait for one: start `recipe design` again, and "
+                     "tell the person the research starts over.")
         from opentrain.ot import speak
 
         self.store.create("inbox", {"session_id": sid, "delivery": "queue", "status": "pending", "synthetic": True,

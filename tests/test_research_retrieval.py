@@ -530,7 +530,7 @@ def test_a_card_of_benchmark_tables_is_read_as_the_card(monkeypatch):
     card = "# M\n\nA base model.\n\n" + "\n".join(f"| bench{i} | 71.2 | 68.4 |" for i in range(60))
     assert R.unusable(card)  # the heuristic alone would warn
     monkeypatch.setattr(R, "read_page", lambda url: (card, "hf-raw-card"))
-    monkeypatch.setattr(T, "_budgeted", lambda ctx, what, args, fn: fn())
+    monkeypatch.setattr(T, "_budgeted", lambda ctx, what, args, fn, local=False: fn())
     out = T.page_read(_t.SimpleNamespace(), "https://huggingface.co/x/m")
     assert out["text"].startswith("# M") and "warning" not in out
 

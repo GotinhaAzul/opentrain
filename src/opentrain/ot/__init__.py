@@ -63,7 +63,7 @@ VERBS: dict[str, tuple[str, dict[str, str]]] = {
     "recipe": ("This run's recipe: what it trains on, how, and how to tell it worked. `design` researches one with "
                "its sources (the plan this chat trains from; a step that differs from it says how and why); `show`, `export`, `set`, `defaults` (the tested "
                "starting points and price for a dataset), `estimate`, and which model trains where",
-               {"design": "recipe_design", "show": "recipe_show", "export": "recipe_export", "set": "recipe_set",
+               {"design": "recipe_design", "show": "recipe_show", "export": "recipe_export", "set": "recipe_set", "skip": "recipe_skip",
                 "defaults": "dataset_recipe", "estimate": "train_estimate", "trainer": "trainer_set", "models": "model_search",
                 "backends": "backends", "students": "students", "library": "recipe_library",
                 "file": "recipe_file", "map": "explore_file", "fit": "recipe_fit", "framework": "framework_design",
@@ -130,7 +130,7 @@ shows is one of these: a verb that also writes (``data`` shows and labels) is li
 CHEAP_WRITES: frozenset[str] = frozenset({
     "artifact_make", "data_card", "eval_comparison", "framework_file", "goal_set", "init", "job_charts", "job_watch",
     "key_request",
-    "plan_set", "plan_limit", "plan_item", "plan_file", "plan_end", "propose", "question", "recipe_export", "recipe_file", "recipe_fit", "recipe_set", "repo_env",
+    "plan_set", "plan_limit", "plan_item", "plan_file", "plan_end", "propose", "question", "recipe_export", "recipe_file", "recipe_fit", "recipe_set", "recipe_skip", "repo_env",
     "review_file", "run_doctor", "tasks_lint", "tasks_pick", "themes_choose", "themes_set", "traces_profile", "traces_scan",
     "trainer_set", "web_search_engine", "research_plan", "research_review", "findings_file", "explore_file",
     "request_lock",
