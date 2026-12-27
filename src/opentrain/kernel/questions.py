@@ -14,6 +14,33 @@ from typing import Any
 from opentrain.kernel.tool import ToolContext, ToolError
 
 
+def answers(project: Any, chat: str | None = None) -> list[dict[str, Any]]:
+    """What the person answered on the question cards of ``chat`` and its subagents (every chat without one), oldest
+    first: ``{id, chat, question, answer, offered, at}``, ``offered`` when every part of the answer is an option the
+    card offered. Every answer they gave is one, whatever it says; never one taken for them (a default, autonomous
+    mode) nor a key. A message they wrote instead of answering the card is among their messages already."""
+    from opentrain.kernel.plan import root_session
+
+    out = []
+    for q in project.store.find("question"):
+        if q.get("status") != "answered" or q.get("by") or q.get("free_text"):
+            continue
+        try:
+            root = root_session(project, q["session_id"])
+        except KeyError:  # its chat was deleted
+            continue
+        if chat is not None and root != chat:
+            continue
+        t = q.get("time") or {}
+        for i, (asked, given) in enumerate(zip(q.get("questions") or [], q.get("answers") or [])):
+            if (text := " ".join(", ".join(given).split())) and not asked.get("secret"):
+                out.append({"id": f"{q['id']}.{i}", "chat": root, "answer": text,
+                            "question": " ".join(str(asked["question"]).split()),
+                            "offered": all(g in asked["options"] for g in given),
+                            "at": float(t.get("answered") or t.get("created") or 0)})
+    return sorted(out, key=lambda a: a["at"])
+
+
 class InTheirWords(Exception):
     """The person answered by writing a message instead of picking an option."""
 
@@ -132,8 +159,9 @@ class Questions:
                                                       "the call yourself and say what you chose"))
         else:
             answers = [list(map(str, a)) for a in (answers or [])]
-            self.project.store.update("question", qid, {"status": "answered", "answers": answers,
-                                                        **({"by": by} if by else {})})
+            self.project.store.update("question", qid, {
+                "status": "answered", "answers": answers, "time": {"answered": time.time()},
+                **({"by": by} if by else {})})
             self.waiting[qid].set_result(answers)
         return self.project.store.get("question", qid)
 

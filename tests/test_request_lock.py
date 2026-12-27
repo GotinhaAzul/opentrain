@@ -287,3 +287,120 @@ def test_beats_base_holds_only_when_every_delivered_pick_beats_its_bases():
     result, said = REQ.judge_check({"measure": {"metric": "wer", "op": "beats_base"}}, delivered)
     assert result == "fail" and "a wer 0.2" in said and "b wer 0.4" in said
     assert REQ.judge_check({"measure": {"metric": "wer", "op": "beats_base"}}, delivered[:1])[0] == "pass"
+
+
+def _asked(ctx, question, options, answer, by=None, **kw):
+    """The person answers a question card the way the page does."""
+    import asyncio
+
+    from opentrain.kernel.questions import Questions
+
+    ctx.message_id, ctx.call_id = "msg_q", "call_q"
+    cards = ctx.project.services.get("questions") or Questions(ctx.project)
+    ctx.project.services["questions"] = cards
+
+    async def go():
+        waiting = asyncio.ensure_future(cards.ask(ctx, [{"question": question, "options": options, **kw}]))
+        while not cards.waiting:
+            await asyncio.sleep(0)
+        cards.reply(next(iter(cards.waiting)), [[answer]], by=by)
+        await waiting
+
+    asyncio.run(go())
+
+
+def test_what_they_answer_on_a_card_is_on_the_record_with_its_question(tmp_path):
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    assert REQ.brief_lines(p, chat) == [] and REQ.beside_work(p, chat) == []  # nothing on record: nothing added
+    _said(ctx, "train an option picker")
+    _asked(ctx, "Which tone should it have?", ["Formal", "Plain"], "like our old\n support macros")
+    _asked(ctx, "Which languages?", ["English", "All"], "English")
+    _asked(ctx, "Keep the short ones?", ["Yes", "No"], "Yes")
+    _asked(ctx, "And the long ones?", ["Yes", "No"], "Yes")  # the same word to another question is its own entry
+    _asked(ctx, "Your key?", ["Skip"], "sk-private", secret=True)
+    _asked(ctx, "Which size?", ["Small", "Large"], "Small", by="autonomous")  # answered for them
+    p.store.create("question", {"session_id": chat, "status": "defaulted", "answers": [["Later"]],
+                                "questions": [{"question": "When?", "options": ["Later"]}], "time": {"created": 1.0}})
+    lines = REQ.brief_lines(p, chat)[1:]
+    assert len(lines) == 4
+    assert "\u201clike our old support macros\u201d (their own words, none of the options, answering: Which tone" in lines[0]
+    assert "\u201cEnglish\u201d (the option they picked for: Which languages?)" in lines[1]
+    assert "Keep the short ones?" in lines[2] and "And the long ones?" in lines[3]
+    assert not (p.state / REQ.FILE).exists()  # reading the record writes nothing
+    # an answer is a quote like any other: read, checked, and shown in the report as only their words until then
+    said = "\n".join(REQ.asked_lines(p, chat))
+    assert "support macros" in said and "UNVERIFIED" not in said
+    e = REQ.lock(p, chat, "like our old support macros", by="main")
+    REQ.note(p, chat, e["id"], by="main", reading="short and friendly", check="reads like the macros")
+    assert len(REQ.entries(p, chat)) == 4 and not REQ.load(p).get("tampered")
+    assert "read as short and friendly; checks: reads like the macros" in REQ.brief_lines(p, chat)[1]
+
+
+def test_a_subagents_card_is_on_its_chats_record_and_no_other(tmp_path):
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    child = p.store.create("session", {"title": "sub", "parent_id": chat})["id"]
+    other = p.store.create("session", {"title": "another"})["id"]
+    _asked(types.SimpleNamespace(project=p, session_id=child, agent=ctx.agent), "Which?", ["A", "B"], "the older one")
+    assert "the older one" in REQ.beside_work(p, chat)[1] and REQ.beside_work(p, child) == REQ.beside_work(p, chat)
+    assert REQ.beside_work(p, other) == []
+
+
+def test_a_later_answer_can_replace_what_they_asked_and_an_earlier_one_cannot(tmp_path):
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    _said(ctx, "make it formal")
+    _asked(ctx, "Which tone?", ["Formal", "Plain"], "plain after all")
+    with pytest.raises(REQ.RequestError, match="only a later message"):
+        REQ.lock(p, chat, "make it formal", by="main", supersedes="plain after all")
+    REQ.lock(p, chat, "make it formal", by="main")
+    REQ.lock(p, chat, "plain after all", by="main", supersedes="make it formal")
+    assert [e["quote"] for e in REQ.entries(p, chat)] == ["plain after all"]
+
+
+def test_the_plan_and_the_data_review_carry_what_they_asked_and_never_wait_on_it(tmp_path, monkeypatch):
+    from opentrain.kernel import plan, review
+    from opentrain.kernel.tools import train
+
+    ctx = _chat(tmp_path)
+    p, chat = ctx.project, ctx.session_id
+    plan.set_plan(p, chat, "r", [{"kind": "train", "estimate_usd": 1}], goal="one small step")
+    assert "request" not in train.plan_show(ctx)
+    assert "What the person asked for" not in review.brief(p, chat, plan._record(p, chat))
+    _asked(ctx, "Which tone?", ["Formal", "Plain"], "like our old support macros")
+    assert "like our old support macros" in "\n".join(train.plan_show(ctx)["request"])
+    set_ = train.plan_set(ctx, "r", [{"kind": "train", "estimate_usd": 1}], goal="one small step")
+    assert "like our old support macros" in "\n".join(set_["request"])
+    assert "like our old support macros" in review.brief(p, chat, plan._record(p, chat))
+
+    def broken(*a, **k):
+        raise ValueError("unreadable")
+
+    monkeypatch.setattr(REQ, "load", broken)
+    assert train.plan_show(ctx)["steps"] and "request" not in train.plan_show(ctx)
+    assert review.brief(p, chat, plan._record(p, chat)).startswith("Data review brief")
+
+
+def test_an_answer_that_repeats_a_sealed_task_is_withheld_from_the_briefs(tmp_path, monkeypatch):
+    from opentrain.kernel.tools import recipe_design
+
+    ctx = _chat(tmp_path)
+    task = "write a function that merges two sorted lists of customer orders by their delivery date"
+    monkeypatch.setattr(recipe_design, "_sealed_texts", lambda c: [task])
+    _asked(ctx, "What should it do?", ["Other"], task)
+    lines = "\n".join(REQ.brief_lines(ctx.project, ctx.session_id) + REQ.asked_lines(ctx.project, ctx.session_id))
+    assert "customer orders" not in lines and recipe_design.WITHHELD in lines
+
+
+def test_a_recipes_note_on_its_own_term_does_not_stand_in_for_the_reading_of_each_quote(tmp_path):
+    ctx = _chat(tmp_path)
+    _said(ctx, "train an option picker, and score it on data people marked")
+    p, chat = ctx.project, ctx.session_id
+    a, b = (REQ.lock(p, chat, q, by="main") for q in ("option picker", "score it on data people marked"))
+    REQ.note(p, chat, b["id"], by="main", reading="the test set is labelled by people")
+    REQ.built(p, chat, "rec_1", {"what": "an option picker"}, {"term": "option picker", "means": "scores each option"},
+              ids=[a["id"], b["id"]])
+    first, second = REQ.brief_lines(p, chat)[1:]
+    assert "scores each option" in first  # nobody read this one: the recipe's note is all there is
+    assert "labelled by people" in second and "scores each option" not in second

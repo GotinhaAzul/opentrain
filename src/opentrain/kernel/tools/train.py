@@ -345,7 +345,15 @@ def plan_set(ctx: ToolContext, recipe: str, steps: list[dict[str, Any]], goal: s
             out = {**out, "built_in_trainer": builtin}
     if isinstance(out, dict) and (no_recipe := recipe_state(ctx)):
         out = {**out, "recipe": no_recipe}
-    return out
+    return {**out, **_request(ctx)}
+
+
+def _request(ctx: ToolContext) -> dict[str, Any]:
+    """What the person asked for, beside the plan that is to meet it."""
+    from opentrain.kernel.requirements import beside_work
+
+    lines = beside_work(ctx.project, ctx.session_id)
+    return {"request": lines} if lines else {}
 
 
 def plan_approve(ctx: ToolContext, quote: str, skip: list[str] | None = None) -> Any:
@@ -396,7 +404,7 @@ def plan_show(ctx: ToolContext) -> Any:
 
     out = show(ctx.project, ctx.session_id) or {"plan": None, "note": "this chat has no plan yet; set one with plan_set"}
     work = worklist.shown(ctx.project, ctx.session_id)
-    return {**out, "work": work} if work else out
+    return {**out, **({"work": work} if work else {}), **_request(ctx)}
 
 
 def plan_file(ctx: ToolContext, job: str, step: str) -> Any:

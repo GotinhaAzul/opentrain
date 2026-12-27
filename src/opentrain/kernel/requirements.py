@@ -5,6 +5,8 @@ One file per project, ``<state>/requirements.json``. Each entry is one thing the
 - ``quote``: their exact words. Code checks the words appear in one of their own messages (``quote_supported``);
   a quote it cannot find is refused. A quote is never rewritten or removed: a later message of theirs can only
   replace it with a new entry (``supersedes``), and the old one stays on record, marked replaced.
+- ``asked``: for an answer they gave on a question card, the question and whether they picked an offered option. These
+  entries are OpenTrain's own: ``load`` puts in every answer the record lacks, so none depends on an agent noting it.
 - ``readings``: what an agent takes the words to mean, each with who read it and, for a term that is not plain
   English (a named model kind, a method, a metric), the source the reading came from. Agents add readings; the
   latest is the current one.
@@ -28,12 +30,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
 import types
 from pathlib import Path
 from typing import Any
 
+from opentrain.kernel.questions import answers
 from opentrain.kernel.state import read_json, write_json
 
 FILE = "requirements.json"
@@ -98,16 +102,22 @@ def _entry_id(chat: str, quote: str) -> str:
 
 
 def load(project: Any) -> dict[str, Any]:
-    """The record as it stands. A hash that does not match marks it changed outside OpenTrain (for good), and each
-    quote is checked against the person's messages again: one no longer found is marked unverified."""
+    """The record as it stands, with each answer the person gave on a question card. A hash that does not match marks
+    it changed outside OpenTrain (for good), and each quote is checked against the person's messages again: one no
+    longer found is marked unverified."""
     rec = read_json(_path(project))
     if not isinstance(rec, dict) or not isinstance(rec.get("entries"), list):
-        return {"entries": [], "hash": ""}
-    if rec.get("hash") != _digest(rec):
+        rec = {"entries": [], "hash": ""}
+    elif rec.get("hash") != _digest(rec):
         rec["tampered"] = rec.get("tampered") or time.time()
     if rec.get("tampered"):
         for e in rec["entries"]:
             e["verified"] = bool(where(person_messages(project, e.get("chat", "")), e.get("quote", "")))
+    have = {(e.get("asked") or {}).get("id") for e in rec["entries"]}
+    rec["entries"] += [{"id": _entry_id(a["chat"], a["id"]), "chat": a["chat"], "quote": a["answer"], "by": "person",
+                        "at": a["at"], "asked": {k: a[k] for k in ("id", "question", "offered")}, "ambiguous": None,
+                        "readings": [], "checks": [], "built": []} for a in answers(project) if a["id"] not in have]
+    rec["entries"].sort(key=lambda e: float(e.get("at") or 0))  # a later one can overrule an earlier one
     return rec
 
 
@@ -139,12 +149,11 @@ def lock(project: Any, chat: str, quote: str, *, by: str, supersedes: str = "") 
     message of theirs than the one it quotes; the old entry stays on record, marked replaced."""
     quote = " ".join(str(quote or "").split())
     msgs = person_messages(project, chat)
-    found = where(msgs, quote)
-    if not found:
+    found, rec = where(msgs, quote), load(project)
+    entry = _find(rec, quote, chat)
+    if not found and (entry is None or not entry.get("verified", True)):
         raise RequestError(f"\"{quote[:80]}\" isn't in the person's messages; quote their exact words "
                            "(`recipe chat` reads them)")
-    rec = load(project)
-    entry = _find(rec, quote, chat)
     if entry is None:
         entry = {"id": _entry_id(chat, quote), "chat": chat, "quote": quote, "message": found[0], "by": by,
                  "at": time.time(), "ambiguous": None, "readings": [], "checks": [], "built": []}
@@ -153,12 +162,13 @@ def lock(project: Any, chat: str, quote: str, *, by: str, supersedes: str = "") 
         old = _find(rec, supersedes, chat)
         if old is None or old is entry:
             raise RequestError(f"supersedes {supersedes!r} names no other entry of this chat: give its id or quote")
-        if found[-1] <= int(old.get("message") or 0):
+        now, was = where(msgs, entry["quote"]), where(msgs, old["quote"])  # an answer to a question has its place too
+        if not now or (was and now[-1] <= was[-1 if old.get("supersedes") or old.get("asked") else 0]):
             raise RequestError(f"\"{quote[:80]}\" is not in a message of theirs later than the one {old['id']} "
                                "quotes: only a later message of the person's changes what they asked for; record "
                                "your own view as a reading instead")
         old["superseded_by"] = entry["id"]
-        entry["message"] = found[-1]
+        entry["message"] = now[-1]
         entry["supersedes"] = old["id"]
     _save(project, rec)
     return entry
@@ -218,7 +228,7 @@ def built(project: Any, chat: str, recipe: str, asked_for: dict[str, Any], meant
           by: str = "recipe", ids: list[str] | None = None) -> list[dict[str, Any]]:
     """A filed recipe, against the quotes it answers: the entries it names by id (``ids``, the recipe's
     ``asked_for.quotes``). A recipe that names none answers none. Each gets what the recipe builds (as asked, or
-    an alternative) and its reading of the term."""
+    an alternative) and its reading of the term, both dated the same (``_reading``)."""
     rec = load(project)
     want = set(ids or [])
     hit = [e for e in rec["entries"] if e.get("chat") == chat and not e.get("superseded_by") and e["id"] in want]
@@ -386,9 +396,12 @@ def _result(c: dict[str, Any]) -> str:
 
 
 def _reading(e: dict[str, Any]) -> str:
+    """The latest reading of the words. What a filed recipe takes one of its terms to mean is noted beside every quote
+    it answers, in the same moment (``built``): it stands in only where nobody read the quote itself."""
     if not e.get("readings"):
         return "no reading recorded"
-    r = e["readings"][-1]
+    filed = {b["at"] for b in e.get("built") or []}
+    r = next((r for r in reversed(e["readings"]) if r["at"] not in filed), e["readings"][-1])
     src = f" (source: {r['source']})" if r.get("source") else ""
     return r["reading"] + src
 
@@ -403,6 +416,24 @@ def as_asked(e: dict[str, Any]) -> str:
     return f"{UNVERIFIED} (no check passed on the delivered model)"
 
 
+def _quoted(project: Any, es: list[dict[str, Any]]) -> list[str]:
+    """Each entry's words, an answer with the question it answers: "yes" says nothing without it. Words that repeat a
+    sealed task's text are withheld, as they are among the person's messages."""
+    from opentrain.kernel.tools.recipe_design import WITHHELD, _sealed_texts
+    from opentrain.recipes.research import leaks
+
+    sealed, out = _sealed_texts(types.SimpleNamespace(project=project)), []
+    for e in es:
+        a = e.get("asked")
+        if leaks([e["quote"], (a or {}).get("question", "")], sealed):
+            out.append(WITHHELD)
+        else:
+            how = ("the option they picked for" if a and a["offered"]
+                   else "their own words, none of the options, answering")
+            out.append(f"\u201c{e['quote']}\u201d" + (f" ({how}: {a['question']})" if a else ""))
+    return out
+
+
 def built_words(e: dict[str, Any]) -> str:
     if not e.get("built"):
         return "no recipe filed against it"
@@ -414,17 +445,30 @@ def built_words(e: dict[str, Any]) -> str:
 
 
 def brief_lines(project: Any, chat: str) -> list[str]:
-    """The record for an agent's brief: each quote, its readings so far, and its checks."""
+    """The record for an agent's brief: each quote, its readings so far, and its checks. It informs; nothing waits
+    on it."""
     es = entries(project, chat)
     if not es:
         return []
     out = ["The request record: their words, with the readings and checks so far (add a reading or a check "
            "with `recipe request`; a reading can be wrong, so cite its source):"]
-    for e in es:
+    for e, words in zip(es, _quoted(project, es)):
         amb = {True: ", ambiguous", False: ""}.get(e.get("ambiguous"), "")
-        out.append(f"- {e['id']} \u201c{e['quote']}\u201d{amb}: read as {_reading(e)}"
+        out.append(f"- {e['id']} {words}{amb}: read as {_reading(e)}"
                    + ("; checks: " + "; ".join(c["check"] for c in e["checks"]) if e.get("checks") else ""))
     return out
+
+
+def beside_work(project: Any, sid: str) -> list[str]:
+    """``brief_lines`` of the chat ``sid`` works for, for a plan or a data review: [] when it cannot be read, since it
+    only informs."""
+    from opentrain.kernel.plan import root_session
+
+    try:
+        return brief_lines(project, root_session(project, sid))
+    except Exception:  # noqa: BLE001 - never a reason a plan is not set or its data not reviewed
+        logging.getLogger("opentrain").warning("the request record could not be read", exc_info=True)
+        return []
 
 
 def asked_lines(project: Any, chat: str | None = None, check: bool = True) -> list[str]:
@@ -444,10 +488,13 @@ def asked_lines(project: Any, chat: str | None = None, check: bool = True) -> li
     if rec.get("tampered"):
         out.append("(the request record was edited outside its tools; its quotes were checked again against the "
                    "person's messages)")
-    for e in es:
+    for e, words in zip(es, _quoted(project, es)):
+        if e.get("asked") and not (e.get("readings") or e.get("checks") or e.get("built")):
+            out.append(f"- {words}")  # an answer nobody read, built or checked anything for: only what they said
+            continue
         unv = "" if e.get("verified", True) else " [quote no longer found in their messages]"
         checks = "; ".join(f"{c['check']}: {_result(c)}" + (f" ({c['evidence']})" if c.get("evidence") else "")
                            for c in e.get("checks") or []) or f"none: {UNVERIFIED}"
-        out.append(f"- \u201c{e['quote']}\u201d{unv}: read as {_reading(e)}. Built: {built_words(e)}. "
+        out.append(f"- {words}{unv}: read as {_reading(e)}. Built: {built_words(e)}. "
                    f"Checks: {checks}.")
     return out
