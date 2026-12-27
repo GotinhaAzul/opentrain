@@ -938,7 +938,7 @@ def own_records(state: Path, session_id: str | None) -> dict[str, list[dict[str,
             continue
         if b.get("pass_rate") is not None:
             task_scores.append({"model": b.get("name") or f.stem, "pass_rate": b["pass_rate"],
-                                "passed": b.get("passed"), "tasks": b.get("tasks")})
+                                "passed": b.get("passed"), "tasks": b.get("tasks"), "time": f.stat().st_mtime})
     gates = []
     try:
         from opentrain.recipes.ledger import rows_of
@@ -949,7 +949,7 @@ def own_records(state: Path, session_id: str | None) -> dict[str, list[dict[str,
         gates = []
     return {"evals": [{"eval": r["id"], "dataset": r["dataset"], "model": r["target"],
                        "mean_score": r["summary"]["mean_score"], "graded": r["summary"].get("graded"),
-                       "groups": r["summary"].get("groups")} for r in evs],
+                       "groups": r["summary"].get("groups"), "time": r.get("time")} for r in evs],
             "tasks": task_scores, "gates": gates}
 
 
@@ -986,71 +986,83 @@ LINE = 4000
 
 
 def report_line(state: Path, session_id: str | None = None) -> str:
-    """One line of scores for the final report, from the record; UNVERIFIED where the evidence is missing. A mean goes
-    with the groups its dataset names. When that is longer than ``LINE``, less is said of every score alike, never by
-    which is higher: a group field gives only its lowest and highest value, then the scores with no frozen test are
-    counted, then all are, and the line says where they can be read."""
-    from opentrain.evals.scoreboard import table_at
+    """One line of scores for the final report, from the record; UNVERIFIED where the evidence is missing. The report
+    is written with no tools, so the scores are here and not only pointed at: the frozen tests' finals first, then the
+    rest newest first until ``LINE`` is full, then how many are left out and where they can be read. A score goes with
+    the groups its dataset names; where those do not fit, it says so. Never picked by which is higher."""
+    from opentrain.evals.scoreboard import groups_said, table_at
 
     r = report(state, session_id)
-    rec, tests, at = r["recorded"], r["tests"], f"each score with its groups is in {table_at(state)}"
-    final = sum(t["final"]["scored"] for t in tests)
-    own = (f"with no frozen test, too many to list here: {len(rec['evals'])} recorded held-out evals of "
-           f"{len({e['model'] for e in rec['evals']})} models on {len({e['dataset'] for e in rec['evals']})} datasets, "
-           f"{len(rec['tasks'])} task evals, {len(rec['gates'])} gate decisions, {len(r['self_scored'])} jobs that "
-           f"scored themselves; {len(r['data_checks'])} data checks")
-    for parts in ([*_test_parts(r), *_own_parts(r)], [*_test_parts(r, ends=True), *_own_parts(r, ends=True)],
-                  [*_test_parts(r, ends=True), own, at],
-                  [f"{len(tests)} frozen tests, the final slice scored on {final} and UNVERIFIED on "
-                   f"{len(tests) - final}", own, at]):
-        if len(line := " · ".join(parts)) <= LINE:
-            break
-    return line
+    first, line, cut = _test_entries(r), "", False
+    entries = [*first, *_own_entries(r)]
+    for i, (head, text, ref, groups) in enumerate(entries):
+        bare = _entry(head, text, ref, "groups not shown" if groups else "")
+        owed = sum(len(h + t + e) + 25 for h, t, e, _ in first[i + 1:])  # every final is listed before any gets its groups
+        whole = _entry(head, text, ref, groups_said(groups))
+        if len(line) + len(whole) + owed <= LINE:
+            line += whole
+        elif len(line) + len(bare) <= LINE:
+            line, cut = line + bare, True
+        else:
+            return f"{line.removeprefix(SEP)}{SEP}{len(entries) - i} more not listed here: each score is in {table_at(state)}"
+    return line.removeprefix(SEP) + (f"{SEP}the groups not shown are in {table_at(state)}" if cut else "")
 
 
-def _test_parts(r: dict[str, Any], ends: bool = False) -> list[str]:
-    parts = []
-    for t in r["tests"]:
+SEP = " · "
+
+
+def _entry(head: str, text: str, ref: str, groups: str) -> str:
+    more = "; ".join(x for x in (ref, groups) if x)
+    return f"{head}{text}" + (f" ({more})" if more else "")
+
+
+def _test_entries(r: dict[str, Any]) -> list[tuple[str, str, str, Any]]:
+    """The frozen tests' part of the report line, scored finals first: what goes before each entry, the entry, its eval
+    and its groups."""
+    out: list[tuple[str, str, str, Any]] = []
+    for t in sorted(r["tests"], key=lambda t: not t["final"]["scored"]):
         f = t["final"]
         if f["scored"]:
-            sc = "; ".join(f"{m}{' (pick)' if m in f['picks'] else ''} {said(s)} ({s['eval']}{_by(s, ends)})"
-                           for m, s in f["scores"].items())
             rows = f", {t['final_rows']} final rows" if t.get("kind") != SCORER else ", scoring command"
-            parts.append(f"{t['id']} ({t['dataset']}{rows}): {sc}")
+            head = f"{SEP}{t['id']} ({t['dataset']}{rows}): "
+            for m, s in f["scores"].items():
+                out.append((head, f"{m}{' (pick)' if m in f['picks'] else ''} {said(s)}", s["eval"], s.get("groups")))
+                head = "; "
         else:
-            base = "; ".join(f"{s['model']} "
-                             + (f"{s['score']:.3f}" if isinstance(s.get("score"), (int, float)) else "not comparable")
-                             + f" on practice ({s['eval']}{_by(s, ends)})" for s in t["base_screen"])
-            parts.append(f"{t['id']} ({t['dataset']}): UNVERIFIED, the final slice was not scored"
-                         + (f"; base {base}" if base else ""))
-    return parts
+            out.append((SEP, f"{t['id']} ({t['dataset']}): UNVERIFIED, the final slice was not scored", "", None))
+            head = "; base "
+            for s in t["base_screen"]:
+                score = f"{s['score']:.3f}" if isinstance(s.get("score"), (int, float)) else "not comparable"
+                out.append((head, f"{s['model']} {score} on practice", s["eval"], s.get("groups")))
+                head = "; "
+    return out
 
 
-def _by(s: dict[str, Any], ends: bool) -> str:
-    from opentrain.evals.scoreboard import groups_said
-
-    return f"; {groups_said(s['groups'], ends)}" if s.get("groups") else ""
-
-
-def _own_parts(r: dict[str, Any], ends: bool = False) -> list[str]:
-    rec, on = r["recorded"], {}
-    for e in rec["evals"]:
-        on.setdefault(e["dataset"], []).append(f"{e['model']} {e['mean_score']:.3f} ({e['eval']}{_by(e, ends)})")
-    parts = [f"recorded held-out evals (no frozen test) on {d}: " + "; ".join(each) for d, each in on.items()]
-    for k in rec["tasks"]:
-        parts.append(f"recorded task eval {k['model']}: {k['passed']}/{k['tasks']} tasks passed")
-    for g in rec["gates"]:
-        d = g.get("delta")
-        parts.append(f"gate: {g.get('version')} against {g.get('baseline')} on {g.get('dataset')}"
-                     + (f" {d:+.3f}" if isinstance(d, (int, float)) else "")
-                     + (f" (interval {g['ci'][0]:+.3f} to {g['ci'][1]:+.3f})" if len(g.get("ci") or []) == 2 else ""))
-    if not parts and not r["tests"]:
-        parts.append("UNVERIFIED: no frozen test and no score OpenTrain recorded itself, so no score here comes "
-                     "from OpenTrain's record. Numbers the scripts printed are notes, not results")
+def _own_entries(r: dict[str, Any]) -> list[tuple[str, str, str, Any]]:
+    """The rest of the report line, as ``_test_entries``: what OpenTrain scored itself, newest first, then the notes."""
+    rec, out, evals = r["recorded"], [], f"{SEP}recorded held-out evals (no frozen test): "
+    head = evals
+    for x in sorted([*rec["evals"], *rec["tasks"], *rec["gates"]], reverse=True,
+                    key=lambda x: float(x.get("time") or x.get("at") or 0)):
+        if "eval" in x and "mean_score" in x:
+            out.append((head, f"{x['model']} on {x['dataset']} {x['mean_score']:.3f}", x["eval"], x.get("groups")))
+            head = "; "
+            continue
+        head = evals
+        if "tasks" in x:
+            out.append((SEP, f"recorded task eval {x['model']}: {x['passed']}/{x['tasks']} tasks passed", "", None))
+            continue
+        d, ci = x.get("delta"), x.get("ci") or []
+        out.append((SEP, f"gate: {x.get('version')} against {x.get('baseline')} on {x.get('dataset')}"
+                    + (f" {d:+.3f}" if isinstance(d, (int, float)) else "")
+                    + (f" (interval {ci[0]:+.3f} to {ci[1]:+.3f})" if len(ci) == 2 else ""), "", None))
+    if not out and not r["tests"]:
+        out.append((SEP, "UNVERIFIED: no frozen test and no score OpenTrain recorded itself, so no score here comes "
+                    "from OpenTrain's record. Numbers the scripts printed are notes, not results", "", None))
     for e in r["self_scored"]:
-        parts.append(f"self-scored (not frozen) by job {e['job']}: "
-                     + ", ".join(f"{s['metric']} {s['value']:.4g}" for s in e["scores"]))
+        out.append((SEP, f"self-scored (not frozen) by job {e['job']}: "
+                    + ", ".join(f"{s['metric']} {s['value']:.4g}" for s in e["scores"]), "", None))
     for c in r["data_checks"]:
-        parts.append(f"data check {c['id']} on {c['source']}: {c['wrong']} of {c['checked']} sampled rows judged "
-                     f"wrong, {c['unsure']} unsure ({c['model']})")
-    return parts
+        out.append((SEP, f"data check {c['id']} on {c['source']}: {c['wrong']} of {c['checked']} sampled rows judged "
+                    f"wrong, {c['unsure']} unsure ({c['model']})", "", None))
+    return out

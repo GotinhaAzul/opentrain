@@ -302,7 +302,7 @@ def test_running_out_picks_no_version_and_a_mean_goes_with_its_groups(tmp_path):
     _scored(p, "eval_9", "v9", 9, {"has_target": {"calls": (9, 144), "none": (9, 1034)}}, sid="ses_other")
     line, work = _closing(p)
     assert "Scores recorded here: 3, of 3 model(s) on 1 test(s), none ranked; each with its groups is in `eval results`" in work
-    assert "on d: v5 0.878 (eval_5; has_target: calls 0/144, none 1034/1034)" in line
+    assert "v5 on d 0.878 (eval_5; has_target: calls 0/144, none 1034/1034)" in line
     assert "calls 3/144" in line and "calls 0/376" in line and "v9" not in line + work
     assert "best" not in (line + work).lower()  # nothing names a leader
 
@@ -318,24 +318,35 @@ def test_the_closing_report_is_bounded_whatever_was_scored(tmp_path, versions, t
     line, work = _closing(p)
     assert len(line) < 4200 and len(work) < 1500
     assert f"Scores recorded here: {versions * tests}, of {versions} model(s) on {tests} test(s)" in work
-    if versions * tests <= 40:  # room for every score: a group at zero is still seen
-        assert all(f" v{v} 0." in line for v in range(1, versions + 1))
-        assert values == 2 or line.count("lowest tool_7 0/10") == versions * tests
-    else:  # none is left out by its score: they are counted, and the line says where they are
-        assert f"{versions * tests} recorded held-out evals of {versions} models on {tests} datasets" in line
-        assert "`eval results`" in line and " v1 0." not in line
+    # no tools are left to look a score up with: the newest are always here, a group at zero with them
+    listed = [f"eval_{v:03d}_{d}" in line for v in range(versions, 0, -1) for d in range(tests - 1, -1, -1)]
+    n = sum(listed)
+    assert n >= min(8, versions * tests) and all(listed[:n])
+    assert n == versions * tests or f"{versions * tests - n} more not listed here: each score is in `eval results`" in line
+    assert values == 2 or "tool_7 0/10" in line
 
 
-def test_a_final_score_stays_in_the_report_beside_more_evals_than_fit(tmp_path, monkeypatch):
+def _finals(monkeypatch, tests, models, values, others=0):
+    """The report line of ``tests`` frozen tests with ``models`` scored on each final, beside ``others`` newer evals."""
     from opentrain.evals import frozen
 
-    many = [{"eval": f"eval_{i}", "dataset": "other", "model": f"v{i}", "mean_score": 0.5} for i in range(300)]
-    final = {"scored": True, "pick": "v3", "picks": ["v3"], "scores": {"v3": {"eval": "eval_f", "mean_score": 0.61}}}
+    cells = {"tool": {f"tool_{k}": {"passed": 5, "graded": 10, "mean_score": 0.5, "pass_rate": 0.5} for k in range(values)}}
+    many = [{"eval": f"eval_{i}", "dataset": "other", "model": f"v{i}", "mean_score": 0.5, "time": i} for i in range(others)]
+    ts = [{"id": f"test_{t}", "dataset": f"main-{t}", "final_rows": 90, "final": {
+        "scored": True, "pick": "v3", "picks": ["v3"], "scores": {
+            f"v{m}": {"eval": f"eval_f{t}_{m}", "mean_score": 0.61, "groups": cells} for m in range(models)}}}
+        for t in range(tests)]
     monkeypatch.setattr(frozen, "report", lambda state, sid: {
-        "tests": [{"id": "test_1", "dataset": "main", "final_rows": 90, "final": final}], "self_scored": [],
-        "data_checks": [], "recorded": {"evals": many, "tasks": [], "gates": []}})
-    line = frozen.report_line(tmp_path / ".opentrain", "ses_a")
-    assert "v3 (pick) 0.610 (eval_f)" in line and "300 recorded held-out evals" in line and len(line) < 1000
+        "tests": ts, "self_scored": [], "data_checks": [], "recorded": {"evals": many, "tasks": [], "gates": []}})
+    return frozen.report_line
+
+
+@pytest.mark.parametrize(("tests", "models", "values"), [(1, 4, 2), (8, 5, 2), (8, 5, 30), (10, 4, 5)])
+def test_every_final_score_is_in_the_report_beside_more_evals_than_fit(tmp_path, monkeypatch, tests, models, values):
+    line = _finals(monkeypatch, tests, models, values, others=300)(tmp_path / ".opentrain", "ses_a")
+    assert all(f"v{m}{' (pick)' if m == 3 else ''} 0.610 (eval_f{t}_{m}" in line for t in range(tests) for m in range(models))
+    assert " more not listed here" in line and len(line) < 4200
+    assert "v299 on other 0.500 (eval_299)" in line or tests > 1  # then the newest
 
 
 @pytest.mark.parametrize("status", ["running", "not_run", "done"])

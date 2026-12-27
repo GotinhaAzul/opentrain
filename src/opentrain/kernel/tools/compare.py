@@ -207,8 +207,8 @@ def _pick_said(r: dict[str, Any]) -> str:
     if r.get("lost"):
         lines.append(f"{r['average']} is cut to the largest rank the server loads, which dropped {100 * r['lost']:.1f}% "
                      "of the average")
-    return (f"Versions on the {r['rows']} practice rows of {r['dataset']}, highest mean first (${r['cost_usd']:.2f}):\n"
-            + "\n".join(lines) + "\nThe highest of several reads a little high on the rows it was picked on: "
+    return (f"Versions on the {r['rows']} practice rows of {r['dataset']}, best first (${r['cost_usd']:.2f}):\n"
+            + "\n".join(lines) + "\nThe best of several reads a little high on the rows it was picked on: "
             f"`eval dataset name={r['dataset']} split=final` scores your pick on rows no pick has seen.")
 
 
@@ -277,7 +277,7 @@ def tools() -> list[Tool]:
         Tool("versions_pick", "Job: score several versions on a frozen test's practice slice, side by side. "
              "average: versions whose LoRA adapters are averaged into a new version (their mean effect on the weights, "
              "not of the A and B matrices), scored with the rest; often steadier than any one of them, for no "
-             "training. Each is compared with the one of the highest mean on the same rows, with a 95% interval. Nothing is chosen or "
+             "training. Each is compared with the best on the same rows, with a 95% interval. Nothing is chosen or "
              "shipped for you. Needs an approved plan step of kind eval.",
              schema({"name": {"type": "string", "description": "the dataset, frozen with eval freeze"},
                      "versions": {**names, "description": "e.g. [v2, v3, v5]"},

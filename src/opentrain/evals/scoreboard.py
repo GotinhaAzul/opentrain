@@ -44,19 +44,12 @@ def table_at(state: Path) -> str:
     return (f"{out / 'README.md'} and " if out and (out / "delivery.json").is_file() else "") + "`eval results`"
 
 
-def groups_said(groups: dict[str, dict[str, dict[str, Any]]] | None, ends: bool = False) -> str:
-    """An eval's ``breakdown`` in a few words: the rows passed per group, with the mean where it is not the pass rate.
-    ``ends``: of a field with more than two values only the lowest and the highest mean, and how many there are."""
-    out = []
-    for field, values in (groups or {}).items():
-        each = {v: f"{v} {g['passed']}/{g['graded']}"
-                + (f" (mean {g['mean_score']:.3f})" if g.get("mean_score") != g.get("pass_rate") else "")
-                for v, g in values.items()}
-        by = sorted((v for v in values if values[v].get("mean_score") is not None),
-                    key=lambda v: values[v]["mean_score"])
-        out.append(f"{field}: " + (f"lowest {each[by[0]]}, highest {each[by[-1]]}, of {len(values)} values"
-                                   if ends and len(by) > 2 else ", ".join(each.values())))
-    return "; ".join(out)
+def groups_said(groups: dict[str, dict[str, dict[str, Any]]] | None) -> str:
+    """An eval's ``breakdown`` in a few words: the rows passed per group, with the mean where it is not the pass rate."""
+    return "; ".join(f"{field}: " + ", ".join(
+        f"{v} {g['passed']}/{g['graded']}"
+        + (f" (mean {g['mean_score']:.3f})" if g.get("mean_score") != g.get("pass_rate") else "")
+        for v, g in values.items()) for field, values in (groups or {}).items())
 
 
 def said(row: dict[str, Any]) -> str:

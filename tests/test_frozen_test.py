@@ -348,7 +348,7 @@ def test_opentrains_own_held_out_evals_count_as_recorded_scores(tmp_path):
     ScriptedProvider.register("own", [])
     rec = evals.run(state, tmp_path, "own", "scripted/own", split="heldout", session_id="ses_9")
     line = frozen.report_line(state, "ses_9")
-    assert "recorded held-out evals (no frozen test) on own: scripted/own" in line and rec["id"] in line
+    assert "recorded held-out evals (no frozen test): scripted/own on own " in line and rec["id"] in line
     assert "UNVERIFIED" not in line and frozen.report(state, "ses_9")["verified"]
     assert frozen.report_line(state, "ses_other").startswith("UNVERIFIED")
 

@@ -87,7 +87,7 @@ def test_the_exit_code_is_the_state_and_every_reader_sees_the_error(env, monkeyp
 def test_the_report_says_the_error_beside_the_folder():
     c = {"where": "voxcpm2", "kind": "model", "base": None, "used_by": [
         {"by": "job", "job": "job_1", "title": "Bake-off", "ended": time.time(), "job_state": "succeeded", "log_ends_in": ERROR}]}
-    assert f"its log ends in an error: {ERROR}" in delivery.render({"live": None, "best_recorded": [], "versions": [], "candidates": [c]})
+    assert f"its log ends in an error: {ERROR}" in delivery.render({"live": None, "scores": [], "versions": [], "candidates": [c]})
 
 
 def _end_reminder(env, monkeypatch):  # noqa: F811

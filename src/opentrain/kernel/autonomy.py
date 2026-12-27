@@ -140,11 +140,10 @@ def room_text(r: dict[str, Any], gain: dict[str, Any] | None = None) -> str:
         out = f"{spent}, no spend limit"
     if gain:
         lo, hi = gain["interval"]
-        out += (f"; newest trained version {gain.get('model') or gain['eval']} against "
-                f"{gain.get('against_model') or gain['against']}, the {'highest' if gain['higher'] else 'lowest'} earlier "
-                f"mean on {gain['dataset']} (same rows, grader and settings): {gain['gain']:+.3f} in the metric's better "
-                f"direction ({gain['level']:.0%} interval {lo:+.3f} to {hi:+.3f})"
-                + (f".{gain['groups'].rstrip('.')}" if gain.get("groups") else ""))
+        out += (f"; newest trained version {gain.get('model') or gain['eval']} against the best earlier "
+                f"{gain.get('against_model') or gain['against']} on {gain['dataset']} (same rows, grader and "
+                f"settings): {gain['gain']:+.3f} in the metric's better direction ({gain['level']:.0%} interval "
+                f"{lo:+.3f} to {hi:+.3f})")
     return out
 
 
@@ -194,14 +193,11 @@ def _alike(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def last_gain(project: Any, sid: str) -> dict[str, Any] | None:
-    """Information for the wake-up, never a cut: the newest eval of a trained version against the earlier
-    eval of another model that measured the same thing (``_alike``) and has the highest mean (``higher``; the lowest
-    where lower is better), paired on the rows both graded, with its interval and the change in each group the
-    dataset names (``groups``). ``gain`` is the improvement in the metric's own direction (``kernel.metric``: for a
-    lower-is-better metric a drop is a gain). The base model or a teacher is never the new side. None when nothing
-    compares."""
+    """Information for the wake-up, never a cut: the newest eval of a trained version against the best earlier
+    eval of another model that measured the same thing (``_alike``), paired on the rows both graded, with its
+    interval. ``gain`` is the improvement in the metric's own direction (``kernel.metric``: for a lower-is-better
+    metric a drop is a gain). The base model or a teacher is never the new side. None when nothing compares."""
     try:
-        from opentrain.evals.datasets import _graded, group_deltas
         from opentrain.kernel import metric
         from opentrain.kernel.complete import is_version
 
@@ -219,14 +215,13 @@ def last_gain(project: Any, sid: str) -> dict[str, Any] | None:
             return None
         old = max(pool, key=lambda r: r["summary"]["mean_score"] if higher else -r["summary"]["mean_score"])
         t = _paired(new, old) if higher else _paired(old, new)
-        groups = group_deltas(new, old, sorted(set(_graded(new)) & set(_graded(old))))
     except Exception:  # noqa: BLE001 - unreadable records: no claim either way
         return None
     if t is None:
         return None
     return {"gain": t["gain"], "beyond": bool(t["better"]), "interval": t["interval"], "level": t["level"],
             "dataset": new["dataset"], "eval": new["id"], "against": old["id"], "model": new.get("target"),
-            "against_model": old.get("target"), "higher": higher, "groups": groups}
+            "against_model": old.get("target")}
 
 
 def _target_reads(project: Any, sid: str, t: dict[str, Any]) -> list[dict[str, Any]]:

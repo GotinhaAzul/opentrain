@@ -737,6 +737,7 @@ tr.g-open td { background: var(--sunken); }
 .rvb-pill:hover { color: var(--text); border-color: var(--line-strong); text-decoration: none; }
 .rvb-pill.on { color: var(--text); border-color: var(--text); background: var(--hover); }
 .rvb-cur { font: 500 11px/1 var(--sans); color: var(--accent); }
+.rvb-best { color: var(--good); font-size: 11px; }
 .rvb-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-3); row-gap: 2px; margin: 0; font: var(--t-label); color: var(--muted); }
 .rvb-what { color: var(--text); }
 .rvb-score b { font: 600 13px/1 var(--mono); }

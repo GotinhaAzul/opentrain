@@ -204,7 +204,7 @@ def _chat_model(project: Any, sid: str) -> str | None:
 def buys_line(project: Any, sid: str) -> str:
     """One line: what work measured to cost here, and what the chat's room buys at those rates: more training
     runs counted only from runs of the chat's base model on the same GPU, each GPU on its own ("not measured"
-    when there are none). With no spend limit, what the next run costs. Then a sweep whose top score is at the edge of
+    when there are none). With no spend limit, what the next run costs. Then a sweep whose best is at the edge of
     what was tried, when there is one. Empty when nothing finished has a measured cost."""
     from opentrain.kernel.spend import chat_run_id, chat_summary, limit
 
@@ -277,10 +277,10 @@ def _record(j: dict[str, Any]) -> dict[str, Any]:
 
 
 def edge_note(project: Any, sid: str) -> str:
-    """"highest score is at the edge (lr 3e-4 tried; higher untested)" when the chat's last scored jobs of one
-    kind on one test differ in exactly one numeric setting (from structured job settings), over at
-    least three values, and the best score (by the metric's own direction, ``kernel.metric``) came from the highest
-    or the lowest value. Empty otherwise, and when the direction is unknown: only what the jobs record shows it, never a guess."""
+    """"best is at the edge (lr 3e-4 tried; higher untested)" when the chat's last scored jobs of one kind on one
+    test differ in exactly one numeric setting (from structured job settings), over at least three values, and
+    the best score (by the metric's own direction, ``kernel.metric``) came from the highest or the lowest value.
+    Empty otherwise, and when the direction is unknown: only what the jobs record shows it, never a guess."""
     from opentrain.kernel import metric
 
     jobs = [j for j in project.store.find("job", session_id=_chat(project, sid), newest_first=True)
@@ -311,7 +311,7 @@ def edge_note(project: Any, sid: str) -> str:
     side = "higher" if v == values[-1] else "lower" if v == values[0] else None
     if not side:
         return ""
-    return f"{'highest' if higher else 'lowest'} score is at the edge ({k} {v:g} tried; {side} untested)"
+    return f"best is at the edge ({k} {v:g} tried; {side} untested)"
 
 
 # ---------------------------------------------------------------------- the first batch

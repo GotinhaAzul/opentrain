@@ -310,7 +310,7 @@ function TrainStage({ board }: { board: BoardT }) {
       </Head>
       {board.training.length === 0 ? (
         <Empty title="Nothing trained yet">
-          {board.scoreboard.length ? <>The highest-scoring baseline is <b>{pct(board.scoreboard[0].score)}</b> ({board.scoreboard[0].target}). Training is worth it when the base model is cheaper or faster and can learn to match it.</> :
+          {board.scoreboard.length ? <>The best baseline is <b>{pct(board.scoreboard[0].score)}</b> ({board.scoreboard[0].target}). Training is worth it when the base model is cheaper or faster and can learn to match it.</> :
             <>Measure a baseline first, so you know the number training has to beat.</>}
         </Empty>
       ) : board.training.map((r) => (

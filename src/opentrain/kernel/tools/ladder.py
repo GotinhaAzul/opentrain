@@ -588,7 +588,7 @@ def tools() -> list[Tool]:
         "rung is an ordinary job scored on a dev slice of training rows kept out of every rung's training (never the "
         "held-out rows; size it with dev_rows). Each rung's result is reported and the climb goes on through your "
         "rungs; it stops early when a rung meets the goal, or, with on_no_gain stop, at a training rung whose paired "
-        "interval against the rung it is compared with rules out a gain (one the dev rows cannot tell from noise goes on; the "
+        "interval against the best so far rules out a gain (one the dev rows cannot tell from noise goes on; the "
         "filed design's own rung still runs). Only the winner is scored on the held-out rows (on a frozen test: its practice slice; the final "
         "is your own call). Needs an approved plan step of kind ladder, its "
         "estimate every rung's price added up. You are woken once per rung.",
@@ -600,7 +600,7 @@ def tools() -> list[Tool]:
            "why": {"type": "string", "description": "why these rungs, in this order, suit this dataset and base "
                    "model"},
            "on_no_gain": {"type": "string", "enum": list(ON_NO_GAIN), "description": "a training rung whose "
-                          "interval rules out a gain over the rung it is compared with: continue to the next (default) or stop "
+                          "interval rules out a gain over the best so far: continue to the next (default) or stop "
                           "the climb (an undecided rung always goes on)"},
            "goal": {"type": "number", "description": "mean dev score that is good enough (default: the plan "
                     "brief's target score, if it set one)"},
