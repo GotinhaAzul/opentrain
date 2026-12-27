@@ -252,6 +252,8 @@ class Store:
         return body
 
     def update(self, kind: str, oid: str, patch: dict[str, Any], **kw: Any) -> dict[str, Any]:
+        """Merge ``patch`` into the object and record it as an event. A patch that changes nothing is no event: a
+        job's loop writes where it stands every few seconds, moved or not."""
         cur = self.get(kind, oid)
         if cur is None:
             raise StoreError(f"no {kind} {oid}")
@@ -259,8 +261,10 @@ class Store:
         for key in ("session_id", "message_id", "parent_id"):
             if key in cur and key not in patch:
                 patch[key] = cur[key]
-        self.publish(f"{kind}.updated", patch, **kw)
-        return merge(cur, patch)
+        new = merge(cur, patch)
+        if new != cur:
+            self.publish(f"{kind}.updated", patch, **kw)
+        return new
 
     def delete(self, kind: str, oid: str) -> None:
         self.publish(f"{kind}.deleted", {"id": oid})

@@ -55,3 +55,19 @@ def test_concurrent_writers(tmp_path):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert len(s.find("session")) == 200 and s.verify()[0]
+
+
+def test_an_update_that_changes_nothing_is_no_event(tmp_path):
+    """45,047 of one project's 76,370 job updates wrote what the job already said: each a row kept for good, and sent
+    to every open page."""
+    s = Store(tmp_path / ".opentrain")
+    job = s.create("job", {"session_id": "ses_1", "state": "running", "time": {"started": 1.0}})
+    seen = []
+    s.subscribe(seen.append)
+    for pos in (0, 0, 0, 512, 512, 512):
+        assert s.update("job", job["id"], {"out_pos": pos, "log_pos": 0})["out_pos"] == pos
+    s.update("job", job["id"], {"time": {"started": 1.0}, "gone": None})
+    assert [e["data"]["out_pos"] for e in seen] == [0, 512]
+    assert [e["data"].get("out_pos") for e in s.events()] == [None, 0, 512]  # what a page that comes back reads
+    assert s.update("job", job["id"], {"state": "succeeded"}) == s.get("job", job["id"])
+    assert seen[-1]["data"] == {"id": job["id"], "session_id": "ses_1", "state": "succeeded"} and s.verify()[0]
