@@ -1604,38 +1604,76 @@ def _ended_on_volume(job: JobContext, key: str, local_out: Path, seen: Any) -> t
         return None, facts, copied
 
 
-def _left_by_stopped(job: JobContext, key: str, local_out: Path) -> None:
-    """What OpenTrain's Modal job left when it did not end by itself (stopped, past its timeout, cut at its launch): the
-    same record ``_ended_on_volume`` keeps, with ``app_stopped``. A container being stopped may still save, so the volume
-    is read at once and again when Modal lists the app as stopped. The stop was sent before this, and the reads have
-    ``LOOK_SECONDS`` in all, in a thread of their own: the job ends whatever Modal answers. With no answer, that is what
-    is kept."""
+def _read_stopped(key: str, ids: list[str], local_out: Path, wait: bool) -> dict[str, Any]:
+    """What a stopped Modal job left on the volume, with where its app stood when it was read (``app``, ``mj.APP_END``).
+    The volume is read before the app list is asked, so a slow list costs no file, and again once Modal lists the app as
+    stopped: a container being stopped may still save. ``wait``: ask again while the app is stopping. It has
+    ``LOOK_SECONDS`` in all, in a thread of its own; then the last read is what is known."""
     from opentrain.kernel import managed_job as mj
 
-    ids = list((job.jobs.get(job.job_id) or {}).get("modal_apps") or [])
-    got: list[dict[str, Any]] = []
+    got = {"at": time.time(), "path": f"{mj.REMOTE_ROOT}/{key}", "error": f"no answer from Modal in {mj.LOOK_SECONDS:g} s"}
     over = threading.Event()
 
-    def read() -> None:
+    def read(app: str) -> None:
+        nonlocal got
+        facts = {"at": time.time(), "app": app, **mj.left_on_volume(key)}
+        if got.get("error") or not facts.get("error"):
+            got = facts
+        mj.fetch_small(key, local_out, facts)
+
+    def look() -> None:
+        nonlocal got
+        read("not asked")
         while not over.is_set():
-            stopped = mj.apps_stopped(key, ids)  # asked first: whatever a stopped app saved is there to read
-            if stopped or not got:
-                facts = {"at": time.time(), "app_stopped": bool(stopped), **mj.left_on_volume(key)}
-                if not got or not facts.get("error"):
-                    got.append(facts)
-                mj.fetch_small(key, local_out, facts)
-            if stopped is not False:
+            app = mj.app_end(key, ids)
+            got = {**got, "app": "running" if app == "stopped" else app}  # what is read so far was read before it stopped
+            if app == "stopped":
+                return read(app)
+            if app != "running" or not wait:
                 return
             over.wait(2)
 
-    reader = threading.Thread(target=contextvars.copy_context().run, args=(read,), daemon=True)  # the job's Modal account
+    reader = threading.Thread(target=contextvars.copy_context().run, args=(look,), daemon=True)  # the job's Modal account
     reader.start()
     reader.join(mj.LOOK_SECONDS)
     over.set()
-    facts = got[-1] if got else {"at": time.time(), "path": f"{mj.REMOTE_ROOT}/{key}",
-                                 "error": f"no answer from Modal in {mj.LOOK_SECONDS:g} s"}
+    return got
+
+
+def _left_by_stopped(job: JobContext, key: str, local_out: Path) -> None:
+    """What OpenTrain's Modal job left when it did not end by itself (stopped, past its timeout, cut at its launch): the
+    same record ``_ended_on_volume`` keeps, with ``app``. The stop was sent before this, and the job ends whatever Modal
+    answers."""
+    from opentrain.kernel import managed_job as mj
+
+    ids = list((job.jobs.get(job.job_id) or {}).get("modal_apps") or [])
+    facts = _read_stopped(key, ids, local_out, wait=True)
     job.note(left_on_volume=facts)
     job.log(mj.left_line(facts), own=True)
+
+
+def look_again(jobs: Any, job_id: str) -> None:
+    """Read an ended Modal job's folder once more, when its record says what it saved is not known (``left_on_volume``
+    could not be read, or was read before its app had stopped): called when someone asks how the job stands. Once the
+    app was stopped, or a second look found no app of it listed, there is no more to learn."""
+    from opentrain.evals.candidates import from_job
+    from opentrain.kernel.job_facts import wrote
+
+    j = jobs.get(job_id)
+    left = j.get("left_on_volume") or {}
+    if j["state"] not in ("succeeded", "failed", "cancelled") or not j.get("run_key") or left.get("last") or not (
+            left.get("error") or left.get("app", "stopped") != "stopped"):
+        return
+    local_out, project = Path(j["outputs"]), jobs.project
+    with using(j.get("modal_profile")):
+        facts = _read_stopped(j["run_key"], list(j.get("modal_apps") or []), local_out, wait=False)
+    if facts.get("error"):
+        return
+    facts["last"] = facts["app"] == "not listed"
+    jobs.store.update("job", job_id, {"left_on_volume": {**{k: None for k in left}, **facts}, "wrote": wrote(
+        local_out, None, Path(j["workdir"]), float(j.get("began") or 0), state=project.state, left=facts)})
+    from_job(project.state, jobs.get(job_id), project.directory, job_state=j["state"],
+             log_ends_in=(j.get("result") or {}).get("log_ends_in"))
 
 
 def _note_up(job: JobContext, text: str) -> None:

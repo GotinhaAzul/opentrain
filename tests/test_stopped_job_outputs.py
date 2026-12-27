@@ -22,7 +22,7 @@ from opentrain.kernel import managed_job as mj
 from opentrain.kernel import remote
 from opentrain.kernel.jobs import Jobs
 from opentrain.kernel.project import Project
-from opentrain.kernel.tools import command
+from opentrain.kernel.tools import command, train
 from opentrain.kernel.tools.command import job_command
 from opentrain.serve import gpus, modal_account
 
@@ -34,9 +34,12 @@ SAVED = {"opentrain_starts.json": b"[1798241987.0]", "before.vllm.log": b"INFO r
 
 class FakeModal:
     """One app: running until it is stopped, then "stopping..." for ``stopping`` seconds, then "stopped". ``late`` is what
-    its container saves only as it stops. ``hangs``: the volume never answers. ``down``: Modal cannot be asked."""
+    its container saves only as it stops. ``hangs``: the volume never answers. ``down``: Modal cannot be asked.
+    ``unlisted``: the app list answers without this app (it is in another Modal environment). ``slow``: seconds the app
+    list takes."""
 
-    def __init__(self, files, late=None, stopping=0.0, hangs=False, down=False):
+    def __init__(self, files, late=None, stopping=0.0, hangs=False, down=False, unlisted=False, slow=0.0):
+        self.unlisted, self.slow, self.reads = unlisted, slow, 0
         self.files, self.late, self.stopping, self.hangs, self.down = dict(files), dict(late or {}), stopping, hangs, down
         self.stopped_at: float | None = None
         self.asked: set[str | None] = set()  # the Modal accounts the volume was asked in
@@ -47,7 +50,10 @@ class FakeModal:
         return "stopped" if time.time() - self.stopped_at >= self.stopping else "stopping..."
 
     def apps(self):
-        return None if self.down else [{"app_id": APP, "description": "opentrain-job", "state": self.app_state()}]
+        time.sleep(self.slow)
+        other = {"app_id": "ap-another", "description": "opentrain-job-another", "state": "stopped"}
+        mine = {"app_id": APP, "description": "opentrain-job", "state": self.app_state()}
+        return None if self.down else [other] if self.unlisted else [other, mine]
 
     def stop(self, *a):
         self.stopped_at = self.stopped_at or time.time()
@@ -57,6 +63,7 @@ class FakeModal:
 
     def vol_list(self, root):
         self.asked.add(modal_account._pin())
+        self.reads += 1
         if self.hangs:
             threading.Event().wait()  # for good: a thread that woke later would read the next test's volume
         if self.down:
@@ -84,7 +91,6 @@ def env(tmp_path, monkeypatch):
 
 def _use(monkeypatch, modal):
     monkeypatch.setattr(gpus, "_modal_apps", lambda *a: modal.apps())
-    monkeypatch.setattr(mj, "apps_of", lambda key, ids=(): modal.apps())
     monkeypatch.setattr(mj, "_vol_list", modal.vol_list)
     monkeypatch.setattr(mj, "_vol_read", modal.vol_read)
     monkeypatch.setattr(remote, "call_state", lambda fc: remote.Seen("running", said=f"call {fc} has not returned"))
@@ -150,7 +156,7 @@ def test_a_stopped_job_s_saved_model_is_on_its_record_and_its_chat_is_told(env, 
     assert modal.stopped_at and job["state"] == ("cancelled" if how == "cancelled" else "failed")
     assert _files(job) == {"before.vllm.log", "Qwen3.5-4B-bandr/config.json", "Qwen3.5-4B-bandr/model.safetensors"}
     assert job["wrote"]["files"] == 3 and "Qwen3.5-4B-bandr/model.safetensors" in news
-    assert job["left_on_volume"]["app_stopped"] is True and job["left_on_volume"]["at"] >= modal.stopped_at
+    assert job["left_on_volume"]["app"] == "stopped" and job["left_on_volume"]["at"] >= modal.stopped_at
     assert modal.asked == {"lab"}, "read in another account than the job's"
     kept = candidates.listed(env.project.state)
     assert [c["where"] for c in kept] == [f"Qwen3.5-4B-bandr under {mj.REMOTE_ROOT}/{job['run_key']} on the opentrain Modal volume"]
@@ -171,7 +177,10 @@ def test_what_the_container_saves_as_it_stops_is_read_too(env, monkeypatch):
     (FakeModal(SAVED, hangs=True), None, "no answer from Modal"),
     (FakeModal(SAVED, down=True), None, "ConnectionError: offline"),
     (FakeModal(SAVED, stopping=60), 3, "before Modal said its app had stopped"),
-], ids=["looked and found none", "Modal hangs", "Modal cannot be asked", "the app is still stopping"])
+    (FakeModal({"opentrain_starts.json": b"[1.0]"}, unlisted=True), 0, "Modal lists no app of this job"),
+    (FakeModal(SAVED, slow=5), 3, "Modal's app list did not answer"),
+], ids=["looked and found none", "Modal hangs", "Modal cannot be asked", "the app is still stopping",
+        "the app is not in the list", "the app list is slow"])
 def test_none_not_looked_and_looked_too_early_are_three_answers_and_none_holds_the_end(env, monkeypatch, modal, files, says):
     monkeypatch.setattr(mj, "LOOK_SECONDS", 1.0)
     modal.stopped_at = None
@@ -199,3 +208,38 @@ def test_the_report_of_a_timed_run_names_what_the_job_it_cut_off_had_saved(env, 
     (report,) = asked
     assert jid in report and "Qwen3.5-4B-bandr/model.safetensors" in report, report
     assert env.jobs.get(jid)["state"] == "cancelled" and not env.told  # still not told by itself: no turn is started
+
+
+@pytest.mark.parametrize("late", [{"stopping": 2.5}, {"unlisted": True, "stopping": 0.5}, {"down": True}],
+                         ids=["still stopping", "not in the app list", "Modal was down"])
+def test_what_was_saved_after_the_last_read_is_on_the_record_once_someone_asks(env, monkeypatch, late):
+    monkeypatch.setattr(mj, "LOOK_SECONDS", 1.0)
+    modal = FakeModal({"opentrain_starts.json": b"[1.0]"}, late=SAVED, **late)
+    _use(monkeypatch, modal)
+    jid = _launch(env, monkeypatch, False)
+    env.jobs.cancel(jid)
+    job, _ = _ended(env, jid)
+    assert not job["wrote"].get("files") and not candidates.listed(env.project.state)
+    _until(lambda: modal.app_state() == "stopped")
+    modal.down = False
+    time.sleep(1)  # the end's own reads are over
+    before = modal.reads
+    time.sleep(1.5)
+    assert modal.reads == before  # nobody asked: nothing is read
+    seen = train.job_status(env.ctx, jid)
+    assert seen["state"] == "cancelled" and seen["wrote"]["files"] == 3
+    assert {f["path"] for p in seen["wrote"]["places"] for f in p["files"]} >= {"Qwen3.5-4B-bandr/model.safetensors"}
+    (kept,) = candidates.listed(env.project.state)
+    after = modal.reads
+    assert train.job_status(env.ctx, jid)["wrote"]["files"] == 3 and modal.reads == after  # known now: not read again
+    assert [u["job"] for u in kept["used_by"]] == [jid]
+
+
+def test_a_job_whose_folder_was_read_after_its_app_stopped_is_not_read_again(env, monkeypatch):
+    modal = FakeModal(SAVED)
+    _use(monkeypatch, modal)
+    jid = _launch(env, monkeypatch, False)
+    env.jobs.cancel(jid)
+    _ended(env, jid)
+    before = modal.reads
+    assert train.job_status(env.ctx, jid)["wrote"]["files"] == 3 and modal.reads == before

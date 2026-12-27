@@ -2367,7 +2367,14 @@ def _woken(ctx: ToolContext) -> bool:
 
 
 def job_status(ctx: ToolContext, job_id: str) -> Any:
-    """One job as it stands; for a running job, the fact that its result wakes the chat when it ends."""
+    """One job as it stands; for a running job, the fact that its result wakes the chat when it ends. What an ended Modal
+    job saved is read again first when that is not known yet (``command.look_again``)."""
+    from opentrain.kernel.tools.command import look_again
+
+    try:
+        look_again(_jobs(ctx), job_id)
+    except Exception:  # noqa: BLE001 - the job as recorded is still an answer
+        logging.getLogger("opentrain").exception("reading again what job %s saved", job_id)
     out = _job_view(ctx, job_id)
     if out.get("state") not in ("succeeded", "failed", "cancelled") and _woken(ctx):
         out = {**out, "note": RUNNING_ATTEMPTS_NOTE if out.get("attempts") else RUNNING_NOTE}

@@ -377,7 +377,7 @@ def wrote(local_out: Path, output_dir: str | None, cwd: Path, began: float | Non
                     item["rows"] = _rows(local_out / rel)
                 files.append(item)
             places.append({"folder": f"{listing.get('path')} on the {listing.get('volume')} Modal volume",
-                           "files": files, **({k: left[k] for k in ("at", "app_stopped") if k in left} if left else {})})
+                           "files": files, **({k: left[k] for k in ("at", "app") if k in left} if left else {})})
             seen.add(str(local_out.resolve()))
     roots = [local_out]
     if output_dir and "://" not in output_dir:

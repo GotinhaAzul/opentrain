@@ -638,11 +638,14 @@ def apps_of(key: str, ids: list[str] | tuple[str, ...] = ()) -> list[dict[str, A
     return sorted(mine, key=lambda a: modal_stopped(a.get("state")))
 
 
-def apps_stopped(key: str, ids: list[str] | tuple[str, ...] = ()) -> bool | None:
-    """Whether Modal lists every app of the job as stopped. One that is "stopping..." is not: its container may still
-    save. None when Modal could not be asked."""
+def app_end(key: str, ids: list[str] | tuple[str, ...] = ()) -> str:
+    """What Modal's app list says of the job's end, a key of ``APP_END``."""
     apps = apps_of(key, ids)
-    return None if apps is None else all(str(a.get("state") or "").strip().lower() == "stopped" for a in apps)
+    if apps is None:
+        return "not asked"
+    if not apps:
+        return "not listed"
+    return "stopped" if all(str(a.get("state") or "").strip().lower() == "stopped" for a in apps) else "running"
 
 
 def stop_apps(key: str) -> tuple[bool, list[str]]:
@@ -789,13 +792,24 @@ def ran(key: str) -> tuple[bool, float | None, float | None]:
             float(ended) if isinstance(ended, (int, float)) else None)
 
 
+APP_END = {
+    "stopped": "",
+    "running": ", before Modal said its app had stopped (what it saved later is not in this)",
+    "not listed": ", and Modal lists no app of this job, so whether it had stopped by then is not known (what it saved "
+                  "later is not in this)",
+    "not asked": ", and Modal's app list did not answer, so whether its app had stopped by then is not known (what it "
+                 "saved later is not in this)",
+}
+"""Where a stopped job's app stood when its volume was read, and what that says of the files read. An app being stopped
+("stopping...") is ``running``: its container may still save."""
+
+
 def read_at(facts: dict[str, Any]) -> str:
     """When the volume was read, for a job that was stopped (" as read at 18:30:05"), and whether Modal had stopped its
     app by then. "" for one that ended by itself: its last save came before its end."""
-    if "app_stopped" not in facts:
+    if "app" not in facts:
         return ""
-    return (f" as read at {time.strftime('%H:%M:%S', time.localtime(facts['at']))}"
-            + ("" if facts["app_stopped"] else ", before Modal said its app had stopped (what it saved later is not in this)"))
+    return f" as read at {time.strftime('%H:%M:%S', time.localtime(facts['at']))}{APP_END[facts['app']]}"
 
 
 def left_line(facts: dict[str, Any] | None) -> str:
