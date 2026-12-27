@@ -202,7 +202,7 @@ def _dry_build(ctx: ToolContext, name: str, spec: dict[str, Any], one: Any = Non
     return {"recipe_from": origin,
             **({"not_graded": [f"{f}: not graded in the dry run (its grader calls a model, or the grading time ran out)" for f in skipped]}
                if skipped else {}), "rows_in": sum((m.get("sources") or {}).values()) if isinstance(m.get("sources"), dict) else None,
-            "examples_out": m.get("examples"),
+            "examples_out": m.get("examples"), "examples_from": m.get("sources"),
             "dropped": [{"step": s["step"], "dropped": s["dropped"], "why": s.get("why")}
                         for s in m.get("recipe_steps") or [] if s.get("dropped")],
             "warnings": m.get("warnings") or []}

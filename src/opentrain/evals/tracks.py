@@ -259,9 +259,9 @@ def save(state: Path, built: dict[str, Any], names: dict[str, str]) -> dict[str,
     for k, split in built["tracks"].items():
         name = names[k]
         meta = {"description": DESCRIPTIONS[k]}
-        a = ds.add(name, split["train"], input_key="prompt", output_key="answer", heldout=0.0,
-                   source={"traces": "your coding history", "track": k}, **meta)
-        b = ds.add(name, split["test"], input_key="prompt", output_key="answer", heldout=1.0, **meta)
+        source = {"traces": "your coding history", "track": k}
+        a = ds.add(name, split["train"], input_key="prompt", output_key="answer", heldout=0.0, source=source, **meta)
+        b = ds.add(name, split["test"], input_key="prompt", output_key="answer", heldout=1.0, source=source, **meta)
         ds.update_meta(name, grader=GRADERS[k])
         out[k] = {"dataset": name, "train": a["added_train"], "test": b["added_heldout"],
                   "counts": ds.meta(name).get("counts")}

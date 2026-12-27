@@ -6,7 +6,10 @@ was trained on none of this chat's data, so its eval gets no overlap.
 A row overlaps by the one measure the build's ``decontaminate`` step and the gate use (``evals.datasets.leaked``,
 ``integrity.leaks``): its own 13-grams covered half or more, its prompt equal to a training prompt, or a short
 prompt's own words copied. The held-out pool is the dataset's whole held-out side (practice and final slices are
-in it), as the gate reads it, so the count here is the gate's count on these rows."""
+in it), as the gate reads it, so the count here is the gate's count on these rows.
+
+Two sets cut from the same sessions or documents need not share a word, and two import paths say nothing about it.
+Only a row OpenTrain cut from a session itself records which one (``_session``)."""
 
 from __future__ import annotations
 
@@ -66,10 +69,16 @@ def said(ov: dict[str, Any] | None) -> str:
 
 
 def _source(row: dict[str, Any]) -> str | None:
-    """Which dataset a row came from (its ``provenance`` without the model that wrote it or the split it was read
-    from) in a few words, or None: a train and a test split of one Hugging Face dataset are one source."""
+    """Which dataset or file a row was imported from (its ``provenance`` without the model that wrote it or the split
+    it was read from) in a few words, or None: a train and a test split of one Hugging Face dataset are one source."""
     p = {k: v for k, v in (row.get("provenance") or {}).items() if k not in ("teacher", "split")}
     return ", ".join(f"{k} {v}" for k, v in sorted(p.items())) or None
+
+
+def _session(row: dict[str, Any]) -> str | None:
+    """The person's agent session a row was cut from, when OpenTrain cut it (``Datasets.SESSIONS``, ``evals.tracks``);
+    a field an imported row happens to call ``session`` is not read."""
+    return (row.get("meta") or {}).get("session") if "traces" in (row.get("provenance") or {}) else None
 
 
 def _split(row: dict[str, Any]) -> str | None:
@@ -85,13 +94,16 @@ def _labellers(row: dict[str, Any]) -> set[str]:
 
 
 def shared(train: list[dict[str, Any]], test: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Which sources and labelling models ``test`` rows share with ``train`` rows, from each row's ``provenance``
-    and labelling history: per shared source, the eval rows from it and the splits each side read it from. Facts
-    about the two sets, never a verdict; None when neither side records any."""
+    """Which sources, sessions and labelling models ``test`` rows share with ``train`` rows, from each row's
+    ``provenance`` and labelling history: per shared source, the eval rows from it and the splits each side read it
+    from. Facts about the two sets, never a verdict; None when neither side records any. The eval rows are sealed, so
+    shared sessions are counted and not named."""
     t_src: dict[str, set[str]] = {}
     for r in train:
         if (s := _source(r)) is not None:
             t_src.setdefault(s, set()).add(_split(r) or "")
+    t_ses, e_ses = [s for r in train if (s := _session(r))], [s for r in test if (s := _session(r))]
+    both = set(t_ses) & set(e_ses)
     e_src: dict[str, int] = {}
     e_split: dict[str, set[str]] = {}
     for r in test:
@@ -104,7 +116,11 @@ def shared(train: list[dict[str, Any]], test: list[dict[str, Any]]) -> dict[str,
         return None
     common = sorted(set(e_src) & set(t_src))
     return {"eval_rows": len(test), "training_rows_read": len(train),
-            "eval_sources": e_src, "training_sources": sorted(t_src),
+            "eval_sources": e_src,
+            "training_sources": dict(Counter(s for r in train if (s := _source(r)) is not None)),
+            "sessions": {"eval_rows": len(e_ses), "training_rows": len(t_ses), "shared": len(both),
+                         "shared_eval_rows": sum(s in both for s in e_ses),
+                         "shared_training_rows": sum(s in both for s in t_ses)},
             "shared_sources": {s: e_src[s] for s in common},
             "splits": {s: {"eval": sorted(x for x in e_split[s] if x), "training": sorted(x for x in t_src[s] if x)}
                        for s in common if e_split[s] - {""} or t_src[s] - {""}},
@@ -113,16 +129,15 @@ def shared(train: list[dict[str, Any]], test: list[dict[str, Any]]) -> dict[str,
 
 
 def _training_rows(ds: Datasets, files: list[Any]) -> list[dict[str, Any]]:
-    """The dataset rows a training set was built from, as each file's manifest names them."""
-    by_name: dict[str, dict[str, dict[str, Any]]] = {}
+    """The rows a training set was built from, as each file's manifest names them. A row no dataset holds any more is
+    left out; the person's agent sessions are no dataset, so the manifest says which session each piece is from."""
+    names = set(ds.names())
+    held: dict[str, dict[str, dict[str, Any]]] = {}
 
     def row(name: str, rid: str) -> dict[str, Any] | None:
-        if name not in by_name:
-            try:
-                by_name[name] = {r["id"]: r for r in ds.rows(name)}
-            except Exception:  # noqa: BLE001 - a dataset gone since: its rows say nothing now
-                by_name[name] = {}
-        return by_name[name].get(rid)
+        if name not in held:  # an id may hold a slash without naming a dataset before it
+            held[name] = {r["id"]: r for r in ds.rows(name)} if name in names else {}
+        return held[name].get(rid)
 
     out = []
     for f in files:
@@ -131,8 +146,15 @@ def _training_rows(ds: Datasets, files: list[Any]) -> list[dict[str, Any]]:
         except (OSError, ValueError):
             continue
         built = manifest.get("dataset")
-        out += [r for i in manifest.get("rows") or [] if isinstance(i, str) and built
-                for r in [row(built, i) or (row(*i.split("/", 1)) if "/" in i else None)] if r is not None]
+        for i in manifest.get("rows") or [] if built else []:
+            if not isinstance(i, str):
+                continue
+            name, _, rid = i.partition("/")
+            found = row(built, i) or (row(name, rid) if rid else None)
+            if found is None and name == ds.TRACES and rid and name not in names:
+                found = {"provenance": ds.SESSIONS, "meta": {"session": (manifest.get("sessions") or {}).get(i)}}
+            if found is not None:
+                out.append(found)
     return out
 
 
@@ -154,11 +176,18 @@ def at_freeze(state: Path, dataset: str) -> dict[str, Any] | None:
     return shared(train, ds.heldout_rows(dataset))
 
 
+def _listed(sources: dict[str, int]) -> str:
+    """Sources with their rows, the largest first."""
+    top = sorted(sources.items(), key=lambda kv: (-kv[1], kv[0]))
+    return ", ".join(f"{s} ({n:,})" for s, n in top[:4]) + (f" and {len(top) - 4} more" if len(top) > 4 else "")
+
+
 def provenance_said(pv: dict[str, Any] | None, train: str = "the training rows") -> str:
-    """``provenance_for_eval`` in plain sentences (empty without one)."""
+    """``provenance_for_eval`` in plain sentences (empty without one). Different import paths are never called
+    unrelated: what is said of sessions comes from the rows that record one, with how many do."""
     if not pv:
         return ""
-    out = []
+    out, apart = [], False
     if pv["shared_sources"]:
         n = sum(pv["shared_sources"].values())
         splits = pv.get("splits") or {}
@@ -167,7 +196,20 @@ def provenance_said(pv: dict[str, Any] | None, train: str = "the training rows")
                                     f"split {'/'.join(splits[s]['training']) or '?'}" if s in splits else "")
                                for s in pv["shared_sources"]) + ").")
     elif pv["eval_sources"] and pv["training_sources"]:
-        out.append(f" The eval rows and {train} record no source in common.")
+        out.append(f" The eval rows were imported from {_listed(pv['eval_sources'])}; {train} from "
+                   f"{_listed(pv['training_sources'])}.")
+        apart = True
+    ses, rows, read = pv["sessions"], pv["eval_rows"], pv["training_rows_read"]
+    recorded = (f"{ses['eval_rows']:,} of {rows:,} eval rows and {ses['training_rows']:,} of {read:,} training rows "
+                "record the session they were cut from")
+    if ses["shared"]:
+        out.append(f" {ses['shared_eval_rows']:,} eval rows and {ses['shared_training_rows']:,} training rows were cut "
+                   f"from the same {ses['shared']:,} of the person's sessions ({recorded}).")
+    elif rows and read and ses["eval_rows"] == rows and ses["training_rows"] == read:
+        out.append(f" No session is on both sides: {recorded}.")
+    elif apart or ses["eval_rows"] or ses["training_rows"]:
+        out.append(" Whether both were cut from the same sessions or documents is not known"
+                   + (f": {recorded}" if ses["eval_rows"] or ses["training_rows"] else "") + ".")
     if pv["shared_labellers"]:
         out.append(f" The eval rows' references and {train}' were both written by "
                    + ", ".join(pv["shared_labellers"]) + ".")

@@ -1628,6 +1628,8 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
         call = {k: v for k, v in ran if v is not None and k in (r.get("overridden") or [])}
         notes += after_launch(ctx, jid, "the recipe credit", record_credit, ctx, jid, r["method"],
                               {**call, **(settings or {})})
+    from opentrain.data.datasets import made_of
+
     steps = _steps_said(manifest)
     warned = manifest.get("warnings") or []
     data_said = {"dataset": name, "examples": manifest.get("examples"), "recipe": manifest["recipe"],
@@ -1654,7 +1656,7 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
         used(ctx.project, ctx.session_id, "data", data_said)
     unused = r.get("design_unused") or []
     res.output = ((f"Trained as asked, after these warnings: {'; '.join(warned)}. " if warned else "")
-                  + f"{manifest['examples']} examples from {name} (data recipe {manifest['recipe_hash']}, "
+                  + f"{made_of(manifest)} (data recipe {manifest['recipe_hash']}, "
                   f"{manifest['recipe_from']}{': ' + '; '.join(steps) if steps else ''}); recipe: {r['why']} (used: "
                   f"rank {lora_rank}, lr {learning_rate:g}, {epochs} epochs). "
                   + (f"Not used, this trainer has no place for them: {', '.join(unused)}; say so if the recipe "
