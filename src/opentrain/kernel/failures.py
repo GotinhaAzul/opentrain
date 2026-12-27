@@ -654,7 +654,7 @@ def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None
     then again only when the projected total has moved ``FORECAST_STEP`` times (either way) from the projection
     last said (``forecast_said_s``, kept by the job's ``say_warnings``): a small move never repeats it. Information for the
     agent, never an instruction: what to do about a slow run is the agent's call."""
-    if not seen or seen.get("seconds_left") is None:
+    if not seen or not seen.get("seconds_left"):  # not measured, or nothing of the count is left
         return []
     enough = (seen.get("steps_measured", 0) >= FORECAST_AFTER_STEPS
               or (seen.get("seconds_measured", 0) >= FORECAST_AFTER_S and seen.get("basis") == "steps"
@@ -682,14 +682,15 @@ def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None
     phase = (job.get("steps_seen") or {}).get("phase") if seen.get("basis") == "steps" else None
     quoted = job.get("estimate_minutes") or job.get("expected_minutes")
     ends = _minutes(now - started + seen["seconds_left"])
-    parts.append((f"phase {phase} ends about {ends} into the job (its lines do not say whether more follows)" if phase
+    parts.append((f"this count of phase {phase} ({seen['steps_total']:,} steps) ends about {ends} into the job"
+                  " (its lines do not say whether more follows)" if phase
                   else f"about {ends} in all") + (f", against {quoted:g} min quoted" if quoted else ""))
     left, est = seen.get("usd_left"), job.get("estimate_usd")
     spent = spent if isinstance(spent, (int, float)) else None
     if left is not None or spent is not None:
         money = [f"quoted ${est:.2f}" if isinstance(est, (int, float)) else "no quote",
                  f"spent ${spent:.2f}" if spent is not None else None,
-                 f"≈ ${left:.2f} to go{f' in phase {phase}' if phase else ''}" if left is not None else None,
+                 f"≈ ${left:.2f} to go{' in this count' if phase else ''}" if left is not None else None,
                  f"≈ ${spent + left:.2f} {'by the end of it' if phase else 'in all'}" if spent is not None and left is not None else None]
         parts.append("money: " + ", ".join(m for m in money if m))
     if seen.get("utilization") is not None:

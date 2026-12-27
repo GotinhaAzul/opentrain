@@ -71,8 +71,9 @@ def test_a_count_keeps_its_percent_and_time_left_under_its_phases_name(job):
     assert (j["progress"], j["progress_of"], j["detail"]) == (0.5, "score", "score step 60/120")
     (text,) = _said(job, 754, estimate_usd=5.0)
     assert "60 of 120 steps of phase score left ≈ 6 min more, read 0 s ago" in text
-    assert "phase score ends about 19 min into the job (its lines do not say whether more follows), against 70 min" in text
-    assert " in all" not in text and "to go in phase score" in text
+    assert ("this count of phase score (120 steps) ends about 19 min into the job (its lines do not say whether more "
+            "follows), against 70 min") in text
+    assert " in all" not in text and "to go in this count" in text
 
 
 def test_a_count_with_no_phase_is_said_as_the_jobs(job):
@@ -109,6 +110,7 @@ def test_the_last_lines_of_a_pool_come_late_and_the_count_stays_done(job):
     run = ScriptRun(job.ctx)
     _count(run, "score", [*range(1, 18), 20, 18, 19], 20, 60, 10)
     assert job.get()["detail"] == "score step 20/20"
+    assert _said(job, 260) == []  # no step is left, so there is no time left to say
 
 
 def test_a_total_that_grows_with_every_line_is_one_count(job):

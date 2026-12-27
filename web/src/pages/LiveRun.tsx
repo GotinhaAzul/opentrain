@@ -139,7 +139,7 @@ export function LiveRun({ job }: { job: Job }) {
           <b className="lr-pct">{Math.round(job.progress! * 100)}%</b>
           <div className="lr-bar" role="progressbar" aria-valuenow={Math.round(job.progress! * 100)} aria-valuemin={0} aria-valuemax={100}>
             <i style={{ width: `${job.progress! * 100}%` }} /></div>
-          {job.progress_of && <span className="lr-pulse" style={{ gridColumn: "1 / -1" }}>of {job.detail || job.progress_of}</span>}
+          {job.progress_of && <span className="lr-pulse" style={{ gridColumn: "1 / -1" }}>of {job.detail && job.detail !== "cancelling" ? job.detail : job.progress_of}</span>}
         </div>
       ) : (
         <p className="lr-pulse">{job.detail && job.detail !== "cancelling" ? job.detail : running ? "Started, no progress reported yet" : job.state}</p>

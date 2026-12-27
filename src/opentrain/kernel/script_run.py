@@ -183,7 +183,6 @@ class Count:
     last: list[Any] | None = None
     recent: list[list[Any]] = field(default_factory=list)
     begun: int = 0  # the step it began with
-    said: set[int] = field(default_factory=set)  # the steps its lines gave since then
     lent: float | None = None  # when it took over from a count of another total, whose readings it went on with
 
     @property
@@ -196,11 +195,10 @@ class Count:
 
     def read(self, step: int, at: float) -> None:
         """A line of this count. It is the same loop run again, timed afresh, when the step is back at or before the
-        one it began with, or when the count had reached its total and gives a step it already gave. Any other lower
-        step is a line that came late. Lines read in one go share a time and are one reading."""
-        if self.last and (step <= self.begun < self.last[1] or (self.done and step < self.last[1] and step in self.said)):
-            self.first, self.last, self.recent, self.said, self.lent = None, None, [], set(), None
-        self.said.add(step)
+        one it began with. Any other lower step is a line that came late. Lines read in one go share a time and are
+        one reading."""
+        if self.last and step <= self.begun < self.last[1]:
+            self.first, self.last, self.recent, self.lent = None, None, [], None
         if self.last and step <= self.last[1]:
             return
         if not self.last:
