@@ -36,7 +36,7 @@ LAG_ACCEPT = 6 * 3600
 the bill, so it is not taken as final (the job keeps the figure measured from its run time); after this long with
 nothing later reported (an idle workspace), what is there is taken."""
 UNNAMED = "unnamed"
-"""Modal's report was read and has no row for the app. Not $0: the app may be in another account's report, or its hours
+"""The provider's report was read and has no row for the app or pod. Not $0: a Modal app may be in another account's report, or its hours
 not reported yet."""
 
 
@@ -125,10 +125,10 @@ def modal_cost(*, start: float, end: float, app_name: str | None = None, app_id:
 
 
 def runpod_cost(*, pod_id: str, start: float, end: float, others: list[tuple[float, float]] | None = None,
-                fetch=None) -> float | None:
+                fetch=None) -> float | Literal["unnamed"] | None:
     """What RunPod charged for one pod between two times, from ``GET /v2/billing/pods`` (hourly buckets,
-    key with billing:read), each hour split among the jobs that used the pod like Modal's. None when it
-    cannot be read."""
+    key with billing:read), each hour split among the jobs that used the pod like Modal's. ``UNNAMED``
+    when no record in those hours is for the pod; None when it cannot be read."""
     import json as _json
     import urllib.parse
     import urllib.request
@@ -152,7 +152,7 @@ def runpod_cost(*, pod_id: str, start: float, end: float, others: list[tuple[flo
     except Exception as exc:  # noqa: BLE001 - no billing scope, offline: keep the estimate
         log.info("runpod billing unavailable: %s", exc)
         return None
-    total = 0.0
+    total, named = 0.0, False
     for rec in body.get("records") or []:
         if rec.get("podId") not in (None, pod_id):
             continue
@@ -162,9 +162,10 @@ def runpod_cost(*, pod_id: str, start: float, end: float, others: list[tuple[flo
         mine = _overlap(start, end, h0, h1)
         if mine <= 0:
             continue
+        named = True
         theirs = sum(_overlap(s0, s1, h0, h1) for s0, s1 in (others or []))
         total += float(rec.get("totalAmount") or 0.0) * mine / (mine + theirs)
-    return round(total, 4)
+    return round(total, 4) if named else UNNAMED
 
 
 def _correct(project: Any, j: dict[str, Any], usd: float, source: str) -> None:
@@ -192,11 +193,11 @@ def _correct(project: Any, j: dict[str, Any], usd: float, source: str) -> None:
     project.store.update("job", j["id"], fields)
 
 
-def _not_in_bill(project: Any, j: dict[str, Any], apps: list[str], now: float) -> None:
-    """Modal's report names none of ``apps``: the job stays at its own figure, and its cost record says so."""
+def _not_in_bill(project: Any, j: dict[str, Any], apps: list[str], now: float, by: str = "Modal") -> None:
+    """The report of ``by`` names none of ``apps``: the job stays at its own figure, and its cost record says so."""
     rec = record(j)
     if (rec.get(NOT_IN_BILL) or {}).get("apps") != apps:
-        project.store.update("job", j["id"], {"cost": {**rec, NOT_IN_BILL: {"apps": apps, "read_at": now}}})
+        project.store.update("job", j["id"], {"cost": {**rec, NOT_IN_BILL: {"apps": apps, "read_at": now, "by": by}}})
 
 
 def _ts(v: Any) -> float | None:
@@ -352,7 +353,9 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
             bill = report or functools.partial(_modal_report, backend_rec["modal_profile"])
         if j.get("backend") == "runpod" and backend_rec.get("pod"):  # a training run on its own pod
             usd = runpod_cost(pod_id=backend_rec["pod"], start=start, end=end)
-            if usd is not None:
+            if usd == UNNAMED:
+                _not_in_bill(project, j, [backend_rec["pod"]], now, "RunPod")
+            elif usd is not None:
                 done += _try_correct(project, j, usd, "runpod")
             continue
         if not app_id and j.get("backend") == "modal":  # a training run: its own app

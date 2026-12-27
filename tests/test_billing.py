@@ -58,6 +58,28 @@ def test_runpod_cost_from_its_hourly_pod_billing():
     assert billing.runpod_cost(pod_id="p1", start=H13 + 600, end=H13 + 1800, fetch=lambda pid: body) == 1.6
 
 
+def test_a_runpod_bill_with_no_record_of_the_pod_is_not_a_bill_of_zero(tmp_path, monkeypatch):
+    from opentrain.kernel import cost
+    from opentrain.recipes.backends import JobStore
+
+    store = Store(tmp_path / ".opentrain")
+    project = SimpleNamespace(store=store, state=tmp_path / ".opentrain", directory=tmp_path)
+    j = store.create("job", {"kind": "train", "state": "succeeded", "backend": "runpod", "backend_job": "b1",
+                             "cost_usd": 1.2, "cost_source": "accrued", "time": {"started": H13, "ended": H13 + 1800},
+                             "cost": {"accrued": {"usd": 1.2, "basis": "30 min at $2.4/h, to its end"}}})
+    monkeypatch.setattr(JobStore, "load", lambda self, jid: {"pod": "p1"})
+    real, records = billing.runpod_cost, []
+    monkeypatch.setattr(billing, "runpod_cost", lambda **k: real(**k, fetch=lambda pid: {"records": records}))
+    assert billing.reconcile(project, now=H13 + 7200, report=_report([]), apps=[]) == 0
+    got = store.get("job", j["id"])
+    assert (got["cost_usd"], got["cost_source"]) == (1.2, "accrued")
+    assert "RunPod's bill does not name p1" in cost.how(got["cost"], "accrued")
+    records.append({"podId": "p1", "startTime": "2026-12-01T13:00:00Z", "endTime": "2026-12-01T14:00:00Z",
+                    "totalAmount": 1.6})  # the record comes later: it is the bill
+    assert billing.reconcile(project, now=H13 + 9000, report=_report([]), apps=[]) == 1
+    assert (store.get("job", j["id"])["cost_usd"], store.get("job", j["id"])["cost_source"]) == (1.6, "runpod")
+
+
 # bandr-grep, Dec 24 2026: job ...fnLvzwB as its record says it. Its GPU ran 21.8 minutes; Modal's report, read hours
 # later, had other apps' rows and none for this one. It was booked "$0.0000 billed by modal", -$0.7895 in the ledger.
 UNNAMED_START, UNNAMED_END = 1798126529.736793, 1798127839.586333

@@ -10,7 +10,7 @@ The record keeps, each as it becomes known:
 * ``metered``: what Modal's containers of its apps cost at list price (``kernel.metering``); ``complete`` when every
   app was metered.
 * ``billed``: what the provider billed (``billing.reconcile``), with whose bill it is.
-* ``not_in_bill``: the apps the provider's report, read at ``read_at``, has no row for. That is no figure: the job
+* ``not_in_bill``: the apps or pods the provider's report, read at ``read_at``, has no row for. That is no figure: the job
   stays at what it accrued or metered until a report names them.
 
 ``booked`` picks the figure: billed, else metered when complete, else accrued. Only a job with no rate to accrue by
@@ -85,7 +85,8 @@ def how(rec: dict[str, Any], kind: str) -> str:
     if kind == BILLED:
         return f"{rec[BILLED].get('source') or 'the provider'}'s bill"
     missing = rec.get(NOT_IN_BILL)
-    unknown = (f". Modal's bill does not name {', '.join(missing['apps'])}, so what Modal charged for it is not known"
+    by = (missing or {}).get("by") or "Modal"
+    unknown = (f". {by}'s bill does not name {', '.join(missing['apps'])}, so what {by} charged for it is not known"
                if missing else "")
     if kind == METERED:
         return (rec[METERED].get("how") or "its Modal apps' containers at list price") + unknown
