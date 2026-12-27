@@ -117,6 +117,39 @@ def test_statuses_follow_the_jobs_bound_to_each_item(tmp_path):
     assert worklist.update(p, "ses_a", "w1", "scored", outcome="kept")["status"] == "scored"
 
 
+@pytest.mark.parametrize("item", ["w1", "final"])
+@pytest.mark.parametrize("said,then", [("item done", "done"), ("job done", "done"), ("job failed", "failed"), ("ran again", "done")])
+def test_an_exit_0_whose_log_ends_in_an_error_leaves_its_item_open_until_it_is_settled(tmp_path, item, said, then):
+    """Laxman's review of #294: the plan step stayed open, and the work item of the same job was marked done."""
+    from opentrain.evals.registry import Registry
+
+    p = _project(tmp_path)
+    worklist.build(p, "ses_a", RECIPE)
+    item = worklist.shown(p, "ses_a")["items"][-1]["id"] if item == "final" else item
+
+    def now():
+        return next(i for i in worklist.shown(p, "ses_a")["items"] if i["id"] == item)
+
+    def run(**result):
+        j = p.store.create("job", {"session_id": "ses_a", "kind": "train", "state": "succeeded", "result": result})
+        worklist.job_started(p, "ses_a", item, j["id"])
+        Registry(p.state).add(run_id=None, base_model="org/base", backend="modal", checkpoint="c", training_job_id=j["id"])
+        return j["id"]
+
+    job = run(log_ends_in="ValueError: no rows")
+    assert now()["status"] == "running" and not now()["done"] and now()["unsettled"] == [job]
+    assert item in [i["id"] for i in worklist.open_items(p, "ses_a")]
+    assert f"job {job} ended without its outcome being seen" in "\n".join(worklist.report_lines(p, "ses_a"))
+    if said == "item done":
+        worklist.update(p, "ses_a", item, "done")
+    elif said == "ran again":
+        run()
+    else:
+        p.store.update("job", job, {"judged": {"status": said.split()[1], "reason": "no rows were read"}})
+    assert now()["status"] == then and "unsettled" not in now()
+    assert "without its outcome being seen" not in "\n".join(worklist.report_lines(p, "ses_a"))
+
+
 def test_the_delivery_step_closes_on_a_registered_version_or_a_sentence(tmp_path):
     from opentrain.evals.registry import Registry
 

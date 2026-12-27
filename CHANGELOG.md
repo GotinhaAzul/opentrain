@@ -39,7 +39,7 @@ says so here.
 ### How a job ended is on its record
 - A Modal job that was stopped, or cut off by a time limit, says what it had saved. "Not read", "no files" and "N files as
   read at 18:30" are three answers, and `job_status` reads the folder again while the answer is not known.
-- A job that exits 0 has succeeded. An error its log ends in is shown beside that: its plan step is not counted as done
+- A job that exits 0 has succeeded. An error its log ends in is shown beside that: its plan step and work item stay open
   until the agent settles it (`plan item`), and a ladder's own rung registers no version from it.
 - The report of a timed run waits for the jobs it cut off, and names what they saved.
 - `job_command until_stopped=true` says a job runs until it is stopped, such as a page: nothing waits for it to finish.

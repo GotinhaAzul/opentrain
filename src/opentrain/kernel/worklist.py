@@ -61,6 +61,12 @@ class WorkError(ValueError):
     pass
 
 
+def _unsettled(i: dict[str, Any]) -> str:
+    """Why an item whose jobs all ended is still open: nobody saw how they came out."""
+    return (f"job {', '.join(i['unsettled'])} ended without its outcome being seen: `plan item` settles it, from the job's "
+            "own output") if i.get("unsettled") else ""
+
+
 def done(i: dict[str, Any]) -> bool:
     """The item has its outcome. The ship step only when shipped or skipped."""
     return i["status"] in (SHIP_DONE if i.get("kind") == "final" else FINAL)
@@ -343,14 +349,24 @@ def _synced(project: Any, sid: str) -> dict[str, Any] | None:
 
 
 def _from_jobs(project: Any, i: dict[str, Any]) -> dict[str, Any]:
+    """The item as its jobs leave it. A job whose outcome nobody saw (``plan.unverified``: an exit 0 whose log ends in an
+    error) is no success and no failure: with no other success the item stays open until the agent settles it."""
+    from opentrain.kernel.plan import unverified
+
     if not i.get("jobs") or i.get("set_by") == "agent":
         return i
     jobs = [j for j in (_job(project, x) for x in i["jobs"]) if j]
     if not jobs:
         return i
     new = dict(i)
-    ok = [j for j in jobs if j.get("state") == "succeeded"]
-    if any(j.get("state") not in ENDED for j in jobs):
+    ended_ok = [j for j in jobs if j.get("state") == "succeeded"]
+    ok = [j for j in ended_ok if not unverified(j)]
+    unsettled = [] if ok else [j["id"] for j in ended_ok]
+    if unsettled:
+        new["unsettled"] = unsettled
+    else:
+        new.pop("unsettled", None)
+    if unsettled or any(j.get("state") not in ENDED for j in jobs):
         status = "running"
     elif i.get("kind") == "final":
         shipped = next((v for j in reversed(ok) if (v := _registered(project, j))), None)
@@ -506,6 +522,7 @@ def update(project: Any, sid: str, item: str, status: str, reason: str = "", evi
         now = time.time()
         new = {**it, "status": status, "evidence": refs, "updated": now, "set_by": "agent",
                "history": [*it.get("history", []), {"status": it["status"], "at": it.get("updated")}]}
+        new.pop("unsettled", None)
         for k, v in (("reason", reason), ("by", _short(by, 160)), ("outcome", _short(outcome, 80)),
                      ("against", _flat(against))):
             if v:
@@ -695,7 +712,7 @@ def shown(project: Any, sid: str) -> dict[str, Any] | None:
     if rec is None:
         return None
     keys = ("id", "kind", "title", "status", "reason", "by", "outcome", "evidence", "jobs", "short", "version",
-            "unshipped")
+            "unshipped", "unsettled")
     items = []
     for i in rec.get("items") or []:
         row = {k: i[k] for k in keys if i.get(k)} | {"done": done(i)}
@@ -750,8 +767,8 @@ def shipped_line(project: Any, sid: str, w: dict[str, Any]) -> str:
     elif ship["done"]:
         why = ship.get("reason") or ship["status"]
     else:
-        why = {"running": "it ran, but no version from it is registered or shipped yet" if ship.get("unshipped")
-               else "it is still running",
+        why = {"running": _unsettled(ship) or ("it ran, but no version from it is registered or shipped yet"
+                                               if ship.get("unshipped") else "it is still running"),
                "failed": "the final run failed", "inconclusive": ship.get("reason") or "inconclusive"
                }.get(ship["status"], "not started")
     return f"Delivered: {gate}; delivery step not done: {why}"
@@ -805,7 +822,7 @@ def report_lines(project: Any, sid: str) -> list[str]:
     for i in w["items"]:
         status = i["status"] if i["done"] else "not done"
         why = "; ".join(x for x in (f"by {i['by']}" if i.get("by") else "", i.get("outcome", ""),
-                                    i.get("reason", ""), *(i.get("short") or [])) if x)
+                                    i.get("reason", ""), _unsettled(i), *(i.get("short") or [])) if x)
         refs = ", ".join(f"{e['type']} {e.get('id') or ''}".strip() for e in i.get("evidence") or [])
         lines.append(f"- {i['id']} {i['title']}: {status}" + (f" ({why})" if why else "")
                      + (f" [{refs}]" if refs else ""))
