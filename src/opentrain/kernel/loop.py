@@ -846,7 +846,11 @@ class Runner:
         if held:
             self._tell(sid, autonomy.ENDED_HELD.format(why=why, stopped=said))
             return {"stopped_jobs": stopped}
-        left = await self._left_by(jobs, ending)  # first: the deliverable and the cost below are read from those ends
+        try:
+            left = await self._left_by(jobs, ending)  # first: the deliverable and the cost below are read from those ends
+        except Exception:  # noqa: BLE001 - the report is asked for whatever became of a job
+            log.exception("what the stopped jobs left was not read")
+            left = "\nWhat the stopped jobs left could not be read from the record, so it is not known."
         cost = float(self.project.session(sid).get("cost") or 0)
         try:
             differs = autonomy.differs_line(self.project, sid)

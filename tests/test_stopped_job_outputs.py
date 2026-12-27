@@ -243,3 +243,24 @@ def test_a_job_whose_folder_was_read_after_its_app_stopped_is_not_read_again(env
     _ended(env, jid)
     before = modal.reads
     assert train.job_status(env.ctx, jid)["wrote"]["files"] == 3 and modal.reads == before
+
+
+def test_a_job_gone_from_the_record_does_not_lose_the_report(env, monkeypatch):
+    from opentrain.kernel.loop import Runner
+
+    modal = FakeModal(SAVED)
+    _use(monkeypatch, modal)
+    jid = _launch(env, monkeypatch, False)
+    env.project.store.update("session", env.sid, {"metadata": {
+        "autonomous": True, "auto_minutes": 60, "auto_until": time.time() - 1}})
+    runner, asked = Runner(env.project), []
+    monkeypatch.setattr(runner, "prompt", lambda sid, text, **kw: asked.append(text))
+
+    async def then_deleted(sid):  # the cutoff stops the turn after it has cancelled the jobs
+        _until(lambda: env.jobs.get(jid)["state"] in DONE)
+        env.project.store.delete("job", jid)
+
+    monkeypatch.setattr(runner, "interrupt", then_deleted)
+    asyncio.run(runner.cutoff(env.sid))
+    (report,) = asked
+    assert "The run is over" in report and "could not be read from the record" in report
