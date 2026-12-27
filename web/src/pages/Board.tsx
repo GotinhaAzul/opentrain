@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { api, apiAt, Board as BoardT, ScoreRow, StageKey, TrainRun } from "../api";
 import { useApp } from "../App";
 import { go } from "../place";
-import { ago, dur, Empty, Icon, money, pct, toast, toastError } from "../ui";
+import { ago, dur, Empty, Icon, money, pct, reached, toast, toastError } from "../ui";
 import { attachToComposer, fillComposer, IMAGE_TYPES, isImage } from "./Composer";
 import { DatasetView, GraderModal, NewDataset } from "./Data";
 import { RunEvalModal } from "./Evals";
@@ -270,7 +270,7 @@ function RunningFor({ board, kind }: { board: BoardT; kind: string }) {
         <div key={j.id} className="run-row" onClick={() => go("jobs", j.id)}>
           <span className="dot busy" /><span className="grow">{j.title}</span>
           <span className="faint">{j.detail}</span>
-          {j.progress != null && <span className="mono">{Math.round(j.progress * 100)}%</span>}
+          {j.progress != null && <span className="mono">{reached(j, (x) => `${Math.round(x * 100)}%`)}</span>}
         </div>
       ))}
     </div>

@@ -678,7 +678,7 @@ def project_status(project: Any, session_id: str | None = None) -> dict[str, Any
         "sandbox": _sandbox(),
         **({"recipe_scoreboard": board} if (board := _scoreboard(state)) else {}),
         "jobs_running": [{"id": j["id"], "kind": j["kind"], "title": j["title"], "progress": j.get("progress"),
-                          "detail": j.get("detail")} for j in jobs],
+                          "progress_of": j.get("progress_of"), "detail": j.get("detail")} for j in jobs],
     }
 
 
@@ -2350,7 +2350,7 @@ def rendering_note(base: str, method: str, extra: dict[str, Any] | None) -> str:
 def jobs_list(ctx: ToolContext, active_only: bool = False) -> Any:
     from opentrain.kernel.jobs import seen_line
 
-    return [{**{k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "detail", "cost_usd", "version",
+    return [{**{k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "progress_of", "detail", "cost_usd", "version",
                                       "error")}, **({"seen": line} if (line := seen_line(j)) else {})}
             for j in _jobs(ctx).list(active=active_only)[:20]]
 
@@ -2417,7 +2417,7 @@ def _job_view(ctx: ToolContext, job_id: str) -> dict[str, Any]:
         j = _jobs(ctx).get(job_id)
     from opentrain.kernel.charts import for_agent
 
-    out = {k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "detail", "cost_usd", "estimate_usd",
+    out = {k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "progress_of", "detail", "cost_usd", "estimate_usd",
                                  "estimate_minutes", "version", "error", "result", "time")}
     from opentrain.kernel.jobs import seen_line
 

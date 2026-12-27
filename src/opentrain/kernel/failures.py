@@ -626,6 +626,27 @@ def _minutes(seconds: float) -> str:
     return f"{seconds / 60:.0f} min" if seconds < 5400 else f"{seconds / 3600:.1f} h"
 
 
+def read_at(job: dict[str, Any], seen: dict[str, Any]) -> float | None:
+    """When the reading a time left is worked out from was taken (epoch seconds); None when nobody kept it."""
+    last = (job.get("steps_seen" if seen.get("basis") == "steps" else "progress_seen") or {}).get("last")
+    return float(last[0]) if last else None
+
+
+def _age(job: dict[str, Any], seen: dict[str, Any], now: float) -> str:
+    at = read_at(job, seen)
+    if at is None:
+        return ""
+    ago = max(0.0, now - at)
+    return f", read {f'{ago:.0f} s' if ago < 90 else _minutes(ago)} ago"
+
+
+def steps_left(job: dict[str, Any], seen: dict[str, Any], now: float | None = None) -> str:
+    """The steps and time left of the count a job is on, under the phase its lines name, and how old the reading is."""
+    phase = (job.get("steps_seen") or {}).get("phase")
+    return (f"{seen['steps_total'] - seen['step']:,} of {seen['steps_total']:,} steps{f' of phase {phase}' if phase else ''}"
+            f" left ≈ {_minutes(seen['seconds_left'])} more{_age(job, seen, now or time.time())}")
+
+
 def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None = None,
              spent: Any = None) -> list[dict[str, Any]]:
     """Once a running job has measured its pace, what it will take: time and dollars left against what it was
@@ -643,7 +664,8 @@ def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None
         return []
     now = now or time.time()
     started = (job.get("time") or {}).get("started") or now
-    total_s = (now - started) + seen["seconds_left"]
+    # the total as of its reading: time passing with no new reading is no news
+    total_s = max(0.0, (read_at(job, seen) or now) - started) + seen["seconds_left"]
     last = job.get("forecast_said_s")
     if isinstance(last, (int, float)) and last > 0 and 1 / FORECAST_STEP < total_s / last < FORECAST_STEP:
         return []
@@ -653,20 +675,22 @@ def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None
         pace = f"{seen['seconds_per_step']} s/step"
         if seen.get("tokens_per_s"):
             pace += f", {seen['tokens_per_s']:,} tokens/s"
-        left = (f"{seen['steps_total'] - seen['step']:,} of {seen['steps_total']:,} steps left"
-                if seen.get("steps_total") else "steps left unknown")
-        parts.append(f"measured {pace}; {left} ≈ {_minutes(seen['seconds_left'])} more")
+        parts.append(f"measured {pace}; {steps_left(job, seen, now)}")
     else:
-        parts.append(f"{seen['progress']:.0%} done; at this pace ≈ {_minutes(seen['seconds_left'])} more")
+        parts.append(f"{seen['progress']:.0%} done; at this pace ≈ {_minutes(seen['seconds_left'])} more"
+                     + _age(job, seen, now))
+    phase = (job.get("steps_seen") or {}).get("phase") if seen.get("basis") == "steps" else None
     quoted = job.get("estimate_minutes") or job.get("expected_minutes")
-    parts.append(f"about {_minutes(total_s)} in all" + (f", against {quoted:g} min quoted" if quoted else ""))
+    ends = _minutes(now - started + seen["seconds_left"])
+    parts.append((f"phase {phase} ends about {ends} into the job (its lines do not say whether more follows)" if phase
+                  else f"about {ends} in all") + (f", against {quoted:g} min quoted" if quoted else ""))
     left, est = seen.get("usd_left"), job.get("estimate_usd")
     spent = spent if isinstance(spent, (int, float)) else None
     if left is not None or spent is not None:
         money = [f"quoted ${est:.2f}" if isinstance(est, (int, float)) else "no quote",
                  f"spent ${spent:.2f}" if spent is not None else None,
-                 f"≈ ${left:.2f} to go" if left is not None else None,
-                 f"≈ ${spent + left:.2f} in all" if spent is not None and left is not None else None]
+                 f"≈ ${left:.2f} to go{f' in phase {phase}' if phase else ''}" if left is not None else None,
+                 f"≈ ${spent + left:.2f} {'by the end of it' if phase else 'in all'}" if spent is not None and left is not None else None]
         parts.append("money: " + ", ".join(m for m in money if m))
     if seen.get("utilization") is not None:
         parts.append(f"estimated model FLOPs utilization about {seen['utilization']:.1%} of the "

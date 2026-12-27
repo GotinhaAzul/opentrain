@@ -77,18 +77,17 @@ def test_a_line_never_joins_two_models_or_runs_back(env):
 def test_the_second_loop_is_not_shown_as_a_job_at_100_percent(env):
     """The bar stood at 100%, "120/120", from the first model's end until the last model's."""
     jid, prog = _printed(env, BAKE[:120])
-    assert env.jobs.get(jid)["progress"] == 1.0
+    assert env.jobs.get(jid)["progress"] == 1.0 and env.jobs.get(jid)["progress_of"] == "generate"
     for line in BAKE[120:123]:
         prog.line(line)
     prog.run.flush()
     j = env.jobs.get(jid)
-    assert j.get("progress") is None and j["detail"] == "generate step 3/120, count 2"
-    assert "seconds_left" not in (j.get("observed") or {}) and not j["runtime"]["clock"]["total"]
+    assert j["progress"] == 0.025 and j["progress_of"] == "generate" and j["detail"] == "generate step 3/120"
 
 
 def test_steps_that_arrive_out_of_order_are_one_count(env):
     _, prog = _printed(env, [f"OPENTRAIN_METRIC step={i} total=20 a=1" for i in (1, 2, 5, 4, 3, 7, 6)])
-    assert prog.run.counts == 1 and prog.run.step == 7
+    assert len(prog.run.counts) == 1 and prog.run.count.first[1] == 1 and prog.run.count.step == 7
 
 
 def test_layers_panels_a_second_scale_and_another_jobs_rows(env):
@@ -406,7 +405,7 @@ def test_a_restart_across_two_phases_counts_neither_again(env, tmp_path):
     f.next_server()
     f.read()
     f.prog.run.flush()
-    assert f.prog.run.counts == 1 and env.jobs.get(f.jid)["progress"] == 1.0 and len(f.rows()) == 8
+    assert env.jobs.get(f.jid)["detail"] == "eval step 3/3" and env.jobs.get(f.jid)["progress"] == 1.0 and len(f.rows()) == 8
 
 
 def test_two_programs_that_print_the_same_fields_keep_all_their_rows(env, tmp_path):
@@ -465,10 +464,8 @@ def test_a_phase_that_comes_back_goes_on_or_starts_a_new_count(env):
 
     jid, _ = _printed(env, [*run("train", range(1, 4), 5), *run("eval", (1, 2), 2), *run("train", (4,), 5)])
     assert env.jobs.get(jid)["progress"] == 0.8
-    jid, _ = _printed(env, [*run("train", range(1, 6), 5), *run("eval", (1, 2), 2), *run("train", range(1, 6), 5)])
-    assert env.jobs.get(jid).get("progress") is None and "count 2" in env.jobs.get(jid)["detail"]
-    jid, _ = _printed(env, [*run("train", range(1, 4), 3), *run("eval", (1,), 1)] * 2)
-    assert env.jobs.get(jid).get("progress") is None and "count 2" in env.jobs.get(jid)["detail"]
+    jid, _ = _printed(env, [*run("train", range(1, 6), 5), *run("eval", (1, 2), 2), *run("train", range(1, 3), 5)])
+    assert env.jobs.get(jid)["progress"] == 0.4 and env.jobs.get(jid)["detail"] == "train step 2/5"
     jid, prog = _printed(env, [*run("train", range(1, 51), 100), *run("eval", range(1, 10), 9)])
     prog.line(run("train", (50,), 100)[0])  # the last step said once more: the same count
     prog.tick()

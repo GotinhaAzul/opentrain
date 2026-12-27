@@ -25,11 +25,12 @@ import math
 import re
 import threading
 import time
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from opentrain.kernel.charts import keep
-from opentrain.kernel.failures import SMOKE_STEPS, observe
+from opentrain.kernel.failures import SMOKE_STEPS, observe, steps_left
 
 log = logging.getLogger("opentrain.script_run")
 
@@ -78,6 +79,7 @@ STEP_KEYS = ("step", "global_step", "train/global_step", "iteration", "iter")
 TOTAL_KEYS = ("total_steps", "max_steps", "total")  # a bare "total" only beside a step key
 LOSS_KEYS = ("loss", "train/loss", "train_loss")
 RECENT = 12
+"""The newest readings a pace is measured over, and the most counts a job is followed in at once."""
 FLUSH_S = 2.0
 
 
@@ -170,6 +172,51 @@ def output_from_command(command: str | None) -> str | None:
     return found[-1] if found else None
 
 
+@dataclass
+class Count:
+    """One count of steps, read from its own lines: the phase and total they gave, and when each step was printed
+    (``[at, step, None]``, the shape of a trainer's clock)."""
+
+    phase: str | None = None
+    total: int | None = None
+    first: list[Any] | None = None
+    last: list[Any] | None = None
+    recent: list[list[Any]] = field(default_factory=list)
+    begun: int = 0  # the step it began with
+    said: set[int] = field(default_factory=set)  # the steps its lines gave since then
+    lent: float | None = None  # when it took over from a count of another total, whose readings it went on with
+
+    @property
+    def step(self) -> int | None:
+        return self.last[1] if self.last else None
+
+    @property
+    def done(self) -> bool:
+        return bool(self.last and self.total and self.last[1] >= self.total)
+
+    def read(self, step: int, at: float) -> None:
+        """A line of this count. It is the same loop run again, timed afresh, when the step is back at or before the
+        one it began with, or when the count had reached its total and gives a step it already gave. Any other lower
+        step is a line that came late. Lines read in one go share a time and are one reading."""
+        if self.last and (step <= self.begun < self.last[1] or (self.done and step < self.last[1] and step in self.said)):
+            self.first, self.last, self.recent, self.said, self.lent = None, None, [], set(), None
+        self.said.add(step)
+        if self.last and step <= self.last[1]:
+            return
+        if not self.last:
+            self.begun = step
+        pt = [max(at, self.last[0]) if self.last else at, step, None]
+        self.recent = [p for p in self.recent if p[0] < pt[0]][-(RECENT - 1):] + [pt]
+        self.first = self.first if self.first and self.first[0] < pt[0] else pt
+        self.last = pt
+
+    def alone(self) -> None:
+        """Drop the readings it took over: the count they came from goes on beside it."""
+        if self.lent is not None:
+            self.recent = [p for p in self.recent if p[0] >= self.lent]
+            self.first, self.begun, self.lent = self.recent[0], self.recent[0][1], None
+
+
 class ScriptRun:
     """Follows one script job's output and keeps its record current (at most every ``FLUSH_S`` seconds)."""
 
@@ -180,16 +227,17 @@ class ScriptRun:
         self.losses: list[float] = [p[1] for p in rec.get("curve") or [] if isinstance(p[1], (int, float))]
         self.loss_first: float | None = rec.get("loss_first", self.losses[0] if self.losses else None)
         clock = dict((rec.get("runtime") or {}).get("clock") or {})
-        self.first, self.last = clock.get("first"), clock.get("last")
-        self.recent: list[list[Any]] = list(clock.get("recent") or [])
-        self.total = int(clock.get("total") or 0) or None
-        self.step: int | None = self.last[1] if self.last else None
+        seen, first = rec.get("steps_seen") or {}, clock.get("first")
+        self.count = Count(seen.get("phase"), int(clock.get("total") or 0) or None, first, clock.get("last"),
+                           list(clock.get("recent") or []), first[1] if first else 0)  # the count read last
+        self.counts = {(self.count.phase, self.count.total): self.count} if seen.get("declared") else {}
+        """The counts the job declared, by the phase and total on their lines; the one read last is last."""
         self.memory: float | None = (rec.get("runtime") or {}).get("peak_memory_gb")
         self.saved: str | None = rec.get("saved_to")
         self.curve: list[list[Any]] = list(rec.get("curve") or [])
         self.readings = int(rec.get("loss_readings") or len(self.losses))  # the curve keeps a spread of them
         self.heard: dict[str, Any] | None = None  # the loss the last line gave, for the job's rows
-        self.dirty, self.flushed, self.seen = False, 0.0, bool(self.losses or self.last)
+        self.dirty, self.flushed, self.seen = False, 0.0, bool(self.losses or self.count.last)
         self.crashes, self.crash_first, self.in_tb, self.paired = 0, "", False, True
         self.crash_at = -1e18
         self.source: str | None = rec.get("step_source")
@@ -197,9 +245,6 @@ class ScriptRun:
         self.bar_total: int | None = None
         self.bar_step = 0
         self.series_losses = 0  # losses read while the current step series ran
-        self.counts = int((rec.get("steps_seen") or {}).get("counts") or 1)  # times its phase counted from the start
-        self.phases = dict((rec.get("steps_seen") or {}).get("phases") or {})  # {phase left: [its last step, its counts, its first step]}
-        self.phase: str | None = rec.get("step_phase")  # the phase declared progress names (prep, train, ...)
 
     def _record(self) -> dict[str, Any]:
         try:
@@ -260,29 +305,40 @@ class ScriptRun:
         self.crashes += 1
         if self.crashes != CRASH_LOOP:
             return None
-        if self.step is None:
+        if self.count.step is None:
             return (f"it crashed {self.crashes} times and keeps being restarted, with no step lines seen, so nothing "
                     f"is training: {self.crash_first}. A remote container that crashes at start is retried (and "
                     "billed) until it is stopped")
-        return (f"the same kind of crash showed {self.crashes} times after step {self.step}: {self.crash_first}")
+        return (f"the same kind of crash showed {self.crashes} times after step {self.count.step}: {self.crash_first}")
 
     def declared(self, step: int, total: int | None, phase: str | None, now: float | None = None) -> None:
-        """Progress the job declared itself (an ``OPENTRAIN_METRIC step=… total=… phase=…`` line): over any step
-        read from its text. A new phase starts a new count, and so does a step back at or before the one its count
-        began with (the same loop run again for the next model): one loop's 120/120 is not the job done. A phase that
-        comes back (train, eval, train) goes on with its count when its step does, and starts another when it does not."""
+        """Progress the job declared itself (an ``OPENTRAIN_METRIC step=… total=… phase=…`` line, printed at ``now``):
+        over any step read from its text. The line names its count by its phase and total; with no total it goes with
+        the count its phase was last on. A total not seen before goes on with that count's readings when its step does
+        (a queue still growing), until the earlier total comes back: then the two run side by side."""
         try:
             with self.lock:
-                back = self.first is not None and self.step is not None and step <= self.first[1] < self.step
-                if self.source == DECLARED and (phase != self.phase or back):
-                    if phase != self.phase and self.step is not None:
-                        self.phases[self.phase or ""] = [self.step, self.counts, self.first[1] if self.first else self.step]
-                    was, n, began = (0, self.counts, 0) if phase == self.phase else self.phases.get(phase or "", (0, 0, 0))
-                    self.counts = n if was and (step > was or step == was > began) else n + 1
+                if self.source != DECLARED:
                     self._restart(DECLARED)
-                self.phase = phase
-                self._take({"step": step, **({"total": total} if total else {}), "source": DECLARED},
-                           time.time() if now is None else now)
+                same = [c for c in self.counts.values() if c.phase == phase]
+                was = same[-1] if same else None
+                c = self.counts.get((phase, total)) if total else was
+                goes_on = c is None and was is not None and not was.done and step > was.step
+                if goes_on:
+                    c = replace(was, total=total)
+                elif c is None:
+                    c = Count(phase, total or None)
+                elif c is not was:
+                    for x in same:
+                        x.alone()
+                c.read(step, time.time() if now is None else now)
+                if goes_on:
+                    c.lent = c.last[0]
+                self.counts.pop((phase, c.total), None)
+                self.counts[phase, c.total] = self.count = c
+                if len(self.counts) > RECENT:
+                    del self.counts[next(iter(self.counts))]
+                self.seen = self.dirty = True
         except Exception:  # noqa: BLE001 - reading the output is a help; it must never fail the job
             log.debug("could not read declared progress of job %s", getattr(self.job, "job_id", "?"), exc_info=True)
 
@@ -290,12 +346,11 @@ class ScriptRun:
         """The provider started the work again in a new container: the steps read from here on are that start's."""
         with self.lock:
             self._restart(self.source)
-            self.phases, self.counts = {}, 1
             self.dirty = True
 
     def _restart(self, source: str | None) -> None:
-        self.source, self.first, self.last, self.recent = source, None, None, []
-        self.step, self.total, self.offset, self.series_losses = None, None, 0, 0
+        self.source, self.count, self.counts = source, Count(), {}
+        self.offset, self.series_losses = 0, 0
         self.bar_total: int | None = None
         self.bar_step = 0
 
@@ -304,20 +359,17 @@ class ScriptRun:
         step, src, total = r.get("step"), r.get("source"), r.get("total")
         if isinstance(step, int):
             step = self._accept(step, src, total)
-        if step is not None and (self.step is None or step > self.step):
-            self.step = step
-            pt = [now, step, None]
-            self.first = self.first or pt
-            self.last = pt
-            self.recent = [p for p in self.recent if p[1] < step][-(RECENT - 1):] + [pt]
+        if step is not None and (self.count.step is None or step > self.count.step):
+            self.count.read(step, now)
         if isinstance(r.get("memory_gb"), (int, float)):
             self.memory = max(float(r["memory_gb"]), float(self.memory or 0))
         loss = r.get("loss")
         if isinstance(loss, (int, float)):
             if self.loss_first is None:
                 self.loss_first = loss
-            at = {"step": self.step} if self.step is not None else {}
-            prog = self.step / self.total if self.step is not None and self.total else 0.0
+            step, total = self.count.step, self.count.total
+            at = {"step": step} if step is not None else {}
+            prog = step / total if step is not None and total else 0.0
             pt = [float(prog), loss, at] if at else [float(prog), loss]
             if not self.curve or self.curve[-1][:2] != pt[:2] or self.curve[-1][2:] != pt[2:]:
                 self.curve = keep(self.curve, pt)
@@ -347,15 +399,15 @@ class ScriptRun:
             elif step < self.bar_step:
                 if self.bar_step >= self.bar_total and step <= 1 + self.bar_total // 10:  # the next epoch
                     self.offset += self.bar_total
-                    self.total = None  # the whole run's total is not on the bar
+                    self.count.total = None  # the whole run's total is not on the bar
                 else:
                     return None
         if bar:
             self.bar_total, self.bar_step = total, step
             if not self.offset:
-                self.total = total
+                self.count.total = total
         elif total:
-            self.total = total
+            self.count.total = total
         return step + self.offset
 
     def flush(self) -> None:
@@ -377,29 +429,25 @@ class ScriptRun:
             if self.curve:
                 patch.update(curve=list(self.curve), loss=self.curve[-1][1], loss_first=self.loss_first,
                              loss_readings=self.readings)
-            if self.last:
+            c, declared = self.count, self.source == DECLARED
+            if c.last:
                 rt = dict(rec.get("runtime") or {})
-                rt["clock"] = {"first": self.first, "last": self.last, "recent": list(self.recent),
-                               "total": self.total or 0 if self.counts == 1 else 0}  # one loop's end is not the job's
+                rt["clock"] = {"first": c.first, "last": c.last, "recent": list(c.recent), "total": c.total or 0}
                 if self.memory is not None:
                     rt["peak_memory_gb"] = self.memory
                 if self.usd_per_hour and not rt.get("usd_per_hour"):
                     rt["usd_per_hour"] = self.usd_per_hour
                 patch["runtime"] = rt
-                patch["steps_seen"] = {"first": self.first[:2], "last": self.last[:2], "total": self.total or 0}
+                patch["steps_seen"] = {"first": c.first[:2], "last": c.last[:2], "total": c.total or 0}
             elif self.memory is not None:
                 patch["runtime"] = {**(rec.get("runtime") or {}), "peak_memory_gb": self.memory}
             if self.saved:
                 patch["saved_to"] = self.saved
             if self.source:
                 patch["step_source"] = self.source
-            if self.last and self.source == DECLARED:
-                patch["steps_seen"]["declared"] = True
-                patch["steps_seen"].update(counts=self.counts, phases=dict(self.phases))
-                if self.phase:
-                    patch["steps_seen"]["phase"] = patch["step_phase"] = self.phase
-            step, total, declared, phase = self.step, self.total, self.source == DECLARED, self.phase
-            again = self.counts
+            if c.last and declared:
+                patch["steps_seen"].update(declared=True, phase=c.phase)
+            step, total, phase = c.step, c.total, c.phase
         if not patch:
             return
         store = self.job.jobs.store
@@ -410,11 +458,10 @@ class ScriptRun:
         store.update("job", self.job.job_id, patch)
         if step is not None and not self.own_progress:  # the agent gave no progress_regex
             at = f"{step}/{total}" if total else f"{step}"
-            if declared and again > 1:  # the same count once more (the next model, say): how many come, nobody said
-                self.job.note(progress=None)
-                self.job.progress(None, f"{phase + ' ' if phase else ''}step {at}, count {again}")
-            elif declared:  # what the job declared: its progress, in its phase
-                self.job.progress(step / total if total else None, f"{phase + ' ' if phase else ''}step {at}")
+            if declared:  # what the job declared: how far this count is, under its phase's name
+                if not total and rec.get("progress") is not None:  # the fraction shown was another count's
+                    self.job.note(progress=None, progress_of=None)
+                self.job.progress(step / total if total else None, f"{phase + ' ' if phase else ''}step {at}", of=phase)
             else:  # a step line in its text may count anything (a prep loop, a filter): shown, not taken as done
                 self.job.progress(None, f"step {at} (read from its output, not declared progress)")
         self._early()
@@ -450,9 +497,7 @@ def early_note(job: dict[str, Any], now: float | None = None) -> str | None:
         left = seen["seconds_left"]
         rate = (job.get("runtime") or {}).get("usd_per_hour") or job.get("usd_per_hour")
         money = f" (≈ ${left / 3600 * rate:.2f} more at ${rate:g}/h)" if isinstance(rate, (int, float)) and rate else ""
-        mins = f"{left / 60:.0f} min" if left < 5400 else f"{left / 3600:.1f} h"
-        parts.append(f"{seen['steps_total'] - seen['step']:,} of {seen['steps_total']:,} steps left ≈ {mins} more"
-                     + money)
+        parts.append(steps_left(job, seen, now) + money)
     else:
         parts.append("the planned total of steps is not in its output, so no finish time")
     from opentrain.kernel.job_facts import fallback_note

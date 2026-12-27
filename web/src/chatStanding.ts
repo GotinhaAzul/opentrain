@@ -1,7 +1,7 @@
 // Where a chat stands, in one word, for the sidebar. The server says what is so (`/api/projects`); what you have
 // already seen is this browser's own. The order is how much each asks of you: a chat shows only the first that holds.
 
-export type SideJob = { kind: string; title: string; progress?: number | null };
+export type SideJob = { kind: string; title: string; progress?: number | null; progress_of?: string | null };
 export type SideChat = {
   id: string; title?: string; directory?: string; updated?: number;
   waiting: boolean; working: boolean; failed: boolean; replied?: number | null; job?: SideJob | null;
@@ -35,7 +35,7 @@ export function standingWord(s: Standing, job?: SideJob | null): string {
   if (s === "need") return "needs you";
   if (s === "fail") return "stopped";
   if (s !== "job" || !job) return "";
-  const pct = job.progress != null && job.progress > 0 && job.progress < 1 ? ` ${Math.round(job.progress * 100)}%` : "";
+  const pct = job.progress != null && job.progress > 0 && job.progress < 1 ? `${job.progress_of ? ` · ${job.progress_of}` : ""} ${Math.round(job.progress * 100)}%` : "";
   return (DOING[job.kind] ?? "job running") + pct;
 }
 

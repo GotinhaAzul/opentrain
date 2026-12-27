@@ -43,6 +43,14 @@ export function useJobTail(job: Pick<Job, "id" | "state"> | undefined, enabled =
   return { lines: logs.data?.lines ?? NO_LINES, loading: logs.loading };
 }
 
+/** The time left of the phase a job named, at that phase's own pace, and how old its last step is. */
+function phaseLeft(job: Job, now: number): string | null {
+  const { first, last, total } = job.steps_seen ?? {};
+  if (!first || !last || !total || last[1] <= first[1] || last[1] >= total) return null;
+  const left = (last[0] - first[0]) / (last[1] - first[1]) * (total - last[1]);
+  return `about ${dur(Math.round(left))} left of ${job.progress_of}, as of ${dur(Math.max(0, Math.round(now - last[0])))} ago`;
+}
+
 /** Phase, elapsed time, cost: the one line that says how a running job is doing. */
 export function JobPhaseLine({ job, lines }: { job: Job; lines: string[] }) {
   const running = job.state === "running";
@@ -51,7 +59,8 @@ export function JobPhaseLine({ job, lines }: { job: Job; lines: string[] }) {
   const elapsed = started ? (running ? now - started : job.time?.ended ? job.time.ended - started : null) : null;
   const cost = costLine(job);
   const p = job.progress;
-  const left = running && elapsed && elapsed > 20 && p != null && p > 0.03 && p < 0.999 ? Math.round(elapsed * (1 - p) / p) : null;
+  const left = running && elapsed && elapsed > 20 && p != null && p > 0.03 && p < 0.999
+    ? job.progress_of ? phaseLeft(job, now) : `about ${dur(Math.round(elapsed * (1 - p) / p))} left` : null;
   return (
     <div className="job-phase">
       {running ? <span className="job-phase-t">{phaseOf(job, lines)}</span> : (
@@ -62,7 +71,7 @@ export function JobPhaseLine({ job, lines }: { job: Job; lines: string[] }) {
       )}
       <span className="job-phase-meta small">
         {elapsed !== null && elapsed > 0 && <span>{dur(Math.round(elapsed))}{running ? "" : " total"}</span>}
-        {left != null && <span>about {dur(left)} left</span>}
+        {left != null && <span>{left}</span>}
         {cost && <span>{cost}</span>}
       </span>
     </div>

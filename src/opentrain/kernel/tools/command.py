@@ -107,6 +107,7 @@ class _Progress:
         self.has_log = False  # a log file is read beside the output
         self.ahead: OrderedDict[str, int] = OrderedDict()  # {a line that gives numbers: times the log file is ahead with it; below 0: the output}
         self.end: int | None = None  # where the line being read ends in its file (``read_new``)
+        self.at: float | None = None  # when the lines being read were read (``read_new``)
         self.run: Any = None  # a ScriptRun: steps, loss and memory read from the output (kernel/script_run.py)
         self.scored: list[str] = []  # metric lines the script printed itself (``frozen.metric_of``): self-scored
         self.facts: Any = None  # kernel fallbacks and metric events kept on the job (kernel/job_facts.py)
@@ -133,7 +134,8 @@ class _Progress:
 
     def line(self, text: str, from_log: bool = False, at: float | None = None) -> None:
         """One line of the job's output, or (``from_log``) of the log file it names (``log_path``). ``at``: when it was
-        printed, where the provider says."""
+        printed, where the provider says; else when it was read, one time for all the lines read in one go."""
+        at = at or self.at
         if self._twice(text, from_log):
             return
         if self.on_line is not None:
@@ -323,7 +325,8 @@ def read_new(path: Path, pos: int, line: Callable[[str], None], final: bool = Fa
     """The lines written to ``path`` past ``pos`` (whole lines only, at most 1 MB a read), each to ``line``;
     ``final``: the writer has ended, so everything left, a last line with no newline too. Returns the new position:
     the job keeps it (``out_pos``) so a server that follows it again starts there. ``prog`` is told where each line
-    ends, which its rows keep."""
+    ends, which its rows keep, and when they were read."""
+    now = time.time()
     while True:
         try:
             with open(path, "rb") as f:
@@ -347,10 +350,10 @@ def read_new(path: Path, pos: int, line: Callable[[str], None], final: bool = Fa
         for raw in chunk.split(b"\n"):
             at += len(raw) + 1
             if prog is not None:
-                prog.end = min(at, pos + step)
+                prog.end, prog.at = min(at, pos + step), now
             line(raw.decode(errors="replace"))
         if prog is not None:
-            prog.end = None
+            prog.end = prog.at = None
         pos += step
         if not more:
             return pos
