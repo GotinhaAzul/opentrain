@@ -978,10 +978,12 @@ class Runner:
         return (part.get("tool") or {}).get("name", "").split("__")[-1] == "plan_end"
 
     def _working(self, sid: str) -> list[dict[str, Any]]:
-        """The chat's jobs that are running. A data review (``kernel.review``) counts only while a step is held for its
+        """The chat's running jobs whose end wakes it. One that runs until it is stopped (``until_stopped``: a page) has
+        no end to wait for. A data review (``kernel.review``) counts only while a step is held for its
         verdict: otherwise nothing waits for it, and it never holds back a push to carry on."""
         jobs = self.project.services.get("jobs")
-        return [j for j in jobs.list(sid, active=True) if not j.get("data_review") or j.get("holding")] if jobs is not None else []
+        return [j for j in jobs.list(sid, active=True) if not j.get("until_stopped")
+                and (not j.get("data_review") or j.get("holding"))] if jobs is not None else []
 
     def _plan_unfinished(self, sid: str, after_failure: bool = False,
                          pages: list[dict[str, Any]] | None = None) -> bool:

@@ -480,7 +480,8 @@ def warnings(job: dict[str, Any], status: dict[str, Any], now: float | None = No
     out: list[dict[str, str]] = []
     moved = job.get("moved_at") or (job.get("time") or {}).get("started") or now
     # a command that finished is not quiet: what it left up on the provider is said apart (``remote_up``)
-    if now - moved > QUIET_MINUTES * 60 and not job.get("command_done_at"):
+    # and one that runs until it is stopped has no progress to make
+    if now - moved > QUIET_MINUTES * 60 and not job.get("command_done_at") and not job.get("until_stopped"):
         out.append({"kind": "quiet", "text": f"no new step, loss or progress for {int((now - moved) // 60)} min"})
     out += unsaved(job, now)
     loss = status.get("loss")

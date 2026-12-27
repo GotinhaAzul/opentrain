@@ -634,7 +634,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                 python: str | None = None, inputs: list[str] | None = None, parent: str | None = None,
                 secrets: list[str] | None = None, base_model: str | None = None, kernels: str | None = None,
                 wake_on_metrics: list[str] | None = None, method: str | None = None,
-                view: list[dict[str, Any]] | None = None) -> ToolResult:
+                view: list[dict[str, Any]] | None = None, until_stopped: bool = False) -> ToolResult:
     """``env``: more environment for the command (a ladder's custom rung: where its rows are); not an argument the
     agent sees. ``gpu``, ``image``, ``pip`` or ``apt``: the command is an entry point run on Modal in that
     image (``managed_job``); OpenTrain writes the Modal app. Every job gets an output folder (``OT_OUT``), its
@@ -711,7 +711,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
         job.note(command=command, workdir=str(cwd), pid=attach_pid, log_path=str(log_file) if log_file else None,
                  usd_per_hour=usd_per_hour, provider=cost_source or None,
                  estimate_usd=cost_usd, reservation=rid, began=time.time(), cancel_command=cancel_command,
-                 cost_command=cost_command, expected_minutes=expected_minutes,
+                 cost_command=cost_command, expected_minutes=expected_minutes, **({"until_stopped": True} if until_stopped else {}),
                  deadline=time.time() + timeout_minutes * 60 if timeout_minutes else None)  # a restart keeps it
         # Modal apps the command starts, whatever their name: listed in `gpus`, billed to this job when its own
         # output names them (or no other job ran when they appeared)

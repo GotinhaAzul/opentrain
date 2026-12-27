@@ -3208,6 +3208,8 @@ def tools() -> list[Tool]:
              "expected_minutes": {"type": "number", "description": "how long you expect it to run; required for "
                                   "work a provider bills. Past it (and at 2x, 4x) you are told and must tell the "
                                   "person what it cost and whether it is still progressing. It is never stopped for it"},
+             "until_stopped": {"type": "boolean", "description": "true for what has no end of its own (a page, a "
+                               "server): nothing waits for it to finish"},
              "timeout_minutes": {"type": "number", "description": "a hard stop after this long. Left out, a Modal "
                                  "container (gpu=) stops at 6x expected_minutes (at least 1 h, at most 24 h) and "
                                  "other work runs until it ends or is stopped; a limit the person gave goes here"},
