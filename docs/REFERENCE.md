@@ -201,7 +201,8 @@ success, failure, cancel and crash, and how to check nothing is left) is in
 [Fireworks](./providers/fireworks.md),
 [local](./providers/local.md).
 `opentrain gpus` lists what is up right now, with its price per hour, and `opentrain gpus --stop`
-stops all of it.
+stops all of it, except a running Modal app no record here explains: that one is listed as "owner not known", is in no
+job's cost, and is stopped only by its id.
 
 ## Training on RunPod
 

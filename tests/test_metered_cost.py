@@ -189,40 +189,43 @@ def _pending(project, start, end, **more):
                                         "time": {"started": start, "ended": end}, **more})
 
 
-def test_a_job_whose_app_no_watch_claimed_gets_the_bill_of_the_app_created_while_it_ran(tmp_path, monkeypatch):
+NEW = {"app_id": "ap-newXYZ1234", "description": "grpo", "state": "stopped", "created_at": "2025-12-01 13:02:00+00:00",
+       "stopped_at": "2025-12-01 13:29:00+00:00"}
+OLD = {**NEW, "app_id": "ap-oldXYZ1234", "description": "older", "created_at": "2025-12-01 11:00:00+00:00"}
+NEW_ROWS = [{"object_id": "ap-newXYZ1234", "description": "grpo", "interval_start": "2025-12-01T13:00:00", "cost": "3.30"}]
+
+
+@pytest.mark.parametrize("kept", [".log", ".out"])
+def test_a_job_whose_app_no_watch_claimed_gets_its_bill_by_the_page_its_output_has(tmp_path, monkeypatch, kept):
+    """The server was down while it ran: what its process printed is in its own file. The page of an app that was there
+    before the job, and an id with no page, are apps it only looked at."""
     from opentrain.serve import gpus
 
     monkeypatch.setattr(gpus, "registry", lambda: {})
     project = _project(tmp_path)
     j = _pending(project, H13, H13 + 1800)
-    listing = [{"app_id": "ap-new", "description": "grpo", "state": "stopped", "created_at": "2025-12-01 13:02:00+00:00",
-                "stopped_at": "2025-12-01 13:29:00+00:00"},
-               {"app_id": "ap-old", "description": "older", "state": "stopped", "created_at": "2025-12-01 11:00:00+00:00",
-                "stopped_at": "2025-12-01 11:30:00+00:00"}]
-    rows = [{"object_id": "ap-new", "description": "grpo", "interval_start": "2025-12-01T13:00:00", "cost": "3.30"}]
-    assert billing.reconcile(project, now=H13 + 7200, report=lambda **k: rows, apps=listing) == 1
+    (project.state / "jobs").mkdir()
+    (project.state / "jobs" / (j["id"] + kept)).write_text(
+        "View run at\nhttps://modal.com/apps/me/main/ap-newXYZ12\n34\nhttps://modal.com/apps/me/main/ap-oldXYZ1234\n"
+        "ap-seenXYZ123 ephemeral\n")
+    listing = [NEW, OLD, {**NEW, "app_id": "ap-seenXYZ123"}]
+    assert billing.reconcile(project, now=H13 + 7200, report=lambda **k: NEW_ROWS, apps=listing) == 1
     got = project.store.get("job", j["id"])
-    assert got["modal_apps"] == ["ap-new"] and got["modal_apps_matched"] and got["cost_usd"] == 3.3
-    assert got["cost_source"] == "modal"
+    assert got["modal_apps"] == ["ap-newXYZ1234"] and got["cost_usd"] == 3.3 and got["cost_source"] == "modal"
     s = summary(project.state, "r")
     assert s["total_usd"] == 3.3 == s["billed_usd"] and s["accrued_usd"] == 0
 
 
-def test_an_app_created_while_another_command_ran_is_billed_to_neither(tmp_path, monkeypatch):
+def test_an_app_created_while_a_job_ran_alone_is_not_billed_to_it(tmp_path, monkeypatch):
     from opentrain.serve import gpus
 
     monkeypatch.setattr(gpus, "registry", lambda: {})
     project = _project(tmp_path)
     j = _pending(project, H13, H13 + 1800)
-    project.store.create("job", {"kind": "command", "state": "succeeded", "cost_source": "modal",
-                                 "time": {"started": H13 + 60, "ended": H13 + 900}})
-    listing = [{"app_id": "ap-new", "description": "x", "state": "stopped", "created_at": "2025-12-01 13:02:00+00:00"}]
-    assert billing.reconcile(project, now=H13 + 7200, report=lambda **k: [], apps=listing) == 0
-    assert not project.store.get("job", j["id"]).get("modal_apps")
-    # two days on with no bill found: kept at what it accrued, and the job says no bill was found
-    billing.reconcile(project, now=H13 + 3 * 86400, report=lambda **k: [], apps=listing)
+    for later in (7200, 3 * 86400):
+        assert billing.reconcile(project, now=H13 + later, report=lambda **k: NEW_ROWS, apps=[NEW]) == 0
     got = project.store.get("job", j["id"])
-    assert got["cost_source"] == "accrued" and got["bill_not_found"]
+    assert not got.get("modal_apps") and got["cost_source"] == "accrued"
     assert summary(project.state, "r")["accrued_usd"] == 2.0
 
 

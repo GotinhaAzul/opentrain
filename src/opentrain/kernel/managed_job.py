@@ -615,6 +615,14 @@ def app_name(key: str) -> str:
     return f"opentrain-job-{key}"
 
 
+def app_names(j: dict[str, Any]) -> tuple[str, ...]:
+    """The Modal apps OpenTrain's launcher starts for this job and no other: its own, and its kernel check's. Known
+    before the launch, so a launch that was cancelled or outlived the server is still the job's. Empty for a command
+    OpenTrain did not launch itself."""
+    name = app_name(j["run_key"]) if j.get("entry") and j.get("run_key") else None
+    return (name, f"{name}-kernels") if name else ()
+
+
 def stop_command(key: str, profile: str | None = None) -> str:
     """The job's ``cancel_command``: stop its app on Modal, found by its name (a detached run has no deployed name
     ``modal app stop`` could look up), in the Modal profile it was launched on."""

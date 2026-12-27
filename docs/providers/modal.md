@@ -68,6 +68,10 @@ From Modal's [billing guide](https://modal.com/docs/guide/billing):
 OpenTrain's estimates use the list prices in `RATES` (read 2026-11-26). Modal's bill is the truth,
 and the server reconciles finished jobs against it every 10 minutes.
 
+An app is billed to a `job_command` when OpenTrain launched it for that job, or when the job's output has the page Modal
+prints for an app it starts (`modal.com/apps/…/ap-…`). An app a job starts without printing that page (`modal run -q`, or
+its output cut by `| tail`) is "owner not known" in `opentrain gpus` while it runs, and in no job's cost.
+
 ## Check that nothing is running
 
 ```bash

@@ -30,8 +30,7 @@ import subprocess
 import sys
 import threading
 import time
-import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -50,7 +49,7 @@ def _runpod_idle_minutes() -> float:
 @dataclass
 class Running:
     provider: str  # modal | runpod | fireworks | tinker | local
-    kind: str  # training | serving | sampler | worker
+    kind: str  # training | serving | command | sampler | worker | app (a Modal app no record here explains)
     id: str  # provider id (Modal app id, RunPod pod id) or "pid:<n>"
     name: str
     state: str  # running | idle (scaled to zero, costs nothing) | starting
@@ -65,8 +64,14 @@ class Running:
     def billing(self) -> bool:
         return self.state != "idle"
 
+    @property
+    def owner_known(self) -> bool:
+        """False for a Modal app no record here explains: listed, in no job's cost, not among what a stop of all takes.
+        (``opentrain gpus --stop`` does take one named opentrain-*: another home on this account started it.)"""
+        return self.tracked or self.provider != "modal"
+
     def public(self) -> dict[str, Any]:
-        return {**asdict(self), "billing": self.billing}
+        return {**asdict(self), "billing": self.billing, "owner_known": self.owner_known}
 
 
 # ---------------------------------------------------------------- registry
@@ -220,32 +225,44 @@ def own_work(app_id: str, name: str, reg: dict[str, dict[str, Any]]) -> bool:
         return False
 
 
-_watching: weakref.WeakSet[ModalWatch] = weakref.WeakSet()
-_watching_lock = threading.Lock()
+MODAL_APP_PAGE = re.compile(r"modal\.com/apps/[^/\s]+/[^/\s]+/(?:(ap-[A-Za-z0-9]{6,})|deployed/([\w.-]+))")
+"""The page Modal's client prints for an app it has just started (its id) or deployed (its name). An id in any other
+words, such as a listing's, may be one the job only looked up."""
+
+
+def app_pages(text: str) -> set[str]:
+    """The app ids and deployed names in the pages Modal's client printed in ``text``."""
+    return {app_id or name for app_id, name in MODAL_APP_PAGE.findall(text)}
+
+
+def linked(app: dict[str, Any], launched: Iterable[str], printed: set[str]) -> bool:
+    """Whether a job started this app of Modal's list: it has a name OpenTrain's launcher made for that job alone
+    (``managed_job.app_names``), or the job's output has its page. Modal's client folds a long line, so an id may be
+    printed without its end."""
+    aid, name = app.get("app_id") or "", app.get("description") or ""
+    return name in launched or name in printed or any(p.startswith("ap-") and aid.startswith(p) for p in printed)
 
 
 class ModalWatch:
-    """The Modal apps a command job starts, whatever the agent named them: the workspace's app list (a free
-    call) is read before the command runs, and an app that appears while it runs is put down to the job when the
-    job's own output names it (Modal prints the app's id or deployed name), or, when the output does not, only
-    if no other job's watch was running when it appeared (else it could be either's, and it is billed to
-    neither). Never one another job claimed first, nor one OpenTrain started for its own work (``own_work``). Only the Modal workspace and environment this process uses, and the watches of this
-    process, are seen: an app a teammate starts in a shared workspace while one job runs alone is still put down
-    to that job."""
+    """The Modal apps a command job starts, by what links them to it (``linked``), never by when they appeared or what
+    else ran then. The workspace's app list (a free call) is read before the command runs, so a page the job prints of
+    an app that was already there is not taken for one it started. Never an app another job claimed first, nor one
+    OpenTrain started for its own work (``own_work``). An app with no link is no job's: ``inventory`` lists it as
+    "owner not known"."""
 
     EVERY = 60.0
 
     def __init__(self, job_id: str, state_dir: str, usd_per_hour: float | None = None,
                  log: Callable[[str], None] = lambda _: None, on_claim: Callable[[list[str]], None] | None = None,
-                 meter: Any = None):
+                 meter: Any = None, launched: Iterable[str] = ()):
         from opentrain.kernel.metering import Meter
 
         self.job_id, self.state_dir, self.usd_per_hour, self.log = job_id, state_dir, usd_per_hour, log
         self.on_claim = on_claim  # told the apps claimed so far, as soon as one is (a restart then knows them)
         self.before: set[str] | None = None
         self.claimed: list[str] = []
-        self.named: set[str] = set()  # app ids and deployed names the job's own output printed
-        self.unsure: set[str] = set()  # apps that appeared while other jobs ran too
+        self.launched = tuple(launched)  # the names OpenTrain's launcher gave this job's apps
+        self.printed: set[str] = set()  # the app pages the job's own output printed
         self.checked = 0.0
         self.meter = meter or Meter()  # the claimed apps' containers, from Modal's own start times (kernel.metering)
 
@@ -253,26 +270,16 @@ class ModalWatch:
         apps = _modal_apps()
         self.before = {a.get("app_id") for a in apps} if apps is not None else None
         self.checked = time.time()
-        if self.before is not None:
-            with _watching_lock:
-                _watching.add(self)
         return self
 
     def line(self, text: str) -> None:
-        """A line of the job's own output: the apps it names are this job's."""
-        for app_id, name in MODAL_APP_REF.findall(text):
-            self.named.add(app_id or name)
-
-    def _shared(self, aid: str) -> bool:
-        """Another job's watch is running and ``aid`` is new to it too: it may have started it."""
-        with _watching_lock:
-            others = [w for w in _watching if w is not self]
-        return any(w.before is not None and aid not in w.before for w in others)
+        """A line of the job's own output."""
+        self.printed |= app_pages(text)
 
     def check(self, force: bool = False) -> list[str]:
-        """Claim the apps that appeared since the start and are this job's (at most once a minute unless
-        ``force``)."""
-        if self.before is None or (not force and time.time() - self.checked < self.EVERY):
+        """Claim the apps linked to this job since the last look (at most once a minute unless ``force``)."""
+        if not (self.launched or self.printed or self.claimed) or (
+                not force and time.time() - self.checked < self.EVERY):
             return []
         self.checked = time.time()
         apps = _modal_apps() or []
@@ -280,16 +287,13 @@ class ModalWatch:
         new = []
         for a in apps:
             aid, name = a.get("app_id") or "", a.get("description") or ""
-            if not aid or aid in self.before or aid in self.claimed or own_work(aid, name, reg):
+            if not aid or aid in self.claimed or own_work(aid, name, reg):
+                continue
+            if name not in self.launched and (self.before is None or aid in self.before
+                                              or not linked(a, (), self.printed)):
                 continue
             if reg.get(aid, {}).get("job_id") not in (None, self.job_id):
                 continue  # another job's command started it
-            if aid not in self.named and name not in self.named and (aid in self.unsure or self._shared(aid)):
-                if aid not in self.unsure:  # once either's, it stays unbilled here unless the output names it
-                    self.unsure.add(aid)
-                    self.log(f"a Modal app{f' named {name}' if name else ''} appeared while other jobs ran too, "
-                             "and this job's output does not name it: it is not billed to this job")
-                continue
             self.claimed.append(aid)
             new.append(aid)
             if not modal_stopped(a.get("state")):
@@ -308,8 +312,6 @@ class ModalWatch:
     def finish(self) -> list[str]:
         """The job ended: claim what is left, and say which of its apps still run (leftovers until stopped)."""
         self.check(force=True)
-        with _watching_lock:
-            _watching.discard(self)
         if not self.claimed:
             return []
         apps = {a.get("app_id"): a for a in _modal_apps() or []}
@@ -453,12 +455,15 @@ def confirm_modal_stopped(app_id: str, msg: str, environment: str | None = None)
 
 def stop(item: Running, *, how: str = "stopped on request") -> tuple[bool, str]:
     if item.provider == "modal":
+        from opentrain.serve.modal_account import pinned, using
+
         env = item.extra.get("environment")  # listed in another environment: stopped there
         kw = {"environment": env} if env is not None else {}
-        ok, msg = modal_stop(item.id, **kw)
-        confirmed = ok
-        if ok:
-            ok, msg, confirmed = confirm_modal_stopped(item.id, msg, **kw)
+        with using(pinned() or item.extra.get("modal_profile")):  # and in the account it was listed in
+            ok, msg = modal_stop(item.id, **kw)
+            confirmed = ok
+            if ok:
+                ok, msg, confirmed = confirm_modal_stopped(item.id, msg, **kw)
         if ok and item.kind == "serving":
             from opentrain.recipes.backends.modal_backend import serving_stopped
 
@@ -662,12 +667,13 @@ def _modal_items(apps: list[dict[str, Any]], reg: dict[str, dict[str, Any]]) -> 
         entry = reg.get(a.get("app_id", ""), {})
         if modal_stopped(a.get("state")):
             continue
-        if not name.startswith("opentrain-") and not entry:
-            continue  # not OpenTrain's, and no job of OpenTrain's started it: none of its business
         try:
             tasks = int(a.get("tasks") or 0)
         except (TypeError, ValueError):
             tasks = 0
+        unknown = not name.startswith("opentrain-") and not entry
+        if unknown and not tasks and a.get("state") == "deployed":
+            continue  # scaled to zero: not running, and not OpenTrain's
         serving = name.startswith("opentrain-serve-")
         command = entry.get("kind") == "command"
         extra: dict[str, Any] = {"created_at": a.get("created_at"), "modal_state": a.get("state")}
@@ -683,13 +689,16 @@ def _modal_items(apps: list[dict[str, Any]], reg: dict[str, dict[str, Any]]) -> 
             state = "running" if tasks else "idle"
             detail = (f"started by job {entry.get('job_id')}'s command, {tasks} container(s) up"
                       + ("" if per_h is not None else "; its rate is unknown (the job's bill shows what it cost)"))
+        elif unknown:
+            per_h, state = None, "running" if tasks else "starting"
+            detail = f"no record here says who started it, so it is in no job's cost; {tasks} container(s) up"
         else:
             per_h = entry.get("usd_per_hour")
             state = "running" if tasks else "starting"
             detail = f"training app, {tasks} container(s)"
         if entry.get("state_dir"):
             extra["project"] = entry["state_dir"]
-        item = Running("modal", "serving" if serving else ("command" if command else "training"),
+        item = Running("modal", "serving" if serving else "command" if command else "app" if unknown else "training",
                        a.get("app_id", ""), name, state, usd_per_hour=per_h, job_id=entry.get("job_id"),
                        tracked=bool(entry) or (serving and name in by_name), detail=detail, extra=extra)
         if entry and not serving and _job_over(entry):
@@ -804,9 +813,10 @@ def inventory(*, providers: tuple[str, ...] = ("modal", "runpod", "local")) -> t
                     continue
                 known = {i.id for i in items}  # two profiles, or a profile and a token, can be one workspace
                 for it in _modal_items(more, reg):
-                    it.extra["environment"] = env
-                    if it.id not in known and (it.id in reg or account == here[0]):  # elsewhere, only what was started
-                        items.append(it)                                             # here: its entry says where
+                    it.extra.update(environment=env, modal_profile=account)
+                    # elsewhere, only what was started here (its entry says where) and what nothing explains
+                    if it.id not in known and (it.id in reg or account == here[0] or it.kind == "app"):
+                        items.append(it)
     if "runpod" in providers:
         pods = _runpod_pods()
         if pods is None:
@@ -885,7 +895,7 @@ def format_table(items: list[Running], notes: list[str]) -> str:
         for it in items:
             price = (f"${it.usd_per_hour:.2f}/h" if isinstance(it.usd_per_hour, (int, float))
                      else ("per token" if it.provider in ("tinker", "fireworks") else "?"))
-            flag = " LEFTOVER" if it.orphan else ""
+            flag = " LEFTOVER" if it.orphan else "" if it.owner_known else " (owner not known)"
             shared = it.extra.get("projects") or []
             flag += f" (serves {len(shared)} projects)" if len(shared) > 1 else ""
             rows.append(f"  {it.provider:<9} {it.kind:<9} {it.state:<8} {price:>10}  {it.name} [{it.id}]"
@@ -902,10 +912,10 @@ def cmd(args: Any) -> int:
     if getattr(args, "json", False):
         print(json.dumps({"items": [i.public() for i in items], "notes": notes}, indent=1))
     if not getattr(args, "stop", False):
-        if any(i.billing for i in items):
+        if any(i.billing and i.kind != "app" for i in items):
             print("\nStop all of it: opentrain gpus --stop")
         return 0
-    targets = [i for i in items if i.billing or i.provider in ("modal", "runpod")]
+    targets = [i for i in items if i.kind != "app" and (i.billing or i.provider in ("modal", "runpod"))]
     if not targets:
         return 0
     print()

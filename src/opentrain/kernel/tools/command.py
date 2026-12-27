@@ -717,10 +717,11 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                  estimate_usd=cost_usd, reservation=rid, began=time.time(), cancel_command=cancel_command,
                  cost_command=cost_command, expected_minutes=expected_minutes, **({"until_stopped": True} if until_stopped else {}),
                  deadline=time.time() + timeout_minutes * 60 if timeout_minutes else None)  # a restart keeps it
-        # Modal apps the command starts, whatever their name: listed in `gpus`, billed to this job when its own
-        # output names them (or no other job ran when they appeared)
+        # Modal apps the command starts: listed in `gpus` and billed to this job when OpenTrain's launcher named them
+        # or the job's output has their page
         watch = ModalWatch(job.job_id, str(ctx.project.state), usd_per_hour, lambda text: job.log(text, own=True),
-                           on_claim=lambda apps: job.note(modal_apps=apps)).start() if command else None
+                           on_claim=lambda apps: job.note(modal_apps=apps),
+                           launched=mj.app_names(_jobs(ctx).get(job.job_id))).start() if command else None
         prog = _Progress(job, cwd, progress_regex, progress_files, total, watch.line if watch is not None else None) \
             .follow(own_progress=bool(progress_regex or progress_files), usd_per_hour=usd_per_hour)
         prog.has_log = log_file is not None

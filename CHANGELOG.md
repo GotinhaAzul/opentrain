@@ -34,6 +34,13 @@ says so here.
 - The SDK moves from 1.2.39 to 1.2.49. Prompt tokens are priced at the prompt price; they were counted at the higher
   answer price. SFT weighs every trained token the same across a batch, as on Tinker, instead of every example.
 - An attempt in a cloud sandbox at a model that answers only on this machine is refused before it starts.
+
+### A Modal app is billed to the job that started it, and to no other
+- An app belongs to a `job_command` when OpenTrain launched it for that job, or when the job's output has the page Modal
+  prints for an app it starts. That it appeared while the job ran no longer counts.
+- `opentrain gpus` and the `gpus` tool also list a running Modal app with no such link, as "owner not known". It is in no
+  job's cost and is stopped only by its id.
+
 ### A sidebar that stays put
 - Opening a chat of another project no longer loads the app again. The projects keep their order, what you folded stays
   folded, and Back works across projects.
