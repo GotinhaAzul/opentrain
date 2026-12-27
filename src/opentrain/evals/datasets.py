@@ -646,6 +646,13 @@ def save(state: Path, record: dict[str, Any], results: list[dict[str, Any]], *, 
         changed(state)
 
 
+def annotate(state: Path, eval_id: str, **facts: Any) -> None:
+    """Add what was worked out from a saved eval to its record."""
+    p = _dir(state) / f"{eval_id}.json"
+    if p.is_file():
+        p.write_text(json.dumps({**json.loads(p.read_text()), **facts}, indent=1))
+
+
 def _batched(target: str, plan: dict[str, Any], rows: list[dict[str, Any]], convs: list[list[dict[str, str]]],
              inference: dict[str, Any], pool: ThreadPoolExecutor, one: Callable[..., dict[str, Any]],
              st: dict[str, Any], meter: Meter | None, *, deadline: float,
@@ -1203,14 +1210,8 @@ def paired_with_others(state: Path, rec: dict[str, Any], base: str | None = None
             row["base"] = True
         out["paired"].append(row)
     found = {k: v for k, v in out.items() if v}
-    p = _dir(state) / f"{rec['id']}.json"
-    if found and p.is_file():  # the whole list stays on the eval's own record; the finish message shows two
-        try:
-            saved = json.loads(p.read_text())
-            saved["compared"] = found
-            p.write_text(json.dumps(saved, indent=1))
-        except (OSError, ValueError):
-            pass
+    if found:  # the whole list stays on the eval's own record; the finish message shows two
+        annotate(state, rec["id"], compared=found)
     return found
 
 

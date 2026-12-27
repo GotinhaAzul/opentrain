@@ -38,7 +38,7 @@ def _against(seen: dict[str, Any]) -> str:
 def for_eval(state: Path, rec: dict[str, Any], seen: dict[str, Any] | None) -> dict[str, Any] | None:
     """The overlap of a finished eval's rows with what its model learned from (``seen``: ``trained_on``'s
     ``{files, text}``), saved on its record; None, nothing saved, when there is nothing to compare with."""
-    from opentrain.evals.datasets import _dir, leaked
+    from opentrain.evals.datasets import annotate, leaked
 
     if not seen or not (seen.get("files") or seen.get("text")):
         return None
@@ -49,9 +49,7 @@ def for_eval(state: Path, rec: dict[str, Any], seen: dict[str, Any] | None) -> d
              if i in want}
     ov = {"rows": len(found), "of": len(want), "rules": dict(Counter(found.values())), "against": _against(seen)}
     rec["overlap"] = ov
-    p = _dir(state) / f"{rec['id']}.json"
-    if p.is_file():
-        p.write_text(json.dumps({**json.loads(p.read_text()), "overlap": ov}, indent=1))
+    annotate(state, rec["id"], overlap=ov)
     return ov
 
 
