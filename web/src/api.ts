@@ -308,7 +308,7 @@ export type PlanStep = {
   of?: string;
   /** Every job that ran for this step, oldest first. The step's own state, times and result are what they come to,
    *  worked out by the server (`standing` in kernel/plan.py): never work it out again here. */
-  all_runs?: { job_id: string; state: PlanStepState; title: string }[];
+  all_runs?: { job_id: string; state: PlanStepState; title: string; verified?: boolean }[];
   /** A job on no step yet, not a step: it is in the plan's `others` while it runs. */
   unfiled?: boolean;
   kind: string;
@@ -321,6 +321,10 @@ export type PlanStep = {
   skipped?: boolean;
   job_id?: string | null;
   state: PlanStepState;
+  /** False: its job ended without its outcome being seen, and the agent has not said what it came to. */
+  verified?: boolean;
+  /** How such a step stands, in words, also once the agent has judged it. */
+  check?: string;
   cost_usd?: number | null;
   cost_source?: "estimate" | "modal" | null;
   result?: string | null;

@@ -81,6 +81,10 @@ def record(project: Any, sid: str) -> dict[str, Any] | None:
     return next(iter(project.store.find("work", session_id=_root(project, sid))), None)
 
 
+def has(project: Any, sid: str, item: str) -> bool:
+    return any(item in (i["id"], i["title"]) for i in (record(project, sid) or {}).get("items") or [])
+
+
 def _flat(v: Any) -> str:
     return " ".join(str(v).split())
 
@@ -207,8 +211,10 @@ def next_to_try(project: Any, sid: str | None = None) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------- what ran
 
 def _job(project: Any, job_id: str) -> dict[str, Any] | None:
+    from opentrain.kernel.plan import as_judged
+
     try:
-        return project.store.get("job", job_id)
+        return as_judged(project.store.get("job", job_id))
     except Exception:  # noqa: BLE001 - gone: nothing behind it
         return None
 
@@ -803,6 +809,8 @@ def _deliverable(project: Any) -> str:
 def report_lines(project: Any, sid: str) -> list[str]:
     """What shipped, then every item and its status, then the next-to-try list: the report's work section, made
     from the record."""
+    from opentrain.kernel.plan import unseen_ends
+
     w = shown(project, sid)
     if not w:
         return []
@@ -817,6 +825,7 @@ def report_lines(project: Any, sid: str) -> list[str]:
         refs = ", ".join(f"{e['type']} {e.get('id') or ''}".strip() for e in i.get("evidence") or [])
         lines.append(f"- {i['id']} {i['title']}: {status}" + (f" ({why})" if why else "")
                      + (f" [{refs}]" if refs else ""))
+    lines += [f"- plan step {x}" for x in unseen_ends(project, sid)]
     if w.get("handed_over"):
         lines.append(w["handed_over"]["label"])
     if w["next_to_try"]:

@@ -497,7 +497,7 @@ def _log_ends_in(jobs: Any, job_id: str) -> dict[str, str]:
 
 def _log_ends_in_line(r: dict[str, Any]) -> str:
     return (f", but its log ends in an error: {r['log_ends_in']} (whether that lost any of its work was not seen here: "
-            "what it wrote says)") if r.get("log_ends_in") else ""
+            "what it wrote says, and `plan item` with its plan step's id records what you found)") if r.get("log_ends_in") else ""
 
 
 def _reading(watch: ModalWatch | None) -> Any:

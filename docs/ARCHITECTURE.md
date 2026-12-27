@@ -48,7 +48,8 @@ gate, nothing spends before the plan is approved.
 
 **C. The job (the server).** Anything long or paid is a job: the tool returns at once with its id. The job
 owns its log (cleaned of terminal decoration), its exit status (`pipefail`; an exit 0 whose log
-ends in an error is no failure, the error is a fact beside it and its plan step is not counted done), its cost meter and its cap. A failure is matched against the known failures
+ends in an error is no failure, the error is a fact beside it and its plan step is not counted done until the agent has
+judged its output), its cost meter and its cap. A failure is matched against the known failures
 (`kernel/failures.py`) and the agent gets the cause and the fix with the result.
 
 ## The layout

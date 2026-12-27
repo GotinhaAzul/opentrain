@@ -416,8 +416,13 @@ def plan_file(ctx: ToolContext, job: str, step: str) -> Any:
 
 def work_item(ctx: ToolContext, id: str, status: str, reason: str = "", evidence: list[str] | None = None,
               by: str = "", outcome: str = "", against: str = "", built: str = "") -> Any:
-    from opentrain.kernel import worklist
+    from opentrain.kernel import plan, worklist
 
+    if not worklist.has(ctx.project, ctx.session_id, id) and plan.has_step(ctx.project, ctx.session_id, id):
+        try:
+            return {"step": plan.settle(ctx.project, ctx.session_id, id, status, reason)}
+        except plan.PlanError as exc:
+            raise ToolError(str(exc)) from None
     try:
         item = worklist.update(ctx.project, ctx.session_id, id, status, reason=reason, evidence=evidence, by=by,
                                outcome=outcome, against=against, built=built)
@@ -3028,7 +3033,9 @@ def tools() -> list[Tool]:
           "version is registered or shipped. Set any status yourself; not_run, deferred, replaced, inconclusive "
           "and failed take a one-sentence `reason`; `evidence` refs are optional. scored needs a recorded eval or "
           "a succeeded job behind it. `built`: what you actually built (\"598 rows, 1 epoch\"), shown beside the plan's numbers. "
-          "`outcome`: won, lost, kept...; a loss `against` an eval within noise is recorded as inconclusive.",
+          "`outcome`: won, lost, kept...; a loss `against` an eval within noise is recorded as inconclusive. `id` can also "
+          "be a plan step whose job ended without its outcome being seen (its log ends in an error, or detached work "
+          "stopped): done or failed is then what you judge of it from its output.",
           S({"id": {"type": "string"}, "status": {"type": "string", "enum": list(STATUSES)},
              "reason": {"type": "string"}, "evidence": {"type": "array", "items": {"type": "string"}},
              "by": {"type": "string"}, "outcome": {"type": "string"}, "against": {"type": "string"},

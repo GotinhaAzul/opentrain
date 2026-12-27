@@ -77,8 +77,16 @@ class PlanError(ValueError):
 
 ENDED_BADLY = ("failed", "cancelled")
 ENDED = ("succeeded", *ENDED_BADLY)
+
+
+def as_judged(job: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The job as its plan step and work item count it: one the agent judged failed (``settle``) failed, with its reason."""
+    said = (job or {}).get("judged") or {}
+    return {**job, "state": "failed", "error": said["reason"]} if said.get("status") == "failed" else job
+
+
 def _job(project: Any, step: dict[str, Any]) -> dict[str, Any]:
-    return (project.store.get("job", step["job_id"]) if step.get("job_id") else None) or {}
+    return as_judged(project.store.get("job", step["job_id"]) if step.get("job_id") else None) or {}
 
 
 def finished_at(project: Any, rec: dict[str, Any]) -> float | None:
@@ -1243,22 +1251,64 @@ def unfiled(project: Any, sid: str) -> list[dict[str, Any]]:
             for r, j in groups(project, rec)[1] if r.get("fits")]
 
 
-def unverified(job: dict[str, Any] | None) -> bool:
+def unseen(job: dict[str, Any] | None) -> bool:
     """The job ended without its outcome being seen: detached provider work that stopped on its own (Modal gives
-    no exit status), or an exit 0 whose log ends in an error. Its step ran to an end but is not counted as done well."""
+    no exit status), or an exit 0 whose log ends in an error."""
     r = (job or {}).get("result")
     if not isinstance(r, dict):
         return False
     return bool(r.get("log_ends_in")) or (isinstance(r.get("remote"), dict) and r["remote"].get("verified") is False)
 
 
+def unverified(job: dict[str, Any] | None) -> bool:
+    """``unseen``, and the agent has not said what it came to (``settle``). Its step ran to an end but is not counted as
+    done well."""
+    return unseen(job) and not job.get("judged")
+
+
 UNVERIFIED = ("ended without its outcome being seen, so it is not a step done; its job's result says where its "
               "own output is")
 
 
-def _log_error(job: dict[str, Any]) -> str:
-    said = job["result"].get("log_ends_in")
-    return f". Its log ends in an error: {said}" if said else ""
+def _check(job: dict[str, Any]) -> str:
+    """How an ``unseen`` job's step stands, in words: what was not seen, and what the agent judged of it."""
+    error, said = job["result"].get("log_ends_in"), job.get("judged")
+    how = f"counted {said['status']} by the agent, from its output" + (f": {said['reason']}" if said["reason"] else "") if said else UNVERIFIED
+    return how + (f". Its log ends in an error: {error}" if error else "")
+
+
+def has_step(project: Any, sid: str, step_id: str) -> bool:
+    return any(s["id"] == step_id for s in (_record(project, sid) or {}).get("steps") or [])
+
+
+def settle(project: Any, sid: str, step_id: str, status: str, reason: str = "") -> dict[str, Any]:
+    """The agent's own word on a step whose job ended ``unseen``: done or failed. Kept on the job, so a new run of the step
+    stands by itself. Every other step's state is its job's. Returns the step as shown."""
+    step = next((s for s in show(project, sid)["steps"] if s["id"] == step_id), None)
+    job = project.store.get("job", step["job_id"]) if step and step.get("job_id") else None
+    if job is None or job.get("state") not in ENDED or not unseen(job):
+        raise PlanError(f"step {step_id} takes its state from its job ({(step or {}).get('state', 'not run')}): only one whose "
+                        "job ended without its outcome being seen is yours to settle")
+    if status not in ("done", "failed"):
+        raise PlanError("a plan step is settled as done or failed")
+    if status == "failed" and not reason.strip():
+        raise PlanError("To mark it failed, say why in a sentence (`reason`)")
+    project.store.update("job", job["id"], {"judged": {"status": status, "reason": " ".join(reason.split()), "at": time.time()}})
+    return next(s for s in show(project, sid)["steps"] if s["id"] == step_id)
+
+
+def unsettled(project: Any, sid: str) -> list[dict[str, str]]:
+    """The plan's ``unverified`` steps, as the reminders name open work."""
+    return [{"id": s["id"], "title": f"{s['label']} (plan step: its job ended, what it came to is not recorded)"}
+            for s in (show(project, sid) or {}).get("steps") or []
+            if s.get("verified") is False and not s.get("of") and not s.get("skipped")]
+
+
+def unseen_ends(project: Any, sid: str) -> list[str]:
+    """The plan's steps whose job ended ``unseen``, one line each, for what is said when a run ends."""
+    steps = (show(project, sid) or {}).get("steps") or []
+    return [f"{s['id']} {s['label']} [job {s['job_id']}]: {s['check']}" for s in steps
+            if s.get("check") and not s.get("of") and not s.get("skipped")]
 
 
 def active_jobs(project: Any) -> list[dict[str, Any]]:
@@ -1275,7 +1325,7 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
     by_step = {g["step"]["id"]: g for g in planned}
     steps, spent, estimate = [], 0.0, 0.0
     for s in rec["steps"]:
-        own = project.store.get("job", s["job_id"]) if s.get("job_id") else None
+        own = _job(project, s) or None
         if s.get("added") and own is None and not str(s["id"]).startswith("p"):
             continue  # a run whose job never started
         g = by_step.get(s["id"])
@@ -1286,7 +1336,8 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
         if g:
             s = {**s, "job_id": (job or own or {}).get("id"),
                  "all_runs": [{"job_id": j["id"], "state": j["state"] if j["state"] in ENDED else "running",
-                               "title": j.get("title") or ""} for _, j in g["runs"]]}
+                               "title": j.get("title") or "", **({"verified": False} if unverified(j) else {})}
+                              for _, j in g["runs"]]}
         elif is_loose(s):
             s = {**s, "unfiled": True}
         if not s.get("skipped"):
@@ -1304,7 +1355,7 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
         steps.append({**s, "note": note, "state": state, "cost_usd": cost, **({"sends": SENDS[s["kind"]]} if s["kind"] in SENDS else {}), "cost_source": (own or {}).get("cost_source") or
                       ("estimate" if cost else None), "result": result,
                       "error": (job or {}).get("error"), "started": t.get("started"), "ended": t.get("ended"),
-                      **({"verified": False, "check": UNVERIFIED + _log_error(job)} if unverified(job) else {}),
+                      **({"verified": False} if unverified(job) else {}), **({"check": _check(job)} if unseen(job) else {}),
                       **{k: job[k] for k in ("rungs", "skip_reason") if (job or {}).get(k)}})
     from opentrain.kernel import review
 

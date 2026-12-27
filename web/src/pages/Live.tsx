@@ -332,6 +332,7 @@ function PlanBoard({ sid, plan, jobs, full, setFull }: { sid: string; plan: Plan
       </ul>}
       {chosen && <div className="board-step">
         {chosen.step.note && <p className="small">{chosen.step.note}</p>}
+        {chosen.step.check && <p className="small">{chosen.step.check}</p>}
         {chosen.jobs.filter(ended).map((j) => <ResultRow key={j.id} job={j} />)}
         {!chosen.step.note && !chosen.jobs.some(ended) && <p className="small muted">{chosen.state === "running" ? "Running now, below." : "Nothing ran for this step yet."}</p>}
       </div>}
@@ -340,7 +341,7 @@ function PlanBoard({ sid, plan, jobs, full, setFull }: { sid: string; plan: Plan
   );
 }
 
-const STATION_WORD: Record<Station["state"], string> = { done: "done", failed: "failed", stopped: "stopped", running: "running", todo: "planned", skipped: "dropped" };
+const STATION_WORD: Record<Station["state"], string> = { done: "done", unseen: "ended, not checked", failed: "failed", stopped: "stopped", running: "running", todo: "planned", skipped: "dropped" };
 
 /** How many runs ended after a page was written (a subagent's job is not news the page has to carry). */
 function endedAfter(jobs: Job[], at: number): number {

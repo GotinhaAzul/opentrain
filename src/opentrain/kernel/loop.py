@@ -548,8 +548,8 @@ class Runner:
         if self._held(sid):
             return False  # a subagent of a run the person stopped
         autonomy.settle_waiting(self.project, sid)  # anything it is still waiting on is decided now
-        if self._shipped(sid) or self._plan_done(sid):
-            # the plan's steps are done: the run goes on while improvement work is open and there is room
+        if self._shipped(sid) or self._plan_done(sid, settled=False):
+            # the plan's steps have run: the run goes on while improvement work is open and there is room
             return self._work_nudge(turn)
         given = int((self.project.session(sid).get("metadata") or {}).get("auto_nudges") or 0)
         if given >= self.AUTO_NUDGES:
@@ -582,7 +582,7 @@ class Runner:
         result on each test so far is recorded, labelled. When the run ends the work list is shown as the record
         has it. Nothing here reads the agent's or the person's words."""
         from opentrain.kernel import autonomy, worklist
-        from opentrain.kernel.plan import root_session
+        from opentrain.kernel.plan import root_session, unsettled
 
         sid = turn.session_id
         try:
@@ -602,7 +602,7 @@ class Runner:
                   and not self._working(sid) and not self._waiting_on_person(sid)):
                 self.store.update("session", sid, {"metadata": {"work_nudges": given + 1}})
                 gain = autonomy.last_gain(self.project, sid)
-                text = autonomy.work_nudge(left, autonomy.room_text(r, gain), buys=autonomy.buys(self.project, sid),
+                text = autonomy.work_nudge([*unsettled(self.project, sid), *left], autonomy.room_text(r, gain), buys=autonomy.buys(self.project, sid),
                                            rule=rule, next_up=worklist.next_to_try(self.project, sid))
                 return self._remind(turn, text, hidden=True)
             self._work_report(sid)
@@ -694,6 +694,7 @@ class Runner:
         """A timed run's reminder: never a countdown (the limit the person set is in the prompt), what is open, and
         whether the record has the plan's target met: that it ends the run is the agent's call."""
         from opentrain.kernel import autonomy, worklist
+        from opentrain.kernel.plan import unsettled
 
         text = autonomy.JOB_GOING if self._working(sid) else autonomy.KEEP_GOING
         try:
@@ -701,7 +702,7 @@ class Runner:
             if room.get("usd_limit") is not None and not self._room_left(room):
                 text += " " + autonomy.NO_ROOM
             if items := worklist.open_items(self.project, sid):
-                text += " " + autonomy.work_nudge(items, autonomy.room_text(room), timed=True)
+                text += " " + autonomy.work_nudge([*unsettled(self.project, sid), *items], autonomy.room_text(room), timed=True)
             if (goal := autonomy.target_check(self.project, sid)) and goal["met"]:
                 text += " " + autonomy.TARGET_MET.format(rule=goal["rule"])
         except Exception:  # noqa: BLE001 - the reminder goes without it
@@ -857,7 +858,7 @@ class Runner:
         except Exception:  # noqa: BLE001 - the report is asked for whatever the plan says
             differs = ""
         try:
-            from opentrain.kernel import worklist
+            from opentrain.kernel import plan, worklist
 
             if worklist.open_items(self.project, sid):
                 worklist.hand_over(self.project, sid, why)
@@ -867,6 +868,7 @@ class Runner:
                 from opentrain.app.delivery import line
 
                 differs += f"\n{line(self.project.state)}" if line(self.project.state) else ""
+                differs += "".join(f"\nPlan step {x}" for x in plan.unseen_ends(self.project, sid))
         except Exception:  # noqa: BLE001
             log.exception("work list not read for the report")
         try:
@@ -932,16 +934,17 @@ class Runner:
                 break
         return False
 
-    def _plan_done(self, sid: str) -> bool:
+    def _plan_done(self, sid: str, settled: bool = True) -> bool:
         """An approved plan with every step run or dropped, and nothing of the chat still running. A step that
-        ended without its outcome being seen (``verified`` False) is not run yet: its output needs a look."""
+        ended without its outcome being seen (``verified`` False) is not done until the agent says what it came to
+        (``plan.settle``); ``settled`` False asks only whether every step has run."""
         try:
             from opentrain.kernel.plan import show
 
             plan = show(self.project, sid)
             if not plan or not plan.get("approved") or not plan.get("steps"):
                 return False
-            if any(s.get("state") in ("ready", "planned", "running") or s.get("verified") is False
+            if any(s.get("state") in ("ready", "planned", "running") or (settled and s.get("verified") is False)
                    for s in plan["steps"] if not s.get("skipped") and not s.get("of")):
                 return False
             return not self._working(sid)
