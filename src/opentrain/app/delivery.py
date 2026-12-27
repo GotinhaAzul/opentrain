@@ -50,6 +50,13 @@ def _try(v: Any, project: Path) -> list[str]:
     if v.is_prompt:
         out.append(f"# {v.version} is a system prompt on {ck}: the prompt is in `opentrain model ls --json --state "
                    f"{state}`")
+    elif v.is_whole:
+        at = ck.removeprefix("hf://")
+        if ck.startswith("modal-volume://"):
+            out.append(f"modal volume get opentrain {ck.removeprefix('modal-volume://')} ./{v.version}")
+            at = f"./{v.version}"
+        out.append("python -c \"from transformers import AutoModelForCausalLM; "
+                   f"AutoModelForCausalLM.from_pretrained('{at}')\"")
     elif v.backend == "local" and ck:
         out.append(peft.format(ck))
     elif ck.startswith("modal://"):
@@ -62,9 +69,6 @@ def _try(v: Any, project: Path) -> list[str]:
         out.append(peft.format(f"./{v.version}"))
     elif ck.startswith("hf-lora://"):
         out.append(peft.format(ck.removeprefix("hf-lora://")))
-    elif ck.startswith("hf://"):
-        out.append("python -c \"from transformers import AutoModelForCausalLM; "
-                   f"AutoModelForCausalLM.from_pretrained('{ck.removeprefix('hf://')}')\"")
     return out
 
 
@@ -123,7 +127,7 @@ def facts(state: Path) -> dict[str, Any]:
         o = v.origin or {}
         versions.append({
             "version": v.version, "decision": v.decision, "live": bool(cur and cur.version == v.version),
-            "base_model": v.base_model, "backend": v.backend, "location": v.checkpoint,
+            "base_model": v.base_model, "loaded_from": v.loaded_from, "backend": v.backend, "location": v.checkpoint,
             "trained_on": trained_on(state, v), "origin": o.get("source"), "names": v.names or [], "created_at": v.created_at,
             "scores": [s for s in scores if s["model"] == v.version], "try": _try(v, project)})
     try:
@@ -155,7 +159,9 @@ def render(f: dict[str, Any]) -> str:
     for v in reversed(f["versions"]):
         lines += [f"## {v['version']}" + (" (live)" if v["live"] else ""), "",
                   f"- Gate: {v['decision'] or 'not gated'}",
-                  f"- Base model: {v['base_model']}; backend {v['backend']}",
+                  f"- Base model: {v['base_model']}"
+                  + (f" (its config.json says it was loaded from {v['loaded_from']})" if v.get("loaded_from") else "")
+                  + f"; backend {v['backend']}",
                   f"- Where: `{v['location']}`" + (f" (given as {v['origin']})" if v.get("origin") else "")]
         if v.get("trained_on"):
             lines.append(f"- Trained on: {v['trained_on']}")

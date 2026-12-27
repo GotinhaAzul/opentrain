@@ -139,6 +139,11 @@ def _endpoint_for(version: Version, gpu: list[str] | None = None) -> Endpoint:
         from opentrain.recipes.backends import river
 
         return Endpoint(base_url=river.OPENAI_BASE, model=ck, api_key_env=river.KEY_ENV)
+    if ck.startswith("modal-volume://") and version.is_whole:
+        raise ServingError(f"{version.version} is a whole model on the opentrain Modal volume ({ck}): no server or eval "
+                           f"answers from it there yet. `opentrain model export {version.version} --as merged` puts it "
+                           "on this machine, where that folder registers and is served and scored; or push it to "
+                           "Hugging Face and register that")
     if ck.startswith(("hf-lora://", "modal-volume://")):
         raise ServingError(f"{version.version} is an adapter registered from outside OpenTrain ({ck}): dataset evals "
                            "answer it in one batch on Modal, but no server serves it yet. To serve it, copy it to "

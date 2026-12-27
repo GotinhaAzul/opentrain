@@ -369,7 +369,7 @@ def test_outside_weights_are_checked_and_resolved(hub):
     for source, kw, msg in [("me/qwen-lora", {"base_model": "Qwen/Qwen3-4B"}, "trained on Qwen/Qwen3-8B"),
                             ("me/odd-lora", {}, "which base model"), ("me/empty", {}, "neither config.json"),
                             ("me/qwen-merged", {"kind": "adapter"}, "not a LoRA adapter"),
-                            ("/vol/adapters/nothing", {}, "no LoRA adapter at adapters/nothing"),
+                            ("/vol/adapters/nothing", {}, "no LoRA adapter or whole model at adapters/nothing"),
                             ("./local/dir", {}, "neither a Hugging Face repo"), ("me/missing", {}, "404")]:
         with pytest.raises(regm.RegistryError, match=msg):
             regm.resolve_outside(source, **kw)

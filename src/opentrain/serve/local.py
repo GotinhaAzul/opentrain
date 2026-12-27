@@ -1,5 +1,5 @@
-"""Run a trained version on this machine: its LoRA adapter merged into the base model, converted for a local
-runtime, and served OpenAI-compatible.
+"""Run a trained version on this machine: its LoRA adapter merged into the base model (a version that is a whole
+model already is taken as it is), converted for a local runtime, and served OpenAI-compatible.
 
     opentrain model export v3 --as gguf     # merged, as one GGUF file (llama.cpp, Ollama, LM Studio)
     opentrain model export v3 --as mlx      # merged, as an MLX folder (Apple silicon)
@@ -163,10 +163,17 @@ def _merge_key(v) -> str:
 
 
 def adapter(state: Path, version: str) -> Path:
+    v = _version(state, version)
+    if v.is_whole:
+        raise LocalError(f"{v.version} is a whole model, with no adapter of its own: export it as merged, mlx or gguf")
+    return _fetched(state, v, "adapter", "adapter_model")
+
+
+def _fetched(state: Path, v, name: str, weights: str) -> Path:
+    """The version's own files, from where they are, in its ``name`` folder here."""
     from opentrain.data.export import export_weights
 
-    v = _version(state, version)
-    out = folder(state, v.version) / "adapter"
+    out = folder(state, v.version) / name
     key = _source_key(v)
     if _fresh(out, key):
         return out
@@ -176,20 +183,23 @@ def adapter(state: Path, version: str) -> Path:
         except ValueError as exc:
             raise LocalError(str(exc)) from None
         except ImportError as exc:
-            raise LocalError(f"downloading {v.version}'s adapter needs {exc.name or 'its SDK'}: "
+            raise LocalError(f"downloading {v.version}'s weights needs {exc.name or 'its SDK'}: "
                              "pip install 'opentrain-cli[modal]'") from None
         got = Path(res["folder"])
-        if not any(got.glob("adapter_model*.safetensors")) and not any(got.glob("adapter_model*.bin")):
-            raise LocalError(f"{v.version}'s adapter at {v.checkpoint} has a config but no weights "
-                             "(adapter_model.safetensors): the download is incomplete or the job saved none")
-        _publish(got, out, key, {"from": v.checkpoint})
-        return out
+        if not any(got.glob(f"{weights}*.safetensors")) and not any(got.glob(f"{weights}*.bin")):
+            raise LocalError(f"{v.version}'s folder at {v.checkpoint} has a config but no weights "
+                             f"({weights or 'model'}.safetensors): the download is incomplete or the job saved none")
+        return _publish(got, out, key, {"from": v.checkpoint})
 
 
 def merged(state: Path, version: str) -> Path:
+    """The version's full weights: its adapter merged into the base, or the whole model it already is (a folder on
+    this machine is used where it is, never copied)."""
     from opentrain.data.export import shared_outer
 
     v = _version(state, version)
+    if v.is_whole:
+        return Path(v.checkpoint) if Path(v.checkpoint).is_dir() else _fetched(state, v, "merged", "")
     out = folder(state, v.version) / "merged"
     key = _merge_key(v)
     if _fresh(out, key):
@@ -307,7 +317,7 @@ def export(state: Path, version: str, fmt: str, *, quant: str | None = None, out
                 raise LocalError(f"{dest} already exists: remove it or give another --out (nothing was replaced)")
             dest.parent.mkdir(parents=True, exist_ok=True)
             if path.is_dir():
-                shutil.copytree(path, dest, ignore=shutil.ignore_patterns(".done"))
+                shutil.copytree(path, dest, ignore=shutil.ignore_patterns(".done", "checkpoints"))
             else:
                 shutil.copyfile(path, dest)
             path = dest
@@ -463,10 +473,15 @@ def run(state: Path, version: str, runtime: str | None = None, *, port: int = PO
                 raise LocalError("vLLM is not on PATH (Linux with an NVIDIA GPU: pip install vllm)")
             from opentrain.recipes.models import serve_command
 
-            path = adapter(state, v.version)
-            rank = int((v.serving or {}).get("lora_rank") or json.loads((path / "adapter_config.json").read_text())
-                       .get("r") or 64)
-            cmd = serve_command(v.base_model, adapters={model: (str(path), rank)}, host="127.0.0.1", port=port)
+            if v.is_whole:
+                path = merged(state, v.version)
+                cmd = serve_command(v.base_model, served_name=model, host="127.0.0.1", port=port)
+                cmd[cmd.index(v.base_model)] = str(path)  # its base's parsers and context, its own weights
+            else:
+                path = adapter(state, v.version)
+                rank = int((v.serving or {}).get("lora_rank") or json.loads(
+                    (path / "adapter_config.json").read_text()).get("r") or 64)
+                cmd = serve_command(v.base_model, adapters={model: (str(path), rank)}, host="127.0.0.1", port=port)
             if "--default-chat-template-kwargs" in cmd and kw:  # the version's setting, not the shared default
                 cmd[cmd.index("--default-chat-template-kwargs") + 1] = json.dumps(kw)
         _replace_running(state, v.version)

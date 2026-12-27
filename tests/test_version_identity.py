@@ -129,7 +129,7 @@ def test_the_deliverable_lists_every_models_score_per_test_and_names_no_leader(t
     assert f"  - {a}: wer 0.2 (lower is better)" in readme and "best" not in readme.lower()
 
 
-def test_a_local_adapter_registers_and_a_folder_that_is_not_one_says_which_field(tmp_path):
+def test_a_local_folder_registers_as_what_it_holds_and_one_that_holds_neither_says_so(tmp_path):
     found = regm.resolve_outside(str(_adapter(tmp_path)), base_model="org/base")
     assert found["backend"] == "local" and found["origin"]["where"] == "local" and found["origin"]["folder_sha256"]
     with pytest.raises(RegistryError, match="trained on org/base, not other/x"):
@@ -137,8 +137,17 @@ def test_a_local_adapter_registers_and_a_folder_that_is_not_one_says_which_field
     model = tmp_path / "whole"
     model.mkdir()
     (model / "config.json").write_text("{}")
-    with pytest.raises(RegistryError, match=r"source .* holds a whole model"):
-        regm.resolve_outside(str(model))
+    with pytest.raises(RegistryError, match=r"source .* holds neither a LoRA adapter .* nor a whole model"):
+        regm.resolve_outside(str(model))  # a config with no weights
+    (model / "pytorch_model.bin").write_bytes(b"w")
+    found = regm.resolve_outside(str(model), base_model="org/base")
+    assert (found["checkpoint"], found["backend"], found["rank"]) == (str(model.resolve()), "local", None)
+    assert found["origin"]["kind"] == "model" and found["base_model"] == "org/base" and found["origin"]["folder_sha256"]
+    assert regm.resolve_outside(str(model))["base_model"] == "not known"  # nothing says what it came from
+    with pytest.raises(RegistryError, match="holds a whole model, not a LoRA adapter"):
+        regm.resolve_outside(str(model), kind="adapter")
+    with pytest.raises(RegistryError, match="holds a LoRA adapter, not a whole model"):
+        regm.resolve_outside(str(_adapter(tmp_path, "b3")), base_model="org/base", kind="model")
     with pytest.raises(RegistryError, match="source .*no folder there"):
         regm.resolve_outside(str(tmp_path / "missing"))
 

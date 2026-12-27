@@ -2126,5 +2126,19 @@ def volume_file(path: str) -> bytes | None:
         raise ModalError(f"could not read {path} on the opentrain volume: {exc}") from None
 
 
+def volume_files(folder: str) -> dict[str, int]:
+    """The files at the top level of a folder on the ``opentrain`` volume: name to bytes."""
+    import modal
+    from modal.volume import FileEntryType
+
+    from opentrain.serve.modal_account import sdk
+
+    try:
+        return {str(e.path).rsplit("/", 1)[-1]: int(e.size or 0)
+                for e in modal.Volume.from_name("opentrain", **sdk()).listdir(folder) if e.type == FileEntryType.FILE}
+    except Exception as exc:  # noqa: BLE001 - the SDK raises several types
+        raise ModalError(f"could not list {folder} on the opentrain volume: {exc}") from None
+
+
 if __name__ == "__main__":
     raise SystemExit(worker_main(sys.argv[1:], run))

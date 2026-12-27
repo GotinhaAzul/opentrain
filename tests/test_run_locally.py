@@ -3,6 +3,7 @@ and the local servers (``serve/local.py``), the CLI, and ``opentrain gpus`` seei
 
 from __future__ import annotations
 
+import enum
 import json
 import os
 import runpy
@@ -163,6 +164,87 @@ def test_each_format_is_built_once_from_the_one_before(project, steps):
     assert len(steps) == 3 and steps[-1][-2:] == ["--q-bits", "4"]  # the merge is not done again
     local.export(project, "v1", "gguf")
     assert len(steps) == 3  # nor the GGUF
+
+
+_HEAD = json.dumps({"model.layers.0.w": {"dtype": "U8", "shape": [2], "data_offsets": [0, 2]}}).encode()
+WEIGHTS = len(_HEAD).to_bytes(8, "little") + _HEAD + b"ab"
+"""A safetensors file with one two-byte tensor."""
+
+
+def _whole(project, tmp_path, monkeypatch, where):
+    """A job's folder with a merged model and nothing else, as an agent's own training script saves it."""
+    from types import SimpleNamespace
+
+    from opentrain.data import export
+    from opentrain.evals import registry
+
+    files = {"config.json": b'{"model_type": "llama"}', "model.safetensors": WEIGHTS, "tokenizer.json": b"{}",
+             "extra/notes.txt": b"n", "checkpoints/100/model.safetensors": b"a save"}
+    if where == "volume":
+        at = {f"jobs/8da4/merged/{k}": v for k, v in files.items()}
+        kinds = enum.IntEnum("FileEntryType", {"FILE": 1, "DIRECTORY": 2})  # Modal's: its str() is "2", not a name
+        listed = [SimpleNamespace(path=p, type=kinds.FILE) for p in at]
+        listed.append(SimpleNamespace(path="jobs/8da4/merged/extra", type=kinds.DIRECTORY))  # reading it raises
+        monkeypatch.setattr(registry, "_volume_file", at.get)
+        monkeypatch.setattr(registry, "_volume_files", lambda folder: {
+            k: len(v) for k, v in files.items() if "/" not in k})
+        monkeypatch.setattr(export, "_modal_volume", lambda: SimpleNamespace(
+            listdir=lambda prefix, recursive: listed, read_file=lambda p: iter([at[p]])))
+        source = "/vol/jobs/8da4/merged"
+    else:
+        for k, v in files.items():
+            (tmp_path / "job/merged" / k).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "job/merged" / k).write_bytes(v)
+        source = str(tmp_path / "job/merged")
+    return Registry(project).add_outside(registry.resolve_outside(source, "Qwen/Qwen3.5-4B")).version
+
+
+@pytest.mark.parametrize("where", ["volume", "folder"])
+def test_a_job_folder_with_only_a_merged_model_is_exported_and_run_as_it_is(project, tmp_path, monkeypatch, where):
+    """A model an agent's own script had merged and saved could be neither registered nor exported: every step took a
+    version to be an adapter. It was converted by hand."""
+    ran = []
+
+    def fake_run(cmd, what, log):
+        ran.append(cmd)
+        Path(cmd[cmd.index("--mlx-path") + 1]).mkdir(parents=True)
+        return ""
+
+    monkeypatch.setattr(local, "_run", fake_run)
+    monkeypatch.setattr(local, "_uv", lambda deps: ["uv", "run"])
+    v = _whole(project, tmp_path, monkeypatch, where)
+    local.export(project, v, "mlx")
+    (convert,) = ran  # no merge
+    src = Path(convert[convert.index("--hf-path") + 1])
+    assert (src / "model.safetensors").read_bytes() == WEIGHTS
+    if where == "folder":
+        assert src == (tmp_path / "job/merged").resolve()  # used where it is
+    out = Path(local.export(project, v, "merged", out=tmp_path / "out")["path"])
+    assert (out / "tokenizer.json").is_file() and (out / "extra/notes.txt").is_file() and not (out / "checkpoints").exists()
+    with pytest.raises(local.LocalError, match="whole model, with no adapter"):
+        local.export(project, v, "adapter")
+
+    started = []
+    monkeypatch.setattr(local.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(local.subprocess, "Popen", lambda cmd, **kw: started.append(cmd) or types.SimpleNamespace(pid=1))
+    monkeypatch.setattr(local, "_wait", lambda *a, **k: None)
+    monkeypatch.setattr(local, "_port_busy", lambda port: False)
+    local.run(project, v, "vllm", port=9001)
+    assert started[0][:3] == ["vllm", "serve", str(src)] and "--enable-lora" not in started[0]
+    assert started[0][started[0].index("--served-model-name") + 1] == f"opentrain-{v}"
+
+
+def test_a_whole_model_on_the_volume_is_never_scored_as_an_adapter(project, tmp_path, monkeypatch):
+    from opentrain.app import delivery
+    from opentrain.kernel.complete import batch_target
+    from opentrain.serve.serving import ServingError, endpoint_for
+
+    v = Registry(project).get(_whole(project, tmp_path, monkeypatch, "volume"))
+    assert batch_target(v.version, project) is None
+    with pytest.raises(ServingError, match="whole model on the opentrain Modal volume"):
+        endpoint_for(v)
+    said = " ".join(delivery._try(v, project))
+    assert "modal volume get opentrain jobs/8da4/merged" in said and "PeftModel" not in said
 
 
 def test_a_prompt_version_has_no_weights_to_run(project, steps):

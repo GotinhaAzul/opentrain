@@ -9,7 +9,7 @@ Only the gate calls ``promote``. ``revert`` is the one-command rollback.
 
 Versions come from finished training jobs, from ``add_prompt``, and from weights made outside OpenTrain
 (``resolve_outside`` then ``add_outside``): a Hugging Face model, or a LoRA adapter on Hugging Face or on the
-``opentrain`` Modal volume with its base model, or a LoRA adapter folder on this machine. Those record where they came
+``opentrain`` Modal volume with its base model, or a folder with either on this machine or that volume. Those record where they came
 from in ``origin``.
 
 A version is the one identity its evals hang off: an eval is recorded for the version its target names
@@ -28,6 +28,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+UNKNOWN_BASE = "not known"
+"""``Version.base_model`` of a whole model that nothing says the base of."""
 
 
 class RegistryError(RuntimeError):
@@ -91,6 +94,17 @@ class Version:
     @property
     def is_prompt(self) -> bool:
         return self.backend == "prompt"
+
+    @property
+    def is_whole(self) -> bool:
+        """Its weights are a whole model, not an adapter to load on ``base_model``."""
+        return (self.origin or {}).get("kind") == "model"
+
+    @property
+    def loaded_from(self) -> str | None:
+        """What a whole model's own config.json says it was loaded from, when that is not the base recorded."""
+        said = (self.origin or {}).get("declared_base") if self.is_whole else None
+        return said if said and said.lower() != self.base_model.lower() else None
 
     @property
     def model_name(self) -> str:
@@ -344,6 +358,15 @@ def _volume_file(path: str) -> bytes | None:
         raise RegistryError(str(exc)) from None
 
 
+def _volume_files(folder: str) -> dict[str, int]:
+    from opentrain.recipes.backends import modal_backend
+
+    try:
+        return modal_backend.volume_files(folder)
+    except modal_backend.ModalError as exc:
+        raise RegistryError(str(exc)) from None
+
+
 def _hf_id(text: str) -> bool:
     return bool(re.fullmatch(r"[\w.-]+/[\w.-]+", text or ""))
 
@@ -354,17 +377,10 @@ def check_outside(source: str, kind: str = "auto") -> str:
     src = (source or "").strip()
     if kind not in ("auto", "model", "adapter"):
         raise RegistryError("kind is auto, model or adapter")
-    if _local(src):
-        if kind == "model":
-            raise RegistryError(f"source {source!r} is a folder on this machine: a LoRA adapter folder registers as it "
-                                "is; a whole model registers from Hugging Face (a private repo works with HF_TOKEN)")
-    elif src.startswith(("/vol/", "/adapters/", "modal-volume://")):
-        if kind == "model":
-            raise RegistryError("a whole model on the Modal volume cannot be registered yet; push it to Hugging Face "
-                                "(a private repo works with HF_TOKEN) and register that")
-    elif not _hf_id(re.sub(r"^(hf://|https?://huggingface\.co/)", "", src).strip("/")):
+    if not _local(src) and not src.startswith(("/vol/", "/adapters/", "modal-volume://")) \
+            and not _hf_id(re.sub(r"^(hf://|https?://huggingface\.co/)", "", src).strip("/")):
         raise RegistryError(f"source {source!r} is neither a Hugging Face repo (org/name), a path on the opentrain "
-                            "Modal volume (/vol/adapters/<name>) nor a LoRA adapter folder on this machine")
+                            "Modal volume (/vol/adapters/<name>, /vol/jobs/<job>/<folder>) nor a folder on this machine")
     return src
 
 
@@ -386,19 +402,57 @@ def _folder_digest(folder: Path) -> str:
     return h.hexdigest()
 
 
-def resolve_local(source: str, base_model: str | None = None) -> dict[str, Any]:
-    """A LoRA adapter folder on this machine, checked and fingerprinted (every file but resumable saves), for
-    ``Registry.add_outside``: a ``local`` version, served from here (``serving.start_local_server``) and exported
-    by copying the folder."""
+def _on_hub(name: str) -> bool:
+    """``name`` is a Hugging Face model, and not only shaped like one (``outputs/checkpoint-500`` is)."""
+    from opentrain.recipes.models import BY_ID, resolve
+
+    if not _hf_id(name):
+        return False
+    try:
+        return name in BY_ID or bool(resolve(name))
+    except (OSError, ValueError):  # no such model, or the Hub cannot be asked
+        return False
+
+
+def _whole(source: str, where: str, checkpoint: str, config: bytes, base_model: str | None) -> dict[str, Any]:
+    """A folder of full weights, as ``resolve_outside`` gives it. Its base (how it is asked, such as its thinking
+    switch, goes by that) is the one given, else the one its config names when that is a model on Hugging Face, else
+    ``UNKNOWN_BASE``. What the config says is kept beside it (``origin.declared_base``)."""
+    try:
+        said = str(json.loads(config).get("_name_or_path") or "")
+    except (ValueError, AttributeError) as exc:
+        raise RegistryError(f"source {source!r}: config.json is not a model's config ({exc})") from None
+    base = base_model or (said if _on_hub(said) else UNKNOWN_BASE)
+    return {"checkpoint": checkpoint, "base_model": base, "rank": None,
+            "origin": {"source": source, "kind": "model", "where": where, "revision": None,
+                       "registered_at": datetime.now(UTC).isoformat(), "declared_base": said or None}}
+
+
+def _is_not(source: str, found: str, kind: str) -> RegistryError:
+    names = {"adapter": "LoRA adapter", "model": "whole model"}
+    return RegistryError(f"{source} holds a {names[found]}, not a {names[kind]}")
+
+
+def resolve_local(source: str, base_model: str | None = None, kind: str = "auto") -> dict[str, Any]:
+    """A folder on this machine, a LoRA adapter or a whole model, checked and fingerprinted (every file but resumable
+    saves), for ``Registry.add_outside``: a ``local`` version, served from here (``serving.start_local_server``) and
+    exported by copying the folder."""
     folder = Path(source).expanduser().resolve()
     if not folder.is_dir():
         raise RegistryError(f"source {source!r}: no folder there on this machine")
-    cfg_file = folder / "adapter_config.json"
+    cfg_file, model_cfg = folder / "adapter_config.json", folder / "config.json"
     if not cfg_file.is_file():
-        what = "a whole model (config.json)" if (folder / "config.json").is_file() else "no adapter_config.json"
-        raise RegistryError(f"source {source!r} holds {what}, not a LoRA adapter: a local folder registers when it is "
-                            "a PEFT adapter; a whole model registers from Hugging Face (a private repo works with "
-                            "HF_TOKEN)")
+        from opentrain.data.export import missing_weights, top_files
+
+        if why := missing_weights(top_files(folder), lambda n: (folder / n).read_bytes(), folder):
+            raise RegistryError(f"source {source!r} holds neither a LoRA adapter (no adapter_config.json) nor a whole "
+                                f"model: {why}")
+        if kind == "adapter":
+            raise _is_not(source, "model", kind)
+        found = _whole(source, "local", str(folder), model_cfg.read_bytes(), base_model)
+        return {**found, "backend": "local", "origin": {**found["origin"], "folder_sha256": _folder_digest(folder)}}
+    if kind == "model":
+        raise _is_not(source, "adapter", kind)
     try:
         cfg = json.loads(cfg_file.read_text())
     except ValueError as exc:
@@ -422,27 +476,38 @@ def resolve_outside(source: str, base_model: str | None = None, kind: str = "aut
     """Check that weights made outside OpenTrain are there and say what they are, before they become a version.
 
     ``source``: a Hugging Face repo (``org/name``, ``hf://org/name`` or its URL) holding a whole model (merged or
-    not) or a LoRA adapter; or a LoRA adapter folder on the ``opentrain`` Modal volume (``/vol/adapters/x``,
-    ``modal-volume://adapters/x``). An adapter needs its base model: ``base_model``, else the one its
-    ``adapter_config.json`` names. ``kind``: ``auto``, ``model`` or ``adapter``.
+    not) or a LoRA adapter; or a folder holding either, on this machine or on the ``opentrain`` Modal volume
+    (``/vol/adapters/x``, ``modal-volume://jobs/x/merged``). An adapter needs its base model: ``base_model``, else the
+    one its ``adapter_config.json`` names. ``kind``: ``auto``, ``model`` or ``adapter``.
     Returns ``{checkpoint, base_model, rank, origin}`` for ``Registry.add_outside``."""
 
     src = check_outside(source, kind)
     if _local(src):
-        return resolve_local(src, base_model)
+        return resolve_local(src, base_model, kind)
     now = datetime.now(UTC).isoformat()
     volume = src.startswith(("/vol/", "/adapters/", "modal-volume://"))
     if volume:
         rel = re.sub(r"^(modal-volume://|/vol/|/)", "", src).strip("/")
         raw = _volume_file(f"{rel}/adapter_config.json")
         if raw is None:
-            raise RegistryError(f"no LoRA adapter at {rel} on the opentrain Modal volume (no adapter_config.json "
-                                "there). `modal volume ls opentrain` lists what is on it")
+            model = _volume_file(f"{rel}/config.json")
+            if model is None:
+                raise RegistryError(f"no LoRA adapter or whole model at {rel} on the opentrain Modal volume (no "
+                                    "adapter_config.json or config.json there). `modal volume ls opentrain` lists "
+                                    "what is on it")
+            from opentrain.data.export import missing_weights
+
+            if why := missing_weights(_volume_files(rel), lambda n: _volume_file(f"{rel}/{n}") or b""):
+                raise RegistryError(f"{rel} on the opentrain Modal volume is not a whole model: {why}")
+            if kind == "adapter":
+                raise _is_not(rel, "model", kind)
+            return _whole(source, "modal volume opentrain", f"modal-volume://{rel}", model, base_model)
+        if kind == "model":
+            raise _is_not(rel, "adapter", kind)
         cfg = json.loads(raw)
         where, revision = "modal volume opentrain", None
         checkpoint = (f"modal://{rel.split('/', 1)[1]}" if re.fullmatch(r"adapters/[\w.-]+", rel)
                       else f"modal-volume://{rel}")
-        found_kind = "adapter"
     else:
         repo = re.sub(r"^(hf://|https?://huggingface\.co/)", "", src).strip("/")
         info = _hf_json(f"{HF}/api/models/{repo}")
@@ -453,8 +518,7 @@ def resolve_outside(source: str, base_model: str | None = None, kind: str = "aut
             raise RegistryError(f"{repo} on Hugging Face has neither config.json (a model) nor adapter_config.json "
                                 "(a LoRA adapter) at its top level")
         if kind != "auto" and kind != found_kind:
-            raise RegistryError(f"{repo} holds a {'LoRA adapter' if found_kind == 'adapter' else 'whole model'}, "
-                                f"not a {'LoRA adapter' if kind == 'adapter' else 'whole model'}")
+            raise _is_not(repo, found_kind, kind)
         where = "huggingface"
         if found_kind == "model":
             origin = {"source": source, "kind": "model", "where": where, "revision": revision, "registered_at": now,

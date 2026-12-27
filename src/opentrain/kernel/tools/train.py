@@ -2743,7 +2743,7 @@ def version_register(ctx: ToolContext, source: str, base_model: str | None = Non
     src = (source or "").strip()
     here = resolve(ctx.project, src) if src and not src.startswith(("/vol/", "/adapters/", "modal-volume://",
                                                                     "hf://", "http")) else None
-    if here is not None and here.is_dir():  # a folder in the project: a local adapter, registered as it is
+    if here is not None and here.is_dir():  # a folder in the project, registered as it is
         guard(ctx.project, here)
         names, src = [src, *names], str(here)
     return _refuse(_server(ctx).t_version_register)(src, base_model, kind, dataset, [str(f) for f in files], names,
@@ -2789,7 +2789,7 @@ def export(ctx: ToolContext, out: str = "opentrain-export", version: str | None 
     from opentrain.data.export import push_weights
 
     if push_to and not version:
-        raise ToolError("push_to needs a version: name the trained version whose adapter goes to Hugging Face")
+        raise ToolError("push_to needs a version: name the version whose weights go to Hugging Face")
     p = Path(out).expanduser()
     p = p if p.is_absolute() else ctx.project.directory / p
     try:
@@ -3302,10 +3302,12 @@ def tools() -> list[Tool]:
           permission=lambda a: [("promote", a["version"])], changes_state=True),
         T("versions", "Every model version, its gate decision, and what is live.", S(), versions),
         T("version_register", "Make weights trained outside OpenTrain a version, so dataset evals and the gate work "
-          "on them. source: a Hugging Face model (merged or not) or LoRA adapter (org/name), a LoRA adapter on the "
-          "opentrain Modal volume (/vol/adapters/<name>), or a LoRA adapter folder on this machine (a path; served "
-          "from here, exported by copying it). Checks it is there and records where it came from; an "
-          "adapter needs its base_model unless its adapter_config.json names it. data: the files it was trained on "
+          "on them. source: a Hugging Face model (merged or not) or LoRA adapter (org/name), or a folder holding "
+          "either: on this machine (a path; served from here), or on the opentrain Modal volume "
+          "(/vol/adapters/<name>, or where a job saved it; a whole model there is exported and run here, not yet "
+          "scored from there); a folder with both registers as the adapter. Checks its weights are all there and "
+          "records where it came from; an adapter needs its base_model unless its adapter_config.json names it, and a "
+          "whole model takes one too (the model it was made from). data: the files it was trained on "
           "(what a job_command script read; rows with messages, or prompt and answer columns), kept with it so the "
           "gate checks held-out rows against them; without it the verdict says its training data is unknown. "
           "scored_as: names these weights were already scored under (the label a practice or final eval by a "
@@ -3321,14 +3323,15 @@ def tools() -> list[Tool]:
           "'previous' (roll back).", S({"version": {"type": "string"}}, ["version"]), version_use,
           permission=lambda a: [("serve", a["version"])], changes_state=True),
         T("export", "Write tasks and the training set in open formats (Harbor, JSONL) for any trainer. With version: "
-          "also download that trained version's LoRA adapter (PEFT files) into <out>/weights/<version>; push_to "
-          "(owner/name) uploads it to a Hugging Face model repo, private unless public is true. Merging into the "
-          "base weights is not done here.",
+          "also download that version's weights (its LoRA adapter's PEFT files, or the whole model it was registered "
+          "as) into <out>/weights/<version>; push_to (owner/name) uploads them to a Hugging Face model repo, private "
+          "unless public is true. In the shell, `opentrain model export <version> --as merged|mlx|gguf` converts one "
+          "and `opentrain model run <version>` serves it on this machine.",
           S({"out": {"type": "string"}, "version": {"type": "string"}, "push_to": {"type": "string"},
              "public": {"type": "boolean"}}), export,
           permission=lambda a: [("export", a.get("out") or "*")] + (
               [("upload", f"Hugging Face {a['push_to']}" + (" (PUBLIC: anyone can download it)" if a.get("public")
                                                             else " (private to your account)"),
-                {"what": f"{a.get('version')}'s LoRA adapter", "publish": a["push_to"],
+                {"what": f"{a.get('version')}'s weights", "publish": a["push_to"],
                  "public": bool(a.get("public"))})] if a.get("push_to") else []), changes_state=True),
     ]

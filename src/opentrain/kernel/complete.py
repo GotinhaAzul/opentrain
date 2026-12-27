@@ -198,7 +198,7 @@ def batch_target(target: str, state: Path | None = None) -> dict[str, Any] | Non
     rank = int(s.get("lora_rank") or 32)
     if ck.startswith("modal://"):
         adapter: dict[str, Any] | None = {"path": f"/vol/adapters/{ck.removeprefix('modal://')}", "rank": rank}
-    elif ck.startswith("modal-volume://"):
+    elif ck.startswith("modal-volume://") and not v.is_whole:
         adapter = {"path": "/vol/" + ck.removeprefix("modal-volume://").lstrip("/"), "rank": rank}
     elif ck.startswith("hf-lora://"):
         adapter = {"hf": ck.removeprefix("hf-lora://"), "rank": rank}
