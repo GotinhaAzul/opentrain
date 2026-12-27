@@ -484,6 +484,22 @@ def _ended_remote(rem: dict[str, Any], seconds: float) -> str:
             "relying on it")
 
 
+def _log_ends_in(jobs: Any, job_id: str) -> dict[str, str]:
+    """For the result of a job that did not fail by its exit code: the error its log ends in, when it ends in one. A
+    script can catch its own error, or lose one part of its work, and exit 0. What the job wrote stands either way, so
+    this is a fact of its own beside the state: the plan does not count the step done until someone looked
+    (``plan.unverified``)."""
+    from opentrain.kernel.failures import crash_in_log
+
+    crash = crash_in_log(jobs.logs(job_id, 2000))
+    return {"log_ends_in": crash} if crash else {}
+
+
+def _log_ends_in_line(r: dict[str, Any]) -> str:
+    return (f", but its log ends in an error: {r['log_ends_in']} (whether that lost any of its work was not seen here: "
+            "what it wrote says)") if r.get("log_ends_in") else ""
+
+
 def _reading(watch: ModalWatch | None) -> Any:
     """What the job's watch metered of the apps it claimed; None before it claimed one."""
     return watch.meter.reading() if watch is not None and watch.claimed else None
@@ -892,13 +908,8 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
             raise RuntimeError(_with_report(f"exit code {code}. Last log lines:\n"
                                             + "\n".join(_jobs(ctx).logs(job.job_id, TAIL)),
                                             _jobs(ctx).get(job.job_id), cwd, ctx.project))
-        from opentrain.kernel.failures import crash_in_log, passed_errors
+        from opentrain.kernel.failures import passed_errors
 
-        crash = crash_in_log(_jobs(ctx).logs(job.job_id, 2000))
-        if crash:  # exit 0 is not success when the log ends in a crash (a script that swallows its own error)
-            raise RuntimeError(_with_report(f"exit code {code or 0}, but the log ends in a crash: {crash}. Last log "
-                                            "lines:\n" + "\n".join(_jobs(ctx).logs(job.job_id, TAIL)),
-                                            _jobs(ctx).get(job.job_id), cwd, ctx.project))
         pred = mj.check_predictions(local_out / mj.PREDICTIONS)
         job.note(predictions=pred, lineage={**lin, "output_checkpoint": remote_ckpt or _checkpoint(output_dir,
                                                                                                     local_out, cwd)})
@@ -914,6 +925,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
             logging.getLogger("opentrain").exception("self-scored lines of %s", job.job_id)
         passed = passed_errors(_jobs(ctx).logs(job.job_id, 2000))
         return {"exit": code, "seconds": round(time.time() - t0, 1), "cost_usd": spent or None,
+                **_log_ends_in(_jobs(ctx), job.job_id),
                 **({"errors_on_the_way": passed} if passed else {}),
                 "outputs": str(local_out), **({"predictions": pred["path"]} if pred else {}),
                 **({"remote": {"app": remote[0], "state": remote[1], "verified": False}} if remote else {})}
@@ -938,6 +950,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
         else:
             head = (f"Exit code {r.get('exit')}" if r.get("exit") is not None else "The process ended") + \
                 f" after {r['seconds']:.0f}s"
+        head += _log_ends_in_line(r)
         if errs := r.get("errors_on_the_way"):
             head += (f". It went on after {len(errs)} error{'s' if len(errs) != 1 else ''} in its log and finished, so "
                      f"check what was skipped: {'; '.join(errs[:3])}" + (f"; and {len(errs) - 3} more" if len(errs) > 3 else ""))
@@ -1090,8 +1103,10 @@ def _keeps_written(work: Callable[[JobContext], Any], project: Any, local_out: P
     def run(job: JobContext) -> Any:
         exc: BaseException | None = None
         started = time.time()
+        result: Any = None
         try:
-            return work(job)
+            result = work(job)
+            return result
         except BaseException as e:
             exc = e
             raise
@@ -1111,7 +1126,8 @@ def _keeps_written(work: Callable[[JobContext], Any], project: Any, local_out: P
                     j = job.jobs.get(job.job_id) or j
                 from opentrain.evals.candidates import from_job
 
-                from_job(project.state, j, project.directory, job_state=_ended_as(job, exc))
+                from_job(project.state, j, project.directory, job_state=_ended_as(job, exc),
+                         log_ends_in=(result or {}).get("log_ends_in"))
             except Exception:  # noqa: BLE001 - a record beside the result, never a reason to lose it
                 logging.getLogger("opentrain").exception("model folders written by %s", job.job_id)
 
@@ -1518,24 +1534,21 @@ def resume(jobs: Any, j: dict[str, Any]) -> bool:
                 spent, _, _ = cost.book(project, j["id"], metered=cost.metered(meter.reading() if meter.apps else None),
                                         accrued=cost.accrued(j, ended(), "to its end, followed after a restart"))
         code = (kept_exit(j.get("out_path")) or (None, 0.0))[0]
-        from opentrain.kernel.failures import crash_in_log
-
-        crash = None if code else crash_in_log(jobs.logs(j["id"], 2000))
         # it writes its exit code last, whatever the code: with none, it was killed
         killed = code is None and bool(j.get("keeps_exit")) and not remote
-        if code or crash or killed:
-            why = (f"exit code {code}" if code else f"the log ends in a crash: {crash}" if crash else
-                   "the process was killed before it could finish (it left no exit code)")
+        if code or killed:
+            why = f"exit code {code}" if code else "the process was killed before it could finish (it left no exit code)"
             raise RuntimeError(_with_report(f"{why}. Last log lines:\n" + "\n".join(jobs.logs(j["id"], TAIL)),
                                             jobs.get(j["id"]), workdir, project))
         return {"exit": code, "seconds": round(ended() - t0, 1), "cost_usd": spent or None,
+                **_log_ends_in(jobs, j["id"]),
                 **({"remote": {"app": remote[0], "state": remote[1], "verified": False}} if remote else {})}
 
     def summary(r: Any) -> str:
         head = (_ended_remote(r["remote"], r["seconds"]) if r.get("remote") else
                 (f"Exit code {r['exit']}" if r.get("exit") is not None else "The process ended")
                 + f" after {r['seconds']:.0f}s")
-        return _with_report(f"{head} (followed again after a server restart). Last log lines:\n"
+        return _with_report(f"{head} (followed again after a server restart){_log_ends_in_line(r)}. Last log lines:\n"
                             + "\n".join(jobs.logs(j["id"], TAIL)), jobs.get(j["id"]), workdir, project)
 
     out_dir = Path(j["outputs"]) if j.get("outputs") else workdir / ".no-outputs"
@@ -1818,12 +1831,12 @@ def resume_managed(jobs: Any, j: dict[str, Any]) -> bool:
             raise JobFailure(message, kind="provider_stopped" if live else "restart_lost",
                              facts={"app": ref.get("app_id"), "provider_state": seen.state, "left_on_volume": said})
         return {"exit": 0, "seconds": round(time.time() - t0, 1), "cost_usd": spent or None,
-                "outputs": str(local_out), "copied": copied, "left_on_volume": facts,
+                "outputs": str(local_out), "copied": copied, "left_on_volume": facts, **_log_ends_in(jobs, j["id"]),
                 **({"predictions": pred["path"]} if pred else {})}
 
     def summary(r: Any) -> str:
         return _with_report(f"Its entry exited 0 on Modal (followed again after a server restart; {r['seconds']:.0f}s "
-                            f"since it began). {mj.left_line(r.get('left_on_volume'))} {r.get('copied', 0)} small "
+                            f"since it began){_log_ends_in_line(r)}. {mj.left_line(r.get('left_on_volume'))} {r.get('copied', 0)} small "
                             f"files came back to {r.get('outputs')}. Last log lines:\n"
                             + "\n".join(jobs.logs(j["id"], TAIL)), jobs.get(j["id"]), workdir, project)
 

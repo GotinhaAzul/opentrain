@@ -1245,13 +1245,20 @@ def unfiled(project: Any, sid: str) -> list[dict[str, Any]]:
 
 def unverified(job: dict[str, Any] | None) -> bool:
     """The job ended without its outcome being seen: detached provider work that stopped on its own (Modal gives
-    no exit status). Its step ran to an end but is not counted as done well."""
+    no exit status), or an exit 0 whose log ends in an error. Its step ran to an end but is not counted as done well."""
     r = (job or {}).get("result")
-    return isinstance(r, dict) and isinstance(r.get("remote"), dict) and r["remote"].get("verified") is False
+    if not isinstance(r, dict):
+        return False
+    return bool(r.get("log_ends_in")) or (isinstance(r.get("remote"), dict) and r["remote"].get("verified") is False)
 
 
 UNVERIFIED = ("ended without its outcome being seen, so it is not a step done; its job's result says where its "
               "own output is")
+
+
+def _log_error(job: dict[str, Any]) -> str:
+    said = job["result"].get("log_ends_in")
+    return f". Its log ends in an error: {said}" if said else ""
 
 
 def active_jobs(project: Any) -> list[dict[str, Any]]:
@@ -1297,7 +1304,7 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
         steps.append({**s, "note": note, "state": state, "cost_usd": cost, **({"sends": SENDS[s["kind"]]} if s["kind"] in SENDS else {}), "cost_source": (own or {}).get("cost_source") or
                       ("estimate" if cost else None), "result": result,
                       "error": (job or {}).get("error"), "started": t.get("started"), "ended": t.get("ended"),
-                      **({"verified": False, "check": UNVERIFIED} if unverified(job) else {}),
+                      **({"verified": False, "check": UNVERIFIED + _log_error(job)} if unverified(job) else {}),
                       **{k: job[k] for k in ("rungs", "skip_reason") if (job or {}).get(k)}})
     from opentrain.kernel import review
 

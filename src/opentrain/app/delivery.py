@@ -240,7 +240,8 @@ def render(f: dict[str, Any]) -> str:
                     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(u["ended"])) if u.get("ended") else "?"
                     lines.append(f"- Written by job {u.get('job')} ({u.get('title')}), ended {when}"
                                  + (f"; the job did not finish cleanly ({u['job_state'].replace('_', ' ')}): the folder may be incomplete"
-                                    if u.get("job_state") not in (None, "succeeded") else ""))
+                                    if u.get("job_state") not in (None, "succeeded") else
+                                    f"; its log ends in an error: {u['log_ends_in']}" if u.get("log_ends_in") else ""))
             lines.append("")
     sp = f.get("spend")
     if sp:
