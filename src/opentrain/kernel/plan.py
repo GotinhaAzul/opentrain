@@ -577,8 +577,11 @@ def _needs(i: int, needs: Any) -> list[str]:
     return [str(n).strip()[:60] for n in needs if str(n).strip()]
 
 
-def approve(project: Any, sid: str, skip: list[str] | None = None, by: str = "person") -> dict[str, Any]:
-    """Approve the chat's plan minus ``skip``. ``by``: the person, or ``autonomous`` (autonomous mode)."""
+def approve(project: Any, sid: str, skip: list[str] | None = None, by: str = "person",
+            revision: int | None = None) -> dict[str, Any]:
+    """Approve the chat's plan minus ``skip``. ``by``: the person, or ``autonomous`` (autonomous mode). The same
+    approval given again (a second click, a request sent twice) changes nothing: ``approved_at`` stays. ``revision``:
+    the plan the person read; one that was set again since is not approved unseen."""
     rec = _record(project, sid)
     if rec is None:
         raise PlanError("this chat has no plan to approve")
@@ -590,7 +593,11 @@ def approve(project: Any, sid: str, skip: list[str] | None = None, by: str = "pe
     readiness = assess(project, [s for s in rec["steps"] if s["id"] not in skip])
     with lock_for(f"plan:{root_session(project, sid)}"):
         rec = _record(project, sid) or rec  # a job may have joined it meanwhile
+        if revision is not None and revision != rec.get("revision", 1):
+            raise PlanError("the plan changed after you opened it, so nothing was approved: read it again, then approve")
         steps = [{**s, "skipped": s["id"] in skip} for s in rec["steps"]]
+        if rec.get("approved") and steps == rec["steps"] and (rec.get("approved_by") == by or by_person(rec)):
+            return show(project, sid)
         now = time.time()
         history = rec.get("approvals", [])
         if not rec.get("approved"):

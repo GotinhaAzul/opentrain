@@ -839,9 +839,12 @@ def test_a_plan_step_the_person_approved_backs_approved_and_a_dropped_one_backs_
     ScriptedProvider.register("approve", [["ok"]])
     c = live.client(live.proj)
     sid = c.post("/api/session", {"model": "scripted/approve"})["id"]
-    c.post(f"/api/session/{sid}/prompt", {"text": "Plan approved. Dropped: Distil from a 70B teacher. Run the "
-                                          "approved steps.", "decided": True, "said": "",
-                                          "approved": ["Build the support set", "Train SFT on Qwen3.5-4B"]})
+    from opentrain.kernel.plan import set_plan
+
+    set_plan(live.hub.project(live.proj), sid, "sft", [
+        {"kind": "command", "label": "Build the support set"}, {"kind": "train", "label": "Train SFT on Qwen3.5-4B"},
+        {"kind": "train", "label": "Distil from a 70B teacher"}])
+    c.post(f"/api/session/{sid}/plan/approve", {"skip": ["s3"]})
     c.post(f"/api/session/{sid}/wait", {"timeout": 20})
     from opentrain.kernel.tools import recipe_design as RD
 
