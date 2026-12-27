@@ -404,3 +404,22 @@ def test_a_recipes_note_on_its_own_term_does_not_stand_in_for_the_reading_of_eac
     first, second = REQ.brief_lines(p, chat)[1:]
     assert "scores each option" in first  # nobody read this one: the recipe's note is all there is
     assert "labelled by people" in second and "scores each option" not in second
+
+
+def test_the_reports_targets_start_from_what_they_asked_and_then_the_last_plans_goal(tmp_path):
+    from opentrain.kernel import autonomy, plan
+
+    ctx = _chat(tmp_path)
+    _said(ctx, "train an option picker that beats the big ones")
+    p, chat = ctx.project, ctx.session_id
+    plan.set_plan(p, chat, "r", [{"kind": "train", "estimate_usd": 1}], brief={"done": "the timing run ends"})
+    alone = autonomy.targets(p, chat)
+    assert alone.startswith("the plan's goal (the timing run ends): met, missed")
+    e = REQ.lock(p, chat, "beats the big ones", by="main")
+    assert autonomy.targets(p, chat) == alone  # no check on record: as before
+    for check in ("beats the big ones on accuracy", "answers as fast"):
+        e = REQ.note(p, chat, e["id"], by="main", check=check)
+    REQ.record_result(p, e["checks"][0]["id"], "fail", "job_1 scored both", by="checker")
+    line = autonomy.targets(p, chat)
+    assert line.startswith("what the person asked for, by the checks on record: 0 of 2 met, 1 missed, 1 not measured")
+    assert line.endswith(alone)

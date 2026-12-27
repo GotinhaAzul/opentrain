@@ -365,9 +365,28 @@ def scores(project: Any, sid: str) -> str:
 
 
 def targets(project: Any, sid: str) -> str:
-    """The final report's targets line: the plan's own "done" (what good enough is), met, missed or not measured,
-    so a run that stopped short of it never reads as finished. Read from the record where the rule names a score
-    (``target_check``)."""
+    """The final report's targets line. First how many checks on what the person asked for passed
+    (``kernel.requirements``), when any was recorded: a plan's goal is the agent's, and the last plan's can be for
+    one small step. Then that plan's own goal (``_plan_goal``)."""
+    goal = _plan_goal(project, sid)
+    try:
+        from opentrain.kernel.plan import root_session
+        from opentrain.kernel.requirements import check_delivered
+
+        got = [c.get("result") for c in check_delivered(project, root_session(project, sid))]
+    except Exception:  # noqa: BLE001 - the report is written without it
+        got = []
+    if not got:
+        return goal
+    met, missed = got.count("pass"), got.count("fail")
+    return (f"what the person asked for, by the checks on record: {met} of {len(got)} met, {missed} missed, "
+            f"{len(got) - met - missed} not measured (copy this as given; each is under Asked versus built). "
+            f"Separately, {goal}")
+
+
+def _plan_goal(project: Any, sid: str) -> str:
+    """The plan's own "done" (what good enough is), met, missed or not measured, so a run that stopped short of it
+    never reads as finished. Read from the record where the rule names a score (``target_check``)."""
     c = target_check(project, sid)
     if c:
         return (f"the plan's goal ({c['rule']}): {'met' if c['met'] else 'missed'} by the record (the pick's "
