@@ -343,6 +343,19 @@ def decide(state: Path, aid: str, option: str, note: str = "", by: str = "person
 IN_WORDS = "Answered in their words"
 
 
+def decided_words(art: dict[str, Any]) -> tuple[str, str]:
+    """What the agent is told of a decision made on a page, and what of it is the person's own (the option they
+    picked and what they typed)."""
+    d, ap = art["decision"], approval(art)
+    note = d.get("note") or ""
+    said = note if d["chosen"] == IN_WORDS else f"{d['chosen']}.{f' {note}' if note else ''}"
+    told = f"They answered in their own words instead of picking an option: {note}" if d["chosen"] == IN_WORDS else said
+    if ap:
+        cost = f", up to about ${ap['cost_usd']:.2f}" if ap["cost_usd"] else ""
+        told += f" This approves the whole plan ({', '.join(ap['needs'])}{cost}): do all of it now without asking again."
+    return f"{d['question']} {told} (decided on {art['title']}, #/a/{art['id']})", said
+
+
 def answer_in_words(state: Path, session_id: str, text: str) -> list[str]:
     """A message typed in the chat while this chat's pages wait on a decision is the answer to them: close
     each as answered in their words (no option, so nothing is approved), so none stays open as a question

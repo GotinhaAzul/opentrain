@@ -1,7 +1,7 @@
 import { PlanView } from "./Plan";
 import { JobDetail } from "./Jobs";
 import { MouseEvent, Ref, useEffect, useRef, useState } from "react";
-import { api, apiAt, ApiError, withDir } from "../api";
+import { api, ApiError, withDir } from "../api";
 import { useResource } from "../useResource";
 import { ago, Empty, money, toast, toastError } from "../ui";
 import { PLAN_PAGES, useApp } from "../App";
@@ -47,25 +47,11 @@ export function artifactIdOf(tool: { name: string; state: string; output?: strin
 /** What an older plan page says instead of asking: plans are approved on the chat's live plan now. */
 const PLAN_NOTE = "Plans are approved in the chat's Live view, step by step.";
 
-/** Record a decision and hand it to the agent's conversation, so the work goes on from there. `version` is the
- *  version on screen: if the page changed since, the server refuses (409) instead of deciding the new one blind. */
-async function decideArtifact(id: string, option: string, note: string, sid: string | null,
-  version?: number): Promise<Artifact> {
-  const here = apiAt();
-  const a = await here.post<Artifact>(`/api/artifacts/${encodeURIComponent(id)}/decide`,
-    { option, note, ...(version ? { version } : {}) });
-  const d = a.decision;
-  const go = d?.approves && option === d.options[0]
-    ? ` This approves the whole plan (${d.approves.needs.join(", ")}${d.approves.cost_usd ? `, up to about ${money(d.approves.cost_usd)}` : ""}): do all of it now without asking again.`
-    : "";
-  if (sid) {
-    const said = option ? `${option}.${note ? ` ${note}` : ""}` : `They answered in their own words instead of picking an option: ${note}`;
-    await here.post(`/api/session/${sid}/prompt`, {
-      text: `${d?.question} ${said}${go} (decided on ${a.title}, #/a/${a.id})`, decided: true, said: option ? said : note,
-    }).catch(() => toast("Decision saved; the agent will see it next time it looks."));
-  }
-  return a;
-}
+/** Record a decision; the server hands it to the agent's conversation, so the work goes on from there. `version` is
+ *  the version on screen: if the page changed since, the server refuses (409) instead of deciding the new one blind. */
+const decideArtifact = (id: string, option: string, note: string, sid: string | null, version?: number) =>
+  api.post<Artifact>(`/api/artifacts/${encodeURIComponent(id)}/decide`,
+    { option, note, ...(sid ? { session: sid } : {}), ...(version ? { version } : {}) });
 
 /** The page changed after it was opened: the decision was refused, and the page now shows the latest version. */
 const isStale = (e: unknown) => e instanceof ApiError && e.status === 409;

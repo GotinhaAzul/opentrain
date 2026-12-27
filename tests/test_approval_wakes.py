@@ -96,3 +96,45 @@ def test_a_chat_held_by_stop_goes_on_when_they_approve(live):
     c.post(f"/api/session/{sid}/plan/approve", {})
     assert len(_told(c, sid)) == 1 and engine.requests
     assert not (project.session(sid)["metadata"]).get("auto_held")
+
+
+# ------------------------------------------------------------------ a decision on a page
+
+
+def _page(project, sid, **decision):
+    from opentrain.app import artifacts
+
+    d = {"question": "Ship v2?", "options": ["Ship it", "Keep v1"], **decision}
+    return artifacts.save(project.state, kind="release", title="Release", session_id=sid, decision=d,
+                          blocks=[{"type": "text", "text": "v2 beats v1"}])
+
+
+def _said(c, sid):
+    return [(m["parts"][0]["text"], m["said"]) for m in _messages(c, sid) if m["role"] == "user" and "said" in m]
+
+
+def test_a_decision_on_a_page_reaches_the_agent_with_the_decision_itself(live):
+    c, sid, project, engine = _chat(live, "page1", [["a"], ["b"], ["c"]])
+    a = _page(project, sid, approves={"needs": ["spend"], "cost_usd": 0.65})
+    c.post(f"/api/artifacts/{a['id']}/decide", {"option": "Ship it", "note": "tonight", "version": 1})
+    assert _said(c, sid) == [(f"Ship v2? Ship it. tonight This approves the whole plan (spend, up to about $0.65): do all of "
+                              f"it now without asking again. (decided on Release, #/a/{a['id']})", "Ship it. tonight")]
+    with pytest.raises(ClientError):  # the same click again: already decided, so nothing is sent twice
+        c.post(f"/api/artifacts/{a['id']}/decide", {"option": "Ship it", "note": "tonight", "version": 1})
+    b = _page(project, sid)
+    c.post(f"/api/artifacts/{b['id']}/decide", {"option": "", "note": "test it on tickets first"})
+    got = _said(c, sid)
+    assert len(got) == 2 and got[1][1] == "test it on tickets first"
+    assert "They answered in their own words instead of picking an option: test it" in got[1][0]
+
+
+def test_a_decision_goes_to_the_chat_it_was_made_in_and_a_page_with_no_chat_is_only_decided(live):
+    c, sid, project, _ = _chat(live, "page2")
+    other = c.post("/api/session", {"model": "scripted/page2"})["id"]
+    a = _page(project, sid)
+    c.post(f"/api/artifacts/{a['id']}/decide", {"option": "Keep v1", "session": other})
+    assert not _said(c, sid) and [s for _, s in _said(c, other)] == ["Keep v1."]
+    b = _page(project, None)
+    assert c.post(f"/api/artifacts/{b['id']}/decide", {"option": "Keep v1"})["decision"]["chosen"] == "Keep v1"
+    gone = _page(project, "ses_deleted")
+    assert c.post(f"/api/artifacts/{gone['id']}/decide", {"option": "Keep v1"})["decision"]["chosen"] == "Keep v1"

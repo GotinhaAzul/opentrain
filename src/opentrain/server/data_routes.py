@@ -401,6 +401,8 @@ async def artifact_html(request: web.Request):
 
 @routes.post("/api/artifacts/{id}/decide")
 async def decide_artifact(request: web.Request):
+    """The person's decision on a page, what it approves, and the message that hands it to the agent: one action.
+    ``session``: the chat it was made in (without one, the page's own)."""
     from opentrain.app import artifacts
 
     approver_only(request)  # a page's go-ahead can approve a whole plan's spend: the person's alone
@@ -422,6 +424,10 @@ async def decide_artifact(request: web.Request):
         from opentrain.kernel.proposals import PLAN_GRANT_SECONDS
 
         props.grant(a["session_id"], ap["needs"], ap["cost_usd"], source=a["id"], seconds=PLAN_GRANT_SECONDS)
+    sid = b.get("session") or a.get("session_id")
+    if sid and p.store.get("session", str(sid)):  # a page can outlive its chat
+        text, said = artifacts.decided_words(a)
+        p.services["runner"].prompt(str(sid), text, said=said)
     return ok(a)
 
 
