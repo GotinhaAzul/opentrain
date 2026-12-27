@@ -411,9 +411,14 @@ async def decide_artifact(request: web.Request):
     v = b.get("version")
     if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
         raise ApiError(400, "version is the page version the decision was made on (an integer)")
+    sid = str(b.get("session") or (artifacts.latest(p.state, request.match_info["id"]) or {}).get("session_id") or "")
+    if sid and p.store.get("session", sid):  # a page can outlive its chat
+        await p.services["runner"].make_way(sid, None)  # a Stop under way ends first
+    else:
+        sid = ""
     try:  # with the version on screen: a page that changed since is never decided blind
         a = await asyncio.to_thread(artifacts.decide, p.state, request.match_info["id"], str(b.get("option") or ""),
-                                    str(b.get("note") or ""), version=v)
+                                    str(b.get("note") or ""), version=v, told=sid)
     except artifacts.StaleVersion as exc:
         raise ApiError(409, str(exc), "stale_version") from None
     except artifacts.ArtifactError as exc:
@@ -424,10 +429,9 @@ async def decide_artifact(request: web.Request):
         from opentrain.kernel.proposals import PLAN_GRANT_SECONDS
 
         props.grant(a["session_id"], ap["needs"], ap["cost_usd"], source=a["id"], seconds=PLAN_GRANT_SECONDS)
-    sid = b.get("session") or a.get("session_id")
-    if sid and p.store.get("session", str(sid)):  # a page can outlive its chat
+    if sid:
         text, said = artifacts.decided_words(a)
-        p.services["runner"].prompt(str(sid), text, said=said)
+        p.services["runner"].prompt(sid, text, said=said)
     return ok(a)
 
 

@@ -110,7 +110,16 @@ async def prompt(request: web.Request):
     if not text:
         raise ApiError(400, "text is required")
     sid = request.match_info["sid"]
-    if not b.get("decided"):  # typed in the chat: it answers any decision this chat's pages are waiting on
+    if b.get("decided"):  # an app page opened before an update hands over by itself what the server now does
+        from opentrain.app import artifacts
+        from opentrain.kernel.plan import tell_approval
+
+        if "approved" in b:  # its approval of the plan
+            tell_approval(project_of(request), sid)
+            return ok({"told": True}, 202)
+        if artifacts.last_decision(project_of(request).state).get("told"):
+            return ok({"told": True}, 202)
+    else:  # typed in the chat: it answers any decision this chat's pages are waiting on
         from opentrain.app import artifacts
 
         closed = artifacts.answer_in_words(project_of(request).state, sid, text)
@@ -618,8 +627,8 @@ async def plan_get(request: web.Request):
 async def plan_approve(request: web.Request):
     """The person's one go-ahead for the chat's plan, minus any steps they dropped (``skip``), and the message that
     sets the agent to work on it: one action, so an approval never waits for a second request. ``revision``: the plan
-    on their screen. An approval that says nothing new (``plan.approve``) sends no second message."""
-    from opentrain.kernel.plan import PlanError, approve, show
+    on their screen. An approval the agent was told of sends no second message (``plan.tell_approval``)."""
+    from opentrain.kernel.plan import PlanError, approve, tell_approval
 
     approver_only(request)
     b = await body_of(request)
@@ -628,17 +637,12 @@ async def plan_approve(request: web.Request):
     revision = b.get("revision")
     if revision is not None and (isinstance(revision, bool) or not isinstance(revision, int)):
         raise ApiError(400, "revision is the plan revision on screen (an integer)")
-    runner = _runner(request)
-    await runner.make_way(sid, None)  # a Stop under way ends first; nothing is awaited from here on
-    before = (show(p, sid) or {}).get("approved_at")
+    await _runner(request).make_way(sid, None)  # a Stop under way ends first; nothing is awaited from here on
     try:
         out = approve(p, sid, [str(x) for x in b.get("skip") or []], revision=revision)
     except PlanError as exc:
         raise ApiError(409, str(exc)) from None
-    if out["approved_at"] != before:
-        dropped = "; ".join(s["label"] for s in out["steps"] if s.get("skipped")) or "none"
-        runner.prompt(sid, f"Plan approved. Dropped: {dropped}. Run the approved steps.", said="",
-                      approved=[s["label"] for s in out["steps"] if not s.get("skipped")])
+    tell_approval(p, sid)
     return ok(out)
 
 

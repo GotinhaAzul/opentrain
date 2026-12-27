@@ -615,6 +615,20 @@ def approve(project: Any, sid: str, skip: list[str] | None = None, by: str = "pe
     return show(project, sid)
 
 
+def tell_approval(project: Any, sid: str) -> None:
+    """Set the agent to work on the plan the person approved with its button, once for each approval: which one it was
+    told of is on the plan (``told``), so a request sent again, or an app page opened before an update that still sends
+    its own message, wakes nobody twice, and an approval saved just before a crash still reaches the agent."""
+    rec = _record(project, sid) or {}
+    if not rec.get("approved") or rec.get("approved_by") != "person" or rec.get("told") == rec["approved_at"]:
+        return
+    steps = show(project, sid)["steps"]
+    dropped = "; ".join(s["label"] for s in steps if s.get("skipped")) or "none"
+    project.services["runner"].prompt(sid, f"Plan approved. Dropped: {dropped}. Run the approved steps.", said="",
+                                      approved=[s["label"] for s in steps if not s.get("skipped")])
+    project.store.update("plan", rec["id"], {"told": rec["approved_at"]})
+
+
 def by_person(rec: dict[str, Any]) -> bool:
     """The person approved the plan themselves: its button or their words, not autonomous mode or --yes."""
     return str(rec.get("approved_by") or "person").startswith("person")

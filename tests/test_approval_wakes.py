@@ -5,6 +5,9 @@ lost, and nothing happened in the chat for 70 minutes."""
 
 from __future__ import annotations
 
+import time
+import types
+
 import pytest
 
 from opentrain.app.client import ClientError
@@ -138,3 +141,53 @@ def test_a_decision_goes_to_the_chat_it_was_made_in_and_a_page_with_no_chat_is_o
     assert c.post(f"/api/artifacts/{b['id']}/decide", {"option": "Keep v1"})["decision"]["chosen"] == "Keep v1"
     gone = _page(project, "ses_deleted")
     assert c.post(f"/api/artifacts/{gone['id']}/decide", {"option": "Keep v1"})["decision"]["chosen"] == "Keep v1"
+
+
+# ------------------------------------------------------------------ an app page opened before the update
+
+
+def _old_plan_page(c, sid, skip=()):
+    """What the page sent for an approval before the server handed it over: two requests."""
+    p = c.post(f"/api/session/{sid}/plan/approve", {"skip": list(skip)})
+    return lambda: c.post(f"/api/session/{sid}/prompt", {
+        "text": "Plan approved. Dropped: none. Run the approved steps.", "decided": True, "said": "",
+        "approved": [s["label"] for s in p["steps"] if not s.get("skipped")]})
+
+
+def test_a_page_opened_before_the_update_wakes_the_agent_once(live):
+    c, sid, project, _ = _chat(live, "old1", [["a"], ["b"], ["c"]])
+    one, two = _old_plan_page(c, sid), _old_plan_page(c, sid)  # two such tabs
+    plan.set_plan(project, sid, "own-model", STEPS)  # the agent, already at work, sets the plan again in between
+    one()
+    two()
+    assert len(_told(c, sid)) == 1 and not plan.show(project, sid)["approved"]
+
+
+def test_an_approval_saved_without_its_message_reaches_the_agent_when_it_is_sent_again(live):
+    """The old server took the approval, or this one stopped, before the message was sent."""
+    c, sid, project, _ = _chat(live, "old2")
+    second = _old_plan_page(types.SimpleNamespace(post=lambda url, b: plan.approve(project, sid)
+                            if url.endswith("approve") else c.post(url, b)), sid)
+    assert not _told(c, sid)
+    second()
+    c.post(f"/api/session/{sid}/plan/approve", {})
+    told = _told(c, sid)
+    assert len(told) == 1 and told[0]["approved"] == ["Train the reader", "Score it"]
+
+
+def test_a_decision_from_a_page_opened_before_the_update_is_told_once_and_never_lost(live):
+    c, sid, project, _ = _chat(live, "old3", [["a"], ["b"], ["c"]])
+    other = c.post("/api/session", {"model": "scripted/old3"})["id"]
+
+    def old_page(a, chat):
+        c.post(f"/api/artifacts/{a['id']}/decide", {"option": "Keep v1", "note": "", "version": 1})
+        c.post(f"/api/session/{chat}/prompt", {"text": f"Ship v2? Keep v1. (decided on Release, #/a/{a['id']})",
+                                               "decided": True, "said": "Keep v1."})
+
+    old_page(_page(project, sid), sid)
+    assert len(_said(c, sid)) == 1
+    old_page(_page(project, sid), other)  # opened beside another chat: the page's own chat is told
+    assert len(_said(c, sid)) == 2 and not _said(c, other)
+    time.sleep(1.1)  # decisions are dated to the second
+    old_page(_page(project, None), other)  # nobody was told of this one: the page's own message is the only one
+    assert len(_said(c, sid)) == 2 and len(_said(c, other)) == 1
