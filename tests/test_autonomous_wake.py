@@ -91,14 +91,14 @@ def test_with_a_limit_it_keeps_waking_while_another_job_is_affordable_and_hands_
 
 def test_a_flat_last_step_is_shown_with_its_interval_and_never_ends_the_run(live, monkeypatch):
     _room(monkeypatch)
-    flat = {"gain": 0.004, "beyond": False, "interval": (-0.02, 0.03), "level": 0.9, "dataset": "qa",
+    flat = {"gain": 0.004, "higher": True, "beyond": False, "interval": (-0.02, 0.03), "level": 0.9, "dataset": "qa",
             "eval": "eval_2", "against": "eval_1"}
     monkeypatch.setattr(autonomy, "last_gain", lambda project, sid: flat)
     c, s, p = _done_plan(live, "w5", [["Trained."]] * 4)
     _run(c, s["id"], "go")
     said = _synthetic(c, s["id"])
-    assert said and ("no spend limit; newest trained version eval_2 against the best earlier eval_1 on qa (same "
-                     "rows, grader and settings): +0.004 in the metric's better direction (90% interval -0.020 to "
+    assert said and ("no spend limit; newest trained version eval_2 against eval_1, the highest earlier mean on qa "
+                     "(same rows, grader and settings): +0.004 in the metric's better direction (90% interval -0.020 to "
                      "+0.030)") in said[0]
     # what is untried stays in front of the agent: one flat step says nothing about a different idea
     assert f"Delivery step open: {_ship(p, s['id'])['id']}" in said[0] and "Untried or open:" in said[0] and "w2 Try data: b" in said[0]
@@ -298,7 +298,7 @@ def _ev(eid, target, scores, t, **kw):
 
 
 def test_last_gain_compares_a_trained_version_like_with_like(monkeypatch):
-    """Never the base or a teacher as the new side; the best earlier of another model on the same rows, grader
+    """Never the base or a teacher as the new side; the leading earlier mean of another model on the same rows, grader
     and settings; direction from the record."""
     base = _ev("e_base", "org/base", [0] * 14 + [1] * 6, 1)
     teacher = _ev("e_teacher", "frontier/teacher", [1] * 18 + [0] * 2, 2)
@@ -322,7 +322,7 @@ def test_last_gain_on_a_lower_is_better_metric_counts_a_drop_as_the_gain(monkeyp
     v2 = _ev("e_v2", "v2", [0.3] * 10, 2, metric="wer", higher_is_better=False)
     monkeypatch.setattr(autonomy, "_chat_evals", lambda p, s: [v2, base])
     g = autonomy.last_gain(None, "s")
-    assert g["against"] == "e_base" and g["gain"] == pytest.approx(0.5) and g["beyond"]
+    assert g["against"] == "e_base" and g["gain"] == pytest.approx(0.5) and g["beyond"] and not g["higher"]
 
 
 def test_a_target_over_the_base_is_read_against_the_base_on_the_same_final_and_metric(live, monkeypatch):

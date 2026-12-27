@@ -140,8 +140,9 @@ def room_text(r: dict[str, Any], gain: dict[str, Any] | None = None) -> str:
         out = f"{spent}, no spend limit"
     if gain:
         lo, hi = gain["interval"]
-        out += (f"; newest trained version {gain.get('model') or gain['eval']} against the best earlier "
-                f"{gain.get('against_model') or gain['against']} on {gain['dataset']} (same rows, grader and "
+        out += (f"; newest trained version {gain.get('model') or gain['eval']} against "
+                f"{gain.get('against_model') or gain['against']}, the {'highest' if gain['higher'] else 'lowest'} "
+                f"earlier mean on {gain['dataset']} (same rows, grader and "
                 f"settings): {gain['gain']:+.3f} in the metric's better direction ({gain['level']:.0%} interval "
                 f"{lo:+.3f} to {hi:+.3f})")
     return out
@@ -193,9 +194,9 @@ def _alike(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def last_gain(project: Any, sid: str) -> dict[str, Any] | None:
-    """Information for the wake-up, never a cut: the newest eval of a trained version against the best earlier
-    eval of another model that measured the same thing (``_alike``), paired on the rows both graded, with its
-    interval. ``gain`` is the improvement in the metric's own direction (``kernel.metric``: for a lower-is-better
+    """Information for the wake-up, never a cut: the newest eval of a trained version against the earlier
+    eval of another model with the leading mean that measured the same thing (``_alike``), paired on the rows both
+    graded, with its interval. ``higher``: a higher score is better. ``gain`` is the improvement in the metric's own direction (``kernel.metric``: for a lower-is-better
     metric a drop is a gain). The base model or a teacher is never the new side. None when nothing compares."""
     try:
         from opentrain.kernel import metric
@@ -219,8 +220,8 @@ def last_gain(project: Any, sid: str) -> dict[str, Any] | None:
         return None
     if t is None:
         return None
-    return {"gain": t["gain"], "beyond": bool(t["better"]), "interval": t["interval"], "level": t["level"],
-            "dataset": new["dataset"], "eval": new["id"], "against": old["id"], "model": new.get("target"),
+    return {"gain": t["gain"], "higher": higher, "beyond": bool(t["better"]), "interval": t["interval"],
+            "level": t["level"], "dataset": new["dataset"], "eval": new["id"], "against": old["id"], "model": new.get("target"),
             "against_model": old.get("target")}
 
 
