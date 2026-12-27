@@ -288,6 +288,8 @@ class _Climb:
             time.sleep(POLL)
         if j["state"] != "succeeded":
             raise RuntimeError(f"job {jid} {j['state']}: {(j.get('error') or '')[:300]}")
+        if said := (j.get("result") or {}).get("log_ends_in"):  # nobody looks at its output before the climb would use it
+            raise RuntimeError(f"job {jid} exited 0, but its log ends in an error: {said[:300]}")
         return j
 
     def rung(self, rung: str) -> dict[str, Any]:

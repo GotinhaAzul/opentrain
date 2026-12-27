@@ -355,6 +355,27 @@ def test_a_custom_design_is_a_rung_run_as_its_own_command_and_scored_on_the_dev_
     assert ladder.project.store.get("job", jid)["designed"] == "custom"
 
 
+def test_a_custom_rung_whose_log_ends_in_an_error_registers_no_version(ladder, monkeypatch):
+    """Its script lost its training to an error and exited 0: the folder it names may hold an earlier run's weights, and
+    no agent looks before the climb would score and pick them."""
+    from opentrain.kernel.tools import train as T
+
+    monkeypatch.setattr(complete_mod, "_provider", _provider("Be brief."))
+    _file_design(ladder)
+    registered = []
+    monkeypatch.setattr(T, "version_register", lambda ctx, source, **kw: registered.append(source))
+    ladder.plan("ladder", 2.0)
+    script = ("printf 'Traceback (most recent call last):\\n  File \"train.py\", line 9, in <module>\\n"
+              "RuntimeError: CUDA error: device-side assert triggered\\n'")
+    res, jid = _climb(ladder, rungs=["custom"], why="the design",
+                      settings={"custom": {"command": script, "weights": "me/lora"}})
+    rung = next(r for r in res["rungs"] if r["rung"] == "custom")
+    cmd = next(j for j in ladder.project.store.find("job") if j.get("kind") == "command")
+    assert cmd["state"] == "succeeded" and cmd["under"] == jid
+    assert not registered and not rung.get("version") and res["winner"] is None
+    assert "CUDA error: device-side assert triggered" in rung["decision"] and rung["decision"].startswith("failed")
+
+
 def test_the_custom_rung_trains_on_decontaminated_rows_and_declares_them_to_the_gate(ladder, monkeypatch, tmp_path):
     """The custom rung's rows go through the held-out overlap check a built-in rung's data recipe runs: a near copy
     of a held-out row is dropped before the script runs, the table says how many went, and the file it read is
