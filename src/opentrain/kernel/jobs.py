@@ -1038,7 +1038,7 @@ class Jobs:
         # that it ended is the news; every other part is a help, and one that cannot be written is left out
         lines = [f"Job {job_id} ({j.get('kind')}: {j.get('title')}) {j['state']}."]
         for part in (self._error_lines, self._measured_lines, lambda _: [summary] if summary else [],
-                     self._left_lines, self._weights_lines, self._spent_lines, self._cost_lines, self._graph_lines):
+                     self.left_lines, self._weights_lines, self._spent_lines, self._cost_lines, self._graph_lines):
             try:
                 lines += part(j)
             except Exception:  # noqa: BLE001
@@ -1086,7 +1086,7 @@ class Jobs:
                 f"{measured['ungraded']} ungraded. Only graded attempts say how the model did, not the job's state."]
 
     @staticmethod
-    def _left_lines(j: dict[str, Any]) -> list[str]:
+    def left_lines(j: dict[str, Any]) -> list[str]:
         """What a job that did not succeed wrote and left on its volume, where its error does not say it already (a
         cancel, a timeout)."""
         if j["state"] == "succeeded":

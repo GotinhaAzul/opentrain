@@ -8,6 +8,7 @@ app as stopped 0.7 to 14.1 s after OpenTrain had recorded the job's end, so a co
 
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
 import threading
@@ -181,3 +182,20 @@ def test_none_not_looked_and_looked_too_early_are_three_answers_and_none_holds_t
     job, news = _ended(env, jid)
     assert modal.stopped_at - asked < 2 and time.time() - asked < 8  # stopped first, then read, then ended
     assert job["wrote"]["files"] == files and says in news, news
+
+
+def test_the_report_of_a_timed_run_names_what_the_job_it_cut_off_had_saved(env, monkeypatch):
+    """The time limit cancels quietly, so the report turn is the only place its agent can learn of the model."""
+    from opentrain.kernel.loop import Runner
+
+    modal = FakeModal({"opentrain_starts.json": b"[1.0]"}, late=SAVED, stopping=1.0)
+    _use(monkeypatch, modal)
+    jid = _launch(env, monkeypatch, False)
+    env.project.store.update("session", env.sid, {"metadata": {
+        "autonomous": True, "auto_minutes": 60, "auto_until": time.time() - 1}})
+    runner, asked = Runner(env.project), []
+    monkeypatch.setattr(runner, "prompt", lambda sid, text, **kw: asked.append(text))
+    asyncio.run(runner.cutoff(env.sid))
+    (report,) = asked
+    assert jid in report and "Qwen3.5-4B-bandr/model.safetensors" in report, report
+    assert env.jobs.get(jid)["state"] == "cancelled" and not env.told  # still not told by itself: no turn is started

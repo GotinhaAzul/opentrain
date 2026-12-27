@@ -813,12 +813,15 @@ class Runner:
         children = [c["id"] for c in self.store.find("session", parent_id=sid)]
         jobs = self.project.services.get("jobs")
         stopped: list[str] = []
+        ending: list[str] = []
         for s in [sid, *children]:
             for j in jobs.list(s, active=True) if jobs is not None else []:
                 try:
                     jobs.cancel(j["id"], by=by, keep=j.get("kind") == "train", quiet=True)
                     if j.get("kind") != "subagent":
                         stopped.append(str(j.get("title") or j.get("kind") or j["id"]))
+                        if j["id"] in jobs.contexts:  # it runs here (a trainer's run says its own end later)
+                            ending.append(j["id"])
                 except Exception:  # noqa: BLE001 - one job that cannot be stopped does not keep the rest running
                     log.exception("could not cancel job %s", j.get("id"))
         for child in children:
@@ -843,6 +846,7 @@ class Runner:
         if held:
             self._tell(sid, autonomy.ENDED_HELD.format(why=why, stopped=said))
             return {"stopped_jobs": stopped}
+        left = await self._left_by(jobs, ending)  # first: the deliverable and the cost below are read from those ends
         cost = float(self.project.session(sid).get("cost") or 0)
         try:
             differs = autonomy.differs_line(self.project, sid)
@@ -867,9 +871,28 @@ class Runner:
             pass
         self.prompt(sid, autonomy.REPORT.format(why=why, stopped=said, spent=f"${cost:,.2f} in this chat",
                                                 targets=autonomy.targets(self.project, sid),
-                                                scores=autonomy.scores(self.project, sid)) + differs,
+                                                scores=autonomy.scores(self.project, sid)) + differs + left,
                     delivery="queue", synthetic=True, hidden=True)
         return {"stopped_jobs": stopped}
+
+    SETTLE_SECONDS = 45.0  # how long a run's report waits for the ends of the jobs it stopped (each reads its volume)
+
+    async def _left_by(self, jobs: Any, ids: list[str]) -> str:
+        """What the jobs a cutoff stopped had saved, for the report: they end quietly, so nothing else tells the agent.
+        Waits for their ends to be recorded, so the deliverable lists what they wrote."""
+        from opentrain.kernel.jobs import TERMINAL
+
+        until = _now() + self.SETTLE_SECONDS
+        while _now() < until and any(jobs.get(i)["state"] not in TERMINAL for i in ids):
+            await asyncio.sleep(0.2)
+        said = []
+        for i in ids:
+            j = jobs.get(i)
+            if j["state"] not in TERMINAL:
+                said.append(f"{j.get('title')} ({i}): its stop is not confirmed yet, so what it saved is not known.")
+            elif lines := jobs.left_lines(j):
+                said.append(f"{j.get('title')} ({i}): {' '.join(lines)}")
+        return "\nWhat the stopped jobs left, from the record:\n" + "\n".join(said) if said else ""
 
     def _timed_continue(self, sid: str) -> None:
         """A timed autonomous run whose turn ended at the step limit with time left goes on in a new turn."""
