@@ -909,7 +909,7 @@ class Runner:
         except (OSError, ValueError, KeyError):
             return "not known: the spend record could not be read"
         tokens = float(self.project.session(sid).get("cost") or 0)
-        return (f"{text}. That is all GPU and API work of this chat; its chat model's own tokens "
+        return (f"{text}. That is what the spend record has for this chat; its chat model's own tokens "
                 + (f"cost ${tokens:,.2f} on top" if tokens else "are not in it"))
 
     def _timed_continue(self, sid: str) -> None:
