@@ -6,6 +6,7 @@ import { dur, Icon, Markdown, money, OpenTrainMark } from "../ui";
 import { ArtifactInline, artifactIdOf } from "./Artifacts";
 import { splitCites } from "./Cite";
 import { attachmentUrl, AutoMark, FileGlyph, short } from "./Composer";
+import { isResearch, ResearchCard } from "./Research";
 
 // The conversation as it reads: messages, the steps the agent took (folded once done), its jobs.
 
@@ -290,6 +291,7 @@ function JobToolDetails({ tool, part }: { tool: NonNullable<Part["tool"]>; part?
 /** A job as a card in the conversation: what it is in plain words, where it is (a phase track for model jobs,
  *  live counts for local ones), what it has cost, and the newest line it wrote. The raw log is one click away. */
 export function JobCard({ job }: { job: Job }) {
+  if (isResearch(job)) return <ResearchCard job={job} />;
   return ["sample", "eval"].includes(job.kind) ? <ExperimentCard job={job} compact /> : <ActivityCard job={job} compact />;
 }
 

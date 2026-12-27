@@ -6,6 +6,21 @@ says so here.
 
 ## [Unreleased]
 
+### OpenTrain's research comes first, and the chat shows it is still running
+- Until `recipe design` files a recipe, a plan that trains and every job that trains (paid, or free on this machine
+  with a method) are held, with how far the research is and what to do. Scoring the base, sampling it and serving
+  are not held. Only the person's own words go without it: `recipe skip` with their quote (checked against their
+  messages) lifts the hold and stops a design that runs. An outside agent's chat (`opentrain bridge`) is never held.
+- While the team reads, the main agent does not read papers and pages itself or write its own research page in Live;
+  it is told to say the research is running, give no recommendation of its own and end its turn. The filed recipe is
+  reported as OpenTrain's recommendation, never beside the agent's own reading.
+- The lead's follow-up rounds run before the recipe is designed, so it is built from every round (before, follow-ups
+  ran after training could start on the first round's recipe).
+- The design job records its phase, each question, what each researcher last did and how many reads it made. The
+  chat shows a running research card (time, questions answered, Stop) instead of a finished step, the message box
+  says "Waiting for OpenTrain's research" while the agent waits, and Live lists the questions as they are answered.
+- A design cut by a restart tells the chat to start it again, since plans and training still wait for a recipe.
+
 ### The agent sees what its jobs print, save and report while it can still act on it
 - A Modal job's log is followed for as long as the job runs. Before, it was read once, seconds after the start, so
   metrics, progress and errors of a long job never showed until it ended. A stream that drops is opened again, no line

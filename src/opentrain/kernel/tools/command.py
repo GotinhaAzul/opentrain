@@ -573,6 +573,10 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
     remote_ckpt = f"{output_dir} on the {mj.VOLUME} Modal volume" if managed else None
     paid = bool((cost_usd or 0) > 0 or (usd_per_hour or 0) > 0 or cost_command)
     step = _plan_step(ctx, "command", command=command, cwd=cwd) if paid else _named_free(ctx)
+    if not paid and (method or _trains(ctx, step)):  # free training (a local run) waits for the research too
+        from opentrain.kernel.tools.train import research_first
+
+        research_first(ctx, "a training run" + (f" ({method})" if method else ""))
     ledger, rid = _record(ctx, cost_usd, title)
 
     def run(job: JobContext) -> Any:
@@ -855,6 +859,20 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
     if paid and (builtin := builtin_note(ctx)):
         started.output += " " + builtin
     return started
+
+
+def _trains(ctx: ToolContext, step: str | None) -> bool:
+    """The plan step a free script was named for trains (``review.trains``: its kind, method or what it implements)."""
+    if not step:
+        return False
+    from opentrain.kernel import review
+    from opentrain.kernel.plan import show
+
+    try:
+        s = next((s for s in (show(ctx.project, ctx.session_id) or {}).get("steps") or [] if s.get("id") == step), None)
+    except Exception:  # noqa: BLE001 - a plan that cannot be read names no training step
+        return False
+    return bool(s) and review.trains(s)
 
 
 def _named_free(ctx: ToolContext) -> str | None:

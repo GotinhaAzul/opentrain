@@ -57,17 +57,133 @@ def need_model(ctx: ToolContext) -> Any:
 
 def recipe_state(ctx: ToolContext) -> str | None:
     """None when the chat has a filed recipe; else that none is filed yet, and whether `recipe design` is running
-    for it (its job id). A fact for results that plan or build, never a refusal."""
+    for it (its job id). A fact beside a plan that needs no recipe (one that only measures)."""
     sid = getattr(ctx, "session_id", None)
     if not sid or has_recipe(ctx.project, sid):
         return None
-    from opentrain.kernel.jobs import TERMINAL
-    from opentrain.kernel.plan import root_session
-
-    jobs = ctx.project.store.find("job", session_id=root_session(ctx.project, sid))
-    running = next((j for j in jobs if j.get("recipe_design") and j.get("state") not in TERMINAL), None)
+    running = design_running(ctx.project, sid)
     return ("no recipe is filed for this chat yet; "
             + (f"`recipe design` is running as job {running['id']}" if running else "no `recipe design` is running"))
+
+
+# ------------------------------------------------------------------ research first
+#
+# A chat's plan and its training come from OpenTrain's research, not from the agent's own reading: a run planned
+# from one search and a paper it never opened (a pretraining plan, 2026-12-24) trained what nobody researched, and a
+# recommendation written while the research ran (2026-12-27) went to the person before the research had read a
+# page. Until `recipe design` files a recipe, a plan that trains and every job that trains are held, and the agent is
+# told to wait for it. Only the person's own words go without it (``recipe_skip``).
+
+NEEDS_NO_RECIPE = ("eval", "sample_base", "serve")
+"""Plan steps that use a model as it is (score it, see it try the tasks, serve it): they run before any research.
+Every other step trains, makes training data or runs a script for the run, and waits for the recipe."""
+
+RESEARCH_TAKES = "often 10 to 40 minutes"
+
+
+def design_jobs(project: Any, sid: str) -> list[dict[str, Any]]:
+    """The chat's `recipe design` jobs (a subagent counts as its chat), newest first."""
+    from opentrain.kernel.plan import root_session
+
+    try:
+        chat = root_session(project, sid)
+    except KeyError:
+        return []
+    found = [j for j in project.store.find("job", session_id=chat) if j.get("recipe_design")]
+    return sorted(found, key=lambda j: float((j.get("time") or {}).get("created") or 0), reverse=True)
+
+
+def design_running(project: Any, sid: str) -> dict[str, Any] | None:
+    from opentrain.kernel.jobs import TERMINAL
+
+    return next((j for j in design_jobs(project, sid) if j.get("state") not in TERMINAL), None)
+
+
+def research_skipped(project: Any, sid: str) -> dict[str, Any] | None:
+    """Why the chat goes without research: the person's words (``recipe_skip``), or that it is an outside agent's
+    chat (`opentrain bridge`): OpenTrain never sees that person's messages, so it cannot hold their work for an
+    answer only they could give."""
+    from opentrain.kernel.plan import root_session
+
+    try:
+        meta = (project.session(root_session(project, sid)) or {}).get("metadata") or {}
+    except KeyError:
+        return None
+    if meta.get("outside"):
+        return {"outside": True}
+    return meta.get("research_skipped") or None
+
+
+def _researching(j: dict[str, Any]) -> str:
+    """How far a running design is, in a few words: its phase, the questions answered, minutes so far."""
+    r = j.get("research") or {}
+    qs = r.get("questions") or []
+    done = sum(1 for q in qs if q.get("state") in ("done", "failed"))
+    began = float((j.get("time") or {}).get("started") or time.time())
+    parts = [r.get("said") or "researching", *([f"{done} of {len(qs)} questions answered"] if qs else []),
+             f"{max(0, time.time() - began) / 60:.0f} min so far"]
+    return ", ".join(parts)
+
+
+WAIT = ("Tell the person the research is running and what it is looking at, give no recommendation of your own "
+        "(a method, a model, data or a plan: that is the recipe's), and end your turn: the recipe wakes you when it is "
+        "filed. Only the person can say to go without it (`recipe skip` with their words).")
+
+
+def research_hold(project: Any, sid: str | None, doing: str) -> str | None:
+    """Why ``doing`` (a plan that trains, a job that trains) waits for research in this chat, or None: a recipe is
+    filed, or the person said to go without one."""
+    if not sid or has_recipe(project, sid) or research_skipped(project, sid):
+        return None
+    jobs = design_jobs(project, sid)
+    if running := design_running(project, sid):
+        return (f"Held, nothing ran or was spent: {doing} waits for OpenTrain's research, which is running as job "
+                f"{running['id']} ({_researching(running)}; {RESEARCH_TAKES} in all). " + WAIT)
+    if jobs:  # the last design ended without a recipe
+        last = jobs[0]
+        how = (f"was stopped ({last.get('error')})" if last.get("state") == "cancelled"
+               else f"failed: {str(last.get('error') or '')[:200]}" if last.get("state") == "failed"
+               else "filed no recipe")
+        return (f"Held, nothing ran or was spent: {doing} waits for OpenTrain's research, and the last one (job "
+                f"{last['id']}) {how}. Start `recipe design` again with the goal and what you checked, or ask the "
+                "person whether to go without it (`recipe skip` with their words).")
+    return (f"Held, nothing ran or was spent: {doing} comes after OpenTrain's research. Start `recipe design` with "
+            "the goal and what you checked; it returns at once. " + WAIT)
+
+
+def research_first(ctx: ToolContext, doing: str) -> None:
+    """Refuse ``doing`` (to the agent) while the chat waits for its research (``research_hold``)."""
+    if why := research_hold(ctx.project, getattr(ctx, "session_id", None), doing):
+        raise ToolError(why)
+
+
+def plan_needs_recipe(steps: list[dict[str, Any]] | None) -> bool:
+    return any(isinstance(s, dict) and s.get("kind") not in NEEDS_NO_RECIPE and not s.get("skipped")
+               for s in steps or [])
+
+
+def recipe_skip(ctx: ToolContext, quote: str) -> Any:
+    """The person said to go without research: their words, checked against what they typed in this chat. A design
+    still running is stopped. Plans and training then run without a recipe, and say so."""
+    from opentrain.kernel.plan import root_session
+    from opentrain.kernel.tools.recipe_design import person_messages, quoted
+
+    sid = ctx.session_id
+    if has_recipe(ctx.project, sid):
+        return {"note": "A recipe is filed for this chat: there is no research to go without."}
+    chat = root_session(ctx.project, sid)
+    if not quote or not quoted(person_messages(ctx, chat), quote):
+        raise ToolError("quote is not the person's words in this chat, word for word: only they can say to go without "
+                        "OpenTrain's research. Ask them, or start `recipe design`")
+    if running := design_running(ctx.project, sid):
+        _jobs(ctx).cancel(running["id"], by="the person (go without research)", quiet=True)
+    from opentrain.kernel.store import lock_for
+
+    with lock_for(chat):
+        ctx.project.store.update("session", chat, {"metadata": {"research_skipped": {"quote": quote, "at": time.time()}}})
+    return {"skipped": True, "quote": quote,
+            "note": "Plans and training now run without a recipe, on the person's word. Say on the plan and in your "
+                    "reply that nothing was researched, and what you base each choice on."}
 
 
 def has_recipe(project: Any, session_id: str) -> bool:
@@ -115,6 +231,8 @@ def _plan_step(ctx: ToolContext, kind: str, smoke: bool = False, about: str | No
                        named=bool(ref) and prefer == ref)
     except PlanError as exc:
         raise ToolError(str(exc)) from None
+    if kind not in NEEDS_NO_RECIPE:  # a plan approved before its research (an older chat) waits for it too
+        research_first(ctx, f"this {kind} job")
     from opentrain.kernel import review
 
     try:  # never waits, and raises only to hold a training step back once
@@ -168,6 +286,8 @@ def plan_set(ctx: ToolContext, recipe: str, steps: list[dict[str, Any]], goal: s
     from opentrain.kernel.tools.data import plan_differs
 
     steps, built_in = built_in_steps(ctx, steps)
+    if plan_needs_recipe(steps):
+        research_first(ctx, "a plan that trains")
     try:
         differs = plan_differs(ctx, steps)
     except Exception as e:  # noqa: BLE001 - a record beside the plan: never a reason it cannot be set
@@ -2956,6 +3076,11 @@ def tools() -> list[Tool]:
           S({"data": {"type": "object", "description": "e.g. {name, why, sources, leave_out, aim, recipe}"},
              "training": {"type": "object", "description": "e.g. {name, why, method, base_model, settings}"}}),
           recipe_set, title=lambda a: "recipes", changes_state=True),
+        T("recipe_skip", "Go without OpenTrain's research, only when the person said so: `quote` is their words in "
+          "this chat, word for word. Until a recipe is filed, a plan that trains and every job that trains are held; "
+          "this lifts that hold (and stops a design that runs). Never on your own judgment.",
+          S({"quote": {"type": "string"}}, ["quote"]), recipe_skip, title=lambda a: "go without research",
+          changes_state=True),
         T("data_build", "Build the training set from verified passes and imported sessions. "
           "SFT can use imported sessions without mined tasks: task_ids=[] selects traces only. Per task, the shortest verified pass from each model that passed it "
           "(the teacher's, and a trained version's own from a sampling round), plus "

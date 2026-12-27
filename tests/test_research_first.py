@@ -1,7 +1,11 @@
-"""Research never holds the turn: `recipe design` runs in the background, and whether a recipe is filed is a
-fact the results state, never a refusal. The recipe agent sees the person's own files, and cites them before they are imported."""
+"""Research comes first: `recipe design` runs in the background, and until it files a recipe a plan that trains and
+every job that trains are held, and the agent is told to wait for it rather than answer from its own reading. Only the
+person's own words go without it. The recipe agent sees the person's own files, and cites them before they are
+imported."""
 
 import asyncio
+import time
+import types
 
 import pytest
 from test_recipe_design import RECIPE, _chat, _filing, _said
@@ -29,20 +33,168 @@ def test_a_model_set_before_any_recipe_trains_and_only_no_model_refuses(tmp_path
     assert need_model(ctx).base_model == "Qwen/Qwen3.5-4B"
 
 
-def test_a_plan_with_training_before_the_recipe_is_set_and_says_no_recipe_is_filed(tmp_path):
-    """A plan that trains before a recipe files is the agent's call: it is set, its training step runs through the
-    plan gate, and the result states that no recipe is filed (and no design is running)."""
-    from opentrain.kernel import plan
-    from opentrain.kernel.tools.train import _plan_step, plan_set
+STEPS = [{"kind": "eval", "label": "base"}, {"kind": "command", "label": "their train.py", "estimate_usd": 0.5},
+         {"kind": "train", "label": "SFT", "estimate_usd": 1.0}]
+
+
+def _design(ctx, state="running", **extra):
+    """A `recipe design` job of the chat, as `background` records one."""
+    return ctx.project.store.create("job", {"session_id": ctx.session_id, "kind": "subagent", "title": "recipe: x",
+                                            "state": state, "recipe_design": True,
+                                            "time": {"created": time.time(), "started": time.time() - 240}, **extra})
+
+
+def test_a_plan_that_trains_waits_for_the_research_and_one_that_only_measures_does_not(tmp_path):
+    """2026-12-24: a pretraining plan was set from one search and no paper opened, approved and run; the research
+    was started three days later. A plan that trains is now held until a recipe is filed, and says how to get one."""
+    from opentrain.kernel.tools.train import plan_set
 
     ctx = _chat(tmp_path, agent="train")
-    out = plan_set(ctx, "r", [{"kind": "eval", "label": "base"}, {"kind": "command", "label": "their train.py",
-                                                                    "estimate_usd": 0.5},
-                              {"kind": "train", "label": "SFT", "estimate_usd": 1.0}])
-    assert [s["kind"] for s in out["steps"]] == ["eval", "command", "train"]
+    with pytest.raises(ToolError, match="comes after OpenTrain's research. Start `recipe design`") as held:
+        plan_set(ctx, "r", STEPS)
+    assert "end your turn" in str(held.value) and "no recommendation of your own" in str(held.value)
+    assert "plan" not in (ctx.project.session(ctx.session_id).get("metadata") or {})
+    for kind in ("command", "teach", "ladder", "prompt", "rewrite", "sample_version"):  # each trains or builds for it
+        with pytest.raises(ToolError, match="research"):
+            plan_set(ctx, "r", [{"kind": kind, "label": kind, "estimate_usd": 1.0}])
+    out = plan_set(ctx, "r", [{"kind": "eval", "label": "score the base"}])  # it only measures
     assert out["recipe"] == "no recipe is filed for this chat yet; no `recipe design` is running"
+
+
+def test_while_research_runs_the_hold_says_how_far_it_is_and_to_wait(tmp_path):
+    from opentrain.kernel.tools.train import plan_set
+
+    ctx = _chat(tmp_path, agent="train")
+    job = _design(ctx, research={"said": "3 researchers are reading", "questions": [
+        {"id": "1.1", "state": "done"}, {"id": "1.2", "state": "working"}, {"id": "1.3", "state": "failed"}]})
+    with pytest.raises(ToolError) as held:
+        plan_set(ctx, "r", STEPS)
+    said = str(held.value)
+    assert f"running as job {job['id']}" in said and "3 researchers are reading, 2 of 3 questions answered" in said
+    assert "4 min so far" in said and "end your turn" in said and "`recipe skip`" in said
+
+
+@pytest.mark.parametrize("state,error,said", [("failed", "the server restarted during the job", "failed: the server restarted"),
+                                              ("cancelled", "cancelled by the person", "was stopped (cancelled by the person)"),
+                                              ("succeeded", None, "filed no recipe")])
+def test_a_design_that_ended_without_a_recipe_holds_and_says_what_happened(tmp_path, state, error, said):
+    from opentrain.kernel.tools.train import research_hold
+
+    ctx = _chat(tmp_path, agent="train")
+    job = _design(ctx, state=state, error=error)
+    why = research_hold(ctx.project, ctx.session_id, "a plan that trains")
+    assert f"(job {job['id']}) {said}" in why and "Start `recipe design` again" in why
+    assert "ask the person whether to go without it" in why
+
+
+def test_a_plan_approved_before_its_research_waits_at_its_training_step(tmp_path):
+    """A chat planned before this hold (its plan approved, no research): its training waits at the step, scoring
+    the base does not."""
+    from opentrain.kernel import plan
+    from opentrain.kernel.tools.train import _plan_step, plan_set, research_hold
+
+    ctx = _chat(tmp_path, agent="train")
+    skip = types.SimpleNamespace(project=ctx.project, session_id=ctx.session_id)
+    ctx.project.store.update("session", ctx.session_id, {"metadata": {"research_skipped": {"quote": "x"}}})
+    plan_set(ctx, "r", STEPS)  # set while research was not asked for
     plan.approve(ctx.project, ctx.session_id)
-    assert _plan_step(ctx, "train") == "s3"
+    ctx.project.store.update("session", ctx.session_id, {"metadata": {"research_skipped": None}})
+    assert research_hold(skip.project, skip.session_id, "x")
+    assert _plan_step(ctx, "eval") == "s1"
+    for kind in ("train", "command"):
+        with pytest.raises(ToolError, match=f"this {kind} job comes after OpenTrain's research"):
+            _plan_step(ctx, kind)
+
+
+def test_a_free_training_run_waits_for_the_research_and_a_helper_script_does_not(tmp_path):
+    """2026-12-24: Model A trained on the person's laptop for free, before any research: a free job with a training
+    method is held too. A helper script (no method, named for no training step) is not."""
+    from opentrain.kernel.tools.command import job_command
+
+    ctx = _chat(tmp_path, agent="train")
+    with pytest.raises(ToolError, match=r"a training run \(sft\) comes after OpenTrain's research"):
+        job_command(ctx, "Model A", command="python train.py", method="sft")
+    try:
+        job_command(ctx, "count rows", command="wc -l data.jsonl")
+    except Exception as exc:  # noqa: BLE001 - this test has no job runner; any other reason is fine
+        assert "research" not in str(exc), str(exc)
+
+
+def test_only_the_persons_words_go_without_the_research(tmp_path):
+    from opentrain.kernel.tools.train import plan_set, recipe_skip, research_hold
+
+    ctx = _chat(tmp_path, agent="train")
+    cancelled = []
+    ctx.project.services["jobs"] = types.SimpleNamespace(cancel=lambda jid, **k: cancelled.append((jid, k)))
+    job = _design(ctx)
+    _said(ctx, "the assistant can skip research", role="assistant")
+    with pytest.raises(ToolError, match="not the person's words"):
+        recipe_skip(ctx, "skip research")
+    _said(ctx, "no research needed, just train it on my data")
+    out = recipe_skip(ctx, "no research needed")
+    assert out["skipped"] and "nothing was researched" in out["note"]
+    assert cancelled == [(job["id"], {"by": "the person (go without research)", "quiet": True})]
+    assert research_hold(ctx.project, ctx.session_id, "x") is None
+    assert plan_set(ctx, "r", STEPS)["steps"]
+
+
+def test_an_outside_agents_chat_is_never_held(tmp_path):
+    """`opentrain bridge`: OpenTrain never sees that person's messages, so it cannot hold their work for an answer
+    only they could give."""
+    from opentrain.kernel.tools.train import research_hold
+
+    ctx = _chat(tmp_path, agent="outside")
+    ctx.project.store.update("session", ctx.session_id, {"metadata": {"outside": True}})
+    assert research_hold(ctx.project, ctx.session_id, "a plan that trains") is None
+
+
+def test_while_the_team_reads_the_main_agent_does_not_research_or_write_up_on_its_own(tmp_path, monkeypatch):
+    """2026-12-27: with the research running, the main agent read four papers itself, wrote "my own write-up" in
+    Live and recommended from it, a minute after the team started. Its own reads and Live pages now wait; the
+    team's reads, a page this machine serves and pages on data, scores and runs do not."""
+    from opentrain.kernel.tools import artifacts as A
+    from opentrain.kernel.tools import research as T
+
+    monkeypatch.setattr(T.R, "search", lambda *a, **k: {"results": []})
+    monkeypatch.setattr(T.R, "read", lambda *a, **k: {"title": "a paper"})
+    monkeypatch.setattr(T.R, "read_page", lambda url, **k: ("a page", "hf-raw-card"))
+    main = _chat(tmp_path, agent="train")
+    _design(main)
+    for read in (lambda: T.research_search(main, ["semantic ids"]), lambda: T.paper_read(main, "arxiv:2510.07784"),
+                 lambda: T.page_read(main, "https://arxiv.org/abs/2510.07784"),
+                 lambda: T.page_read(main, "https://huggingface.co/x/y/raw/main/config.json", local=True)):
+        with pytest.raises(ToolError, match="research team is reading for this chat now"):
+            read()
+    assert T.page_read(main, "http://127.0.0.1:7487/api/health", local=True)["text"] == "a page"
+    with pytest.raises(ToolError, match="Not made: OpenTrain's research team"):
+        A.artifact_make(main, kind="research_summary", title="Which approach", blocks=[{"type": "text", "text": "x"}])
+    assert A.artifact_make(main, kind="data_journeys", title="Journeys", blocks=[{"type": "text", "text": "x"}])
+    researcher = types.SimpleNamespace(project=main.project, session_id=main.session_id,
+                                       agent=types.SimpleNamespace(name="researcher"))
+    T.research_search(researcher, ["semantic ids"])  # the team's own reads go on
+
+
+def test_the_design_records_how_far_it_is_on_its_job(tmp_path):
+    """The chat showed the research as a finished step while it ran for 15 minutes: the job now carries its phase,
+    each question and what its researcher last did, which the app shows."""
+    from opentrain.kernel.tools import recipe_design as RD
+
+    ctx = _chat(tmp_path, agent="train")
+    job = _design(ctx)
+    bg = types.SimpleNamespace(project=ctx.project, design_job=job["id"])
+    RD.stage(bg, "reading", "2 researchers are reading",
+             questions=[{"id": "1.1", "question": "q1", "state": "working"}, {"id": "1.2", "question": "q2", "state": "working"}])
+    RD._seen_step(bg, "recipe: research 1.2", "ses_r2", {"tool": {"name": "paper_read", "title": "arxiv:2510.07784"}})
+    RD._seen_step(bg, "recipe: research 1.2", "ses_r2", {"tool": {"name": "findings_file", "title": ""}})
+    RD.answered(bg, "1.1", "done")
+    RD._seen_step(bg, "recipe: design", "ses_rc", {"tool": {"name": "dataset_search", "title": "journeys"}})
+    r = ctx.project.store.get("job", job["id"])["research"]
+    assert r["phase"] == "reading" and r["said"] == "2 researchers are reading" and r["reads"] == 2
+    assert r["questions"][0]["state"] == "done"
+    assert r["questions"][1] == {"id": "1.2", "question": "q2", "state": "working", "session": "ses_r2",
+                                 "last": "findings_file", "reads": 1}
+    assert r["recipe"] == {"session": "ses_rc", "last": "dataset_search: journeys"}
+    RD.stage(types.SimpleNamespace(project=ctx.project), "x", "y")  # a job with no design (a map): nothing recorded
 
 
 def test_the_recipe_agent_sees_the_persons_files_and_cites_a_folder_not_imported(tmp_path):
@@ -241,7 +393,8 @@ def test_research_asked_for_as_research_goes_to_the_team_not_to_the_agents_own_s
     assert "research_team" not in T.research_search(_chat(tmp_path, agent="researcher"), ["speech model"])
     monkeypatch.setattr(train, "has_recipe", lambda project, sid: True)
     assert "research_team" not in T.research_search(main, ["an error it has not seen"])
-    assert '"Research X", "how should I train X"**: `recipe design`' in prompt.DEFAULT
+    assert '"Research X", "how should I train X", a plan, which model, method or data**: `recipe design`' in prompt.DEFAULT
+    assert "never your own reading beside it" in prompt.DEFAULT and "Plans and training wait for its recipe" in prompt.DEFAULT
 
 
 def test_research_lead_and_researchers_read_the_task_files_goal_and_observations(tmp_path, monkeypatch):
@@ -316,13 +469,12 @@ def test_promote_orders_no_retrain_and_says_what_never_trains():
 # ------------------------------------------------------------------ research runs beside the work, never before it
 
 
-def test_a_running_design_is_stated_and_holds_nothing_back(tmp_path):
+def test_a_running_design_is_stated_and_a_model_can_be_picked_meanwhile(tmp_path):
     from opentrain.kernel.tools.train import has_recipe, need_model, recipe_state
 
     ctx = _filing(tmp_path)
     p, sid = ctx.project, ctx.session_id
-    job = p.store.create("job", {"session_id": sid, "kind": "subagent", "title": "recipe: x", "state": "running",
-                                 "recipe_design": True})
+    job = _design(ctx)
     assert not has_recipe(p, sid)
     assert recipe_state(ctx) == f"no recipe is filed for this chat yet; `recipe design` is running as job {job['id']}"
     _pick(ctx)
@@ -358,10 +510,14 @@ def test_recipe_design_returns_at_once_and_its_result_wakes_the_chat(live):
         [["one", "two", "three"]], child_delay=1.0)
     job = _until(lambda: next((j for j in jobs.list(s["id"]) if j.get("recipe_design")), None))
     call = _until(lambda: next((t for t in _calls(c, s["id"]) if t["state"] == "completed"), None))
-    assert f"Research started as job {job['id']}" in call["output"]
+    assert f"OpenTrain's research started as job {job['id']}" in call["output"]
+    assert "Plans and training are held until it is filed" in call["output"] and "end your turn" in call["output"]
+    assert "stays open meanwhile" not in call["output"]
     assert jobs.get(job["id"])["state"] == "running"  # it returned while the recipe agent works
     assert _until(lambda: sp.started)
     assert _until(lambda: jobs.get(job["id"])["state"] == "succeeded")
+    r = jobs.get(job["id"])["research"]  # what the app shows while it runs
+    assert r["phase"] == "designing" and r["said"].startswith("the recipe agent")
     told = _until(lambda: [pt["text"] for m in c.get(f"/api/session/{s['id']}/message") if m["role"] == "synthetic"
                            for pt in m["parts"] if job["id"] in (pt.get("text") or "")])
     assert "No recipe was filed" in told[0]
@@ -413,7 +569,7 @@ def test_a_design_uses_the_map_that_was_still_running(live, monkeypatch, when):
 
     async def research(ctx, chat, *a):
         write_meta(ctx.project, chat, MAPPED, keys=("recipe_map",))
-        return ["found"], None
+        return ["found"]
 
     monkeypatch.setattr(RD, "map_field", map_field)
     monkeypatch.setattr(RD, "brief", lambda *a: briefs.append("\n".join(a[4])) or real(*a))

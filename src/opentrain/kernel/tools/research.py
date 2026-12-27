@@ -137,11 +137,29 @@ def _routed(ctx, out: Any) -> Any:
     return {**out, "research_team": TEAM}
 
 
-def _budgeted(ctx, tool: str, args: dict[str, Any], read) -> Any:
+def team_reading(ctx) -> str | None:
+    """Why the main agent does not read papers and pages itself now: OpenTrain's research team is reading for this
+    chat (`recipe design` runs). Its own reading then ends in a recommendation of its own beside the team's, written
+    before the team has read anything (2026-12-27: "my own write-up", then "I'll compare it with the recipe")."""
+    from opentrain.kernel.tools import train
+
+    if is_reader(ctx) or not getattr(ctx, "session_id", None):
+        return None
+    running = train.design_running(ctx.project, ctx.session_id)
+    if not running:
+        return None
+    return (f"Not read: OpenTrain's research team is reading for this chat now (job {running['id']}, "
+            f"{train._researching(running)}), and its recipe answers what to train and how. " + train.WAIT)
+
+
+def _budgeted(ctx, tool: str, args: dict[str, Any], read, local: bool = False) -> Any:
     """Run and count one of the recipe agent's reads (``R.Budget``: no limit, the same read twice refused). The main
-    agent's own reads are not counted here. The read is counted before it runs (so reads in parallel each count,
+    agent's own reads are not counted here, and wait while the team reads (``team_reading``; ``local``: an address on
+    this machine, which is no research). The read is counted before it runs (so reads in parallel each count,
     and the same read twice in one step is refused) and handed back if it fails."""
     if not is_reader(ctx) or not getattr(ctx, "session_id", None):
+        if not local and (why := team_reading(ctx)):
+            raise ToolError(why)
         return _routed(ctx, read())
 
     def take(meta: dict[str, Any]) -> str | None:
@@ -281,7 +299,8 @@ def page_read(ctx, url: str, find: str = "", offset: int = 0, local: bool = Fals
                 **({"warning": why} if why else {})}
 
     args = {"url": url, **({"find": find} if find else {}), **({"offset": int(offset)} if offset else {})}
-    return _budgeted(ctx, "page_read", args, read)
+    here = local and (parts.hostname or "") in ("localhost", "127.0.0.1", "::1")  # this machine: no research
+    return _budgeted(ctx, "page_read", args, read, local=here)
 
 
 PRICE_SAMPLE = 20_000
