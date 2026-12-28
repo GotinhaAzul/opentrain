@@ -11,8 +11,8 @@ seed, and the loop's steps and samples), the training data (``data``: its hash, 
 the baseline it was scored against, the held-out score difference with its paired test (``paired``), and
 what the version cost to make (dollars, minutes).
 
-``scoreboard`` reads it back per dataset: the best recipe by gain per dollar, and each run's regret (the
-best gain minus its gain), with whether that regret is within noise (its interval reaches the best gain).
+``scoreboard`` reads it back per dataset: each run's gain, its gain per dollar and its regret (the highest
+gain minus its gain), with whether that regret is within noise (its interval reaches the highest gain).
 A recipe ladder (``run ladder``) also writes a row per rung scored on its dev slice (``split: "dev"``, training
 rows kept out of training): those show how each rung did, and the scoreboard leaves them out.
 ``priors(task_kind, model_size, method)`` reads the machine-wide copy: past results for similar work, which
@@ -146,7 +146,7 @@ def trained_with(state: Path, version: Any) -> dict[str, Any]:
 
 
 def scoreboard(state: Path) -> dict[str, Any]:
-    """Per dataset (or goal): the best recipe by gain per dollar and each run's regret."""
+    """Per dataset (or goal): each run's gain, gain per dollar and regret, in the order they ran."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for r in rows_of(state):
         if r.get("split") == "dev":  # a ladder rung's dev-slice score, not a held-out result
@@ -155,19 +155,14 @@ def scoreboard(state: Path) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, rs in groups.items():
         best_gain = max(r["delta"] for r in rs)
-        gains = [r for r in rs if r["delta"] > 0]
-        best = max(gains, key=lambda r: r["delta"] / max(r.get("cost_usd") or 0.0, MIN_USD)) if gains else None
         runs = []
         for r in sorted(rs, key=lambda r: r.get("at") or 0):
             regret = round(best_gain - r["delta"], 4)
             runs.append({"version": r.get("version"), "method": r.get("method"), "recipe": r.get("recipe"),
                          "baseline": r.get("baseline"),
                          "delta": r["delta"], "ci": r.get("ci"), "cost_usd": r.get("cost_usd"),
+                         "gain_per_dollar": round(r["delta"] / max(r.get("cost_usd") or 0.0, MIN_USD), 4),
                          "minutes": r.get("minutes"), "recipe_hash": r.get("recipe_hash"), "regret": regret,
                          "regret_within_noise": regret == 0 or (r.get("ci") or [0, 0])[1] >= best_gain})
-        out[key] = {"best_by_gain_per_dollar": None if best is None else {
-                        "version": best.get("version"), "method": best.get("method"), "delta": best["delta"],
-                        "cost_usd": best.get("cost_usd"),
-                        "gain_per_dollar": round(best["delta"] / max(best.get("cost_usd") or 0.0, MIN_USD), 4)},
-                    "best_gain": best_gain, "runs": runs}
+        out[key] = {"best_gain": best_gain, "runs": runs}
     return out

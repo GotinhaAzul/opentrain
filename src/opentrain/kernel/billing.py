@@ -7,9 +7,8 @@ provider charged, marked with the provider's name, and the spend ledger is corre
 app, hourly (Team and Enterprise plans; usually minutes behind). RunPod: ``GET /v2/billing/pods`` per
 pod, hourly (a key with billing:read). Each hour's bill is split among the jobs that used that app or pod
 in it; a Modal app an agent's command job started (``gpus.ModalWatch``) is billed to that job until the app
-stops, even when it outlives the job: until then each reconcile charges what it has billed so far. A paid command
-job whose apps no watch claimed (``cost_source`` "pending": nothing measured it) is matched to the apps created in
-the Modal environment while it ran, when no other job of the project ran then and no job claims them. A job that
+stops, even when it outlives the job: until then each reconcile charges what it has billed so far. An app the watch
+missed is linked the same way once the job is over (``_linked_apps``); one with no link is in no job's cost. A job that
 used a model server (``serving_apps``) is billed its share of that app's hours from its start to the server's idle
 window after its end (``serve_scaledown_seconds``), so the cold start and the idle tail are in it. Tinker
 reports its own per-session estimate, and Fireworks reports training only as accelerator-seconds, so their
@@ -18,13 +17,15 @@ jobs keep OpenTrain's figure, marked as an estimate.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import functools
 import logging
 import time
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Literal
 
-from opentrain.kernel.cost import ACCRUED, BILLED, METERED, QUOTE, record
+from opentrain.kernel.cost import ACCRUED, BILLED, METERED, NOT_IN_BILL, QUOTE, record
 
 log = logging.getLogger(__name__)
 SETTLE_AFTER = 15 * 60
@@ -34,6 +35,9 @@ LAG_ACCEPT = 6 * 3600
 """Modal's report can lag hours. Until it has an hour at or past the job's last one, what it shows may be part of
 the bill, so it is not taken as final (the job keeps the figure measured from its run time); after this long with
 nothing later reported (an idle workspace), what is there is taken."""
+UNNAMED = "unnamed"
+"""The provider's report was read and has no row for the app or pod. Not $0: a Modal app may be in another account's report, or its hours
+not reported yet."""
 
 
 def _hour(ts: float) -> dt.datetime:
@@ -90,12 +94,14 @@ def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
 
 def modal_cost(*, start: float, end: float, app_name: str | None = None, app_id: str | None = None,
                others: list[tuple[float, float]] | None = None, report=None,
-               complete_by: float | None = None, now: float | None = None, tail: float = 0.0) -> float | None:
+               complete_by: float | None = None, now: float | None = None,
+               tail: float = 0.0) -> float | Literal["unnamed"] | None:
     """What Modal charged one job for an app it used between ``start`` and ``end``. Each hour's bill is
     split among the jobs that used the app in that hour (``others``: their start and end), by how long
     each used it; a job alone in an hour pays all of it (the server's start and idle minutes included).
-    None when the report cannot be read, or, with ``complete_by`` (a time), when it does not yet reach the hour
-    holding ``end`` and that time has not passed: the bill may still be coming in (``LAG_ACCEPT``). ``tail``:
+    ``UNNAMED`` when no row in those hours names the app. None when the report cannot be read, or, with
+    ``complete_by`` (a time), when it does not yet reach the hour holding ``end`` and that time has not passed: the
+    bill may still be coming in (``LAG_ACCEPT``). ``tail``:
     seconds after ``end`` the app still bills for the job (a model server's idle window before it scales down);
     an hour the tail reaches is split like the rest, and need not be reported yet."""
     rows = _rows(start, end + tail, report)
@@ -104,7 +110,7 @@ def modal_cost(*, start: float, end: float, app_name: str | None = None, app_id:
     if complete_by is not None and (now or time.time()) < complete_by and end > start \
             and not any(r["hour"] >= _hour(end - 1).timestamp() for r in rows):
         return None
-    total = 0.0
+    total, named = 0.0, False
     for r in rows:
         if (app_id and r["object_id"] != app_id) or (not app_id and r["description"] != app_name):
             continue
@@ -112,16 +118,17 @@ def modal_cost(*, start: float, end: float, app_name: str | None = None, app_id:
         mine = _overlap(start, end + tail, h0, h1)
         if mine <= 0:
             continue
+        named = True
         theirs = sum(_overlap(s0, s1, h0, h1) for s0, s1 in (others or []))
         total += r["cost"] * mine / (mine + theirs)
-    return round(total, 4)
+    return round(total, 4) if named else UNNAMED
 
 
 def runpod_cost(*, pod_id: str, start: float, end: float, others: list[tuple[float, float]] | None = None,
-                fetch=None) -> float | None:
+                fetch=None) -> float | Literal["unnamed"] | None:
     """What RunPod charged for one pod between two times, from ``GET /v2/billing/pods`` (hourly buckets,
-    key with billing:read), each hour split among the jobs that used the pod like Modal's. None when it
-    cannot be read."""
+    key with billing:read), each hour split among the jobs that used the pod like Modal's. ``UNNAMED``
+    when no record in those hours is for the pod; None when it cannot be read."""
     import json as _json
     import urllib.parse
     import urllib.request
@@ -145,7 +152,7 @@ def runpod_cost(*, pod_id: str, start: float, end: float, others: list[tuple[flo
     except Exception as exc:  # noqa: BLE001 - no billing scope, offline: keep the estimate
         log.info("runpod billing unavailable: %s", exc)
         return None
-    total = 0.0
+    total, named = 0.0, False
     for rec in body.get("records") or []:
         if rec.get("podId") not in (None, pod_id):
             continue
@@ -155,9 +162,10 @@ def runpod_cost(*, pod_id: str, start: float, end: float, others: list[tuple[flo
         mine = _overlap(start, end, h0, h1)
         if mine <= 0:
             continue
+        named = True
         theirs = sum(_overlap(s0, s1, h0, h1) for s0, s1 in (others or []))
         total += float(rec.get("totalAmount") or 0.0) * mine / (mine + theirs)
-    return round(total, 4)
+    return round(total, 4) if named else UNNAMED
 
 
 def _correct(project: Any, j: dict[str, Any], usd: float, source: str) -> None:
@@ -166,11 +174,12 @@ def _correct(project: Any, j: dict[str, Any], usd: float, source: str) -> None:
     a retry, or a later and larger bill after the job's own write failed, never charges a correction twice.
     The job is marked billed only once the ledger has it: a failed ledger write leaves it for the next try."""
     estimate = float(j.get("estimate_usd_was", j.get("cost_usd")) or 0.0)
-    from opentrain.kernel.spend import Ledger
+    from opentrain.kernel.spend import Ledger, chat_run_id
 
     ledger = Ledger(project.state)
     rid = j.get("reservation")  # a command job's own entry: its chat's run is there, not on the job
-    run_id = j.get("run_id") or ((ledger.entry(rid) or {}).get("run_id") if rid else None)
+    run_id = j.get("run_id") or ((ledger.entry(rid) or {}).get("run_id") if rid else None) \
+        or chat_run_id(project, j.get("session_id"))  # a job nobody priced: its bill is still its chat's
     final = source != "estimate"  # "estimate": an app still up, billed so far
     ledger.correct(f"bill:{j['id']}", round(usd - estimate, 6),
                    f"{source} bill for {j.get('title') or j['id']} (correction of the estimate)", run_id,
@@ -179,8 +188,16 @@ def _correct(project: Any, j: dict[str, Any], usd: float, source: str) -> None:
         ledger.billed(rid)
     fields: dict[str, Any] = {"cost_usd": usd, "cost_source": source, "estimate_usd_was": estimate}
     if final:
-        fields["cost"] = {**record(j), BILLED: {"usd": usd, "source": source, "through": time.time()}}
+        fields["cost"] = {**record(j), BILLED: {"usd": usd, "source": source, "through": time.time()},
+                          NOT_IN_BILL: None}
     project.store.update("job", j["id"], fields)
+
+
+def _not_in_bill(project: Any, j: dict[str, Any], apps: list[str], now: float, by: str = "Modal") -> None:
+    """The report of ``by`` names none of ``apps``: the job stays at its own figure, and its cost record says so."""
+    rec = record(j)
+    if (rec.get(NOT_IN_BILL) or {}).get("apps") != apps:
+        project.store.update("job", j["id"], {"cost": {**rec, NOT_IN_BILL: {"apps": apps, "read_at": now, "by": by}}})
 
 
 def _ts(v: Any) -> float | None:
@@ -224,33 +241,38 @@ def _idle_after() -> float:
         return 0.0
 
 
-def _match_apps(project: Any, j: dict[str, Any], jobs: list[dict[str, Any]], listing: list[dict[str, Any]] | None,
-                now: float) -> list[str]:
-    """The Modal apps created while a pending command job ran that no job claims, when no other command job of
-    the project ran at the moment each was created: they were this job's. Recorded on the job, so its bill is read."""
-    if listing is None:
-        return []
-    from opentrain.serve.gpus import own_work, registry
+def claimed_apps(store: Any, but: str) -> set[str]:
+    """The Modal apps on the record of the project's jobs other than ``but``: each is billed to the job that has it."""
+    return {a for o in store.find("job") if o["id"] != but for a in (o.get("modal_apps") or [])}
 
-    t = j.get("time") or {}
-    start, end = t.get("started") or 0, t.get("ended") or now
-    claimed = {a for o in jobs for a in (o.get("modal_apps") or [])}
-    reg = registry()
-    found = []
-    for a in listing:
-        aid, name, made = a.get("app_id"), str(a.get("description") or ""), _ts(a.get("created_at"))
-        if not aid or aid in claimed or own_work(aid, name, reg) or made is None or not start <= made <= end:
+
+def _linked_apps(project: Any, j: dict[str, Any], listing: Callable[[str | None], list[dict[str, Any]] | None]) \
+        -> list[str]:
+    """The Modal apps a finished command job started (``gpus.linked``), those its watch missed too: the server was down, or the
+    launch was cut before its app's id was kept. Kept on the job, so their bill is read. Modal is asked only when the
+    job has a link to look for."""
+    from opentrain.kernel.managed_job import app_names
+    from opentrain.serve.gpus import app_pages, linked, own_work, registry
+
+    have, launched, printed = list(j.get("modal_apps") or []), app_names(j), set()
+    for kept in (".log", ".out"):  # the job's log, and its process's own output, which goes on with no server
+        with contextlib.suppress(OSError):
+            printed |= app_pages((project.state / "jobs" / f"{j['id']}{kept}").read_text(errors="replace"))
+    if not (launched or printed):
+        return have
+    claimed, t = {*have, *claimed_apps(project.store, j["id"])}, j.get("time") or {}
+    began, ended, reg, found = int(t.get("started") or 0), float(t.get("ended") or 0), registry(), []
+    for a in listing(j.get("modal_profile")) or []:
+        aid, name = a.get("app_id"), a.get("description") or ""
+        if not aid or aid in claimed or own_work(aid, name, reg) or not linked(a, launched, printed):
             continue
-        if (reg.get(aid) or {}).get("job_id") not in (None, j["id"]):
-            continue
-        if any(o["id"] != j["id"] and o.get("kind") == "command"
-               and ((o.get("time") or {}).get("started") or 0) <= made <= ((o.get("time") or {}).get("ended") or now)
-               for o in jobs):
-            continue  # another command ran then too: it could be either's, so neither is billed for it
-        found.append(aid)
+        if name not in launched and not began <= (_ts(a.get("created_at")) or 0.0) <= ended:
+            continue  # made before the job or after it: the page is of an app it did not start
+        if (reg.get(aid) or {}).get("job_id") in (None, j["id"]):
+            found.append(aid)
     if found:
-        project.store.update("job", j["id"], {"modal_apps": found, "modal_apps_matched": True})
-    return found
+        project.store.update("job", j["id"], {"modal_apps": [*have, *found]})
+    return [*have, *found]
 
 
 def reconcile(project: Any, now: float | None = None, report=None, apps: Any = ...) -> int:
@@ -280,13 +302,9 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
         start, end = t.get("started"), t.get("ended")
         if not start or not end or now - end < SETTLE_AFTER:
             continue
-        if source in ("pending", ACCRUED, QUOTE) and not j.get("modal_apps") and j.get("kind") == "command" \
-                and not j.get("bill_not_found"):
-            if now - end > GIVE_UP_AFTER:  # no bill was ever found for it: it stays at its estimate, said as one
-                _give_up(project, j)
-                continue
-            if found := _match_apps(project, j, jobs, listing(account), now):
-                j = {**j, "modal_apps": found}
+        if j.get("kind") == "command" and source in ("pending", METERED, ACCRUED, QUOTE) and now - end <= GIVE_UP_AFTER \
+                and (not j.get("modal_apps") or set(j["modal_apps"]) - set(j.get("modal_apps_stopped") or {})):
+            j = {**j, "modal_apps": _linked_apps(project, j, listing)}
         if j.get("modal_apps"):  # Modal apps the job's own command started (gpus.ModalWatch): each billed to it
             stops = _stops(j, listing(account), now)  # from the job's start until that app stops, however long after
             if stops is None:
@@ -302,10 +320,14 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
                                 complete_by=last + LAG_ACCEPT if final else None, now=now) for a in j["modal_apps"]]
             if None in costs:
                 continue
-            usd = round(sum(c or 0.0 for c in costs), 4)
-            if None not in stops.values() and now - last >= SETTLE_AFTER:  # all stopped, last hour billed: final
+            missing = [a for a, c in zip(j["modal_apps"], costs, strict=True) if c == UNNAMED]
+            usd = round(sum(c for c in costs if c != UNNAMED), 4)
+            settled = final and now - last >= SETTLE_AFTER  # all stopped, and the last hour billed
+            if settled and missing:
+                _not_in_bill(project, j, missing, now)
+            if settled and not missing:
                 done += _try_correct(project, j, usd, "modal")
-            elif usd > float(j.get("cost_usd") or 0.0):  # still up: the spend gets what it has billed so far
+            elif usd > float(j.get("cost_usd") or 0.0):  # still open: the spend gets what it has billed so far
                 done += _try_correct(project, j, usd, "estimate")
             continue
         if now - end > GIVE_UP_AFTER:
@@ -318,8 +340,10 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
                           for o in jobs if o["id"] != j["id"] and name in served(o)]
                 costs.append(modal_cost(start=start, end=end, app_name=name, others=others, report=bill,
                                         complete_by=end + LAG_ACCEPT, now=now, tail=tail))
-            if None not in costs:
-                done += _try_correct(project, j, round(sum(c or 0.0 for c in costs), 4), "modal")
+            if missing := [n for n, c in zip(servers, costs, strict=True) if c == UNNAMED]:
+                _not_in_bill(project, j, missing, now)
+            elif None not in costs:
+                done += _try_correct(project, j, round(sum(costs), 4), "modal")
             continue
         app_name, app_id = j.get("serving_app"), j.get("modal_app")
         backend_rec: dict[str, Any] = {}
@@ -334,7 +358,9 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
             bill = report or functools.partial(_modal_report, backend_rec["modal_profile"])
         if j.get("backend") == "runpod" and backend_rec.get("pod"):  # a training run on its own pod
             usd = runpod_cost(pod_id=backend_rec["pod"], start=start, end=end)
-            if usd is not None:
+            if usd == UNNAMED:
+                _not_in_bill(project, j, [backend_rec["pod"]], now, "RunPod")
+            elif usd is not None:
                 done += _try_correct(project, j, usd, "runpod")
             continue
         if not app_id and j.get("backend") == "modal":  # a training run: its own app
@@ -345,18 +371,11 @@ def reconcile(project: Any, now: float | None = None, report=None, apps: Any = .
                   for o in jobs if o["id"] != j["id"] and app_name and o.get("serving_app") == app_name]
         usd = modal_cost(start=start, end=end, app_name=app_name, app_id=app_id, others=others, report=bill,
                          complete_by=end + LAG_ACCEPT, now=now)
-        if usd is None:
-            continue
-        done += _try_correct(project, j, usd, "modal")
+        if usd == UNNAMED:
+            _not_in_bill(project, j, [app_id or app_name], now)
+        elif usd is not None:
+            done += _try_correct(project, j, usd, "modal")
     return done
-
-
-def _give_up(project: Any, j: dict[str, Any]) -> None:
-    """A job whose bill was never found: it stays at what it accrued, and the job says no bill was found."""
-    try:
-        project.store.update("job", j["id"], {"bill_not_found": True})
-    except Exception:  # noqa: BLE001 - tried again next time
-        log.exception("could not record that no bill was found for job %s", j["id"])
 
 
 def _try_correct(project: Any, j: dict[str, Any], usd: float, source: str) -> int:

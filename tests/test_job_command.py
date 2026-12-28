@@ -213,12 +213,13 @@ def test_a_crash_piped_through_tee_fails_its_job(live):
     assert job["state"] == "failed" and "exit code 7" in job["error"]
 
 
-def test_exit_zero_with_a_crash_at_the_end_of_the_log_fails_its_job(live):
+def test_exit_zero_with_a_crash_at_the_end_of_the_log_says_so_beside_its_exit_code(live):
     c = live.client(live.proj)
     script = ("echo step 1/2; echo 'Traceback (most recent call last):'; echo '  File \"x.py\", line 3'; "
               "echo 'RuntimeError: Engine core initialization failed'; exit 0")
     job = _wait(c, _job_id(_call(c, "job_command", view=NO_GRAPH, title="swallowed", command=script)))
-    assert job["state"] == "failed" and "Engine core initialization failed" in job["error"]
+    assert job["state"] == "succeeded" and job["result"]["exit"] == 0
+    assert "Engine core initialization failed" in job["result"]["log_ends_in"]
 
 
 def test_job_logs_are_readable_and_lead_with_the_known_fix(live):

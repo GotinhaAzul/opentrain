@@ -10,6 +10,8 @@ The record keeps, each as it becomes known:
 * ``metered``: what Modal's containers of its apps cost at list price (``kernel.metering``); ``complete`` when every
   app was metered.
 * ``billed``: what the provider billed (``billing.reconcile``), with whose bill it is.
+* ``not_in_bill``: the apps or pods the provider's report, read at ``read_at``, has no row for. That is no figure: the job
+  stays at what it accrued or metered until a report names them.
 
 ``booked`` picks the figure: billed, else metered when complete, else accrued. Only a job with no rate to accrue by
 keeps its quote, and it is said as a quote. The spend ledger records the same kind with each settlement
@@ -22,7 +24,9 @@ from typing import Any
 
 from opentrain.kernel.spend import ACCRUED, BILLED, METERED, QUOTE, Ledger
 
-__all__ = ["ACCRUED", "BILLED", "METERED", "QUOTE", "accrued", "book", "booked", "rate", "record"]
+__all__ = ["ACCRUED", "BILLED", "METERED", "NOT_IN_BILL", "QUOTE", "accrued", "book", "booked", "rate", "record"]
+
+NOT_IN_BILL = "not_in_bill"
 
 
 def rate(j: dict[str, Any]) -> tuple[float | None, str]:
@@ -80,11 +84,15 @@ def how(rec: dict[str, Any], kind: str) -> str:
     """In words, how the booked figure was counted."""
     if kind == BILLED:
         return f"{rec[BILLED].get('source') or 'the provider'}'s bill"
+    missing = rec.get(NOT_IN_BILL)
+    by = (missing or {}).get("by") or "Modal"
+    unknown = (f". {by}'s bill does not name {', '.join(missing['apps'])}, so what {by} charged for it is not known"
+               if missing else "")
     if kind == METERED:
-        return rec[METERED].get("how") or "its Modal apps' containers at list price"
+        return (rec[METERED].get("how") or "its Modal apps' containers at list price") + unknown
     said = (rec.get(ACCRUED) or {}).get("basis") if kind == ACCRUED else "its quote (no rate to measure it by)"
     m = rec.get(METERED) or {}
-    return said + (f". What Modal reported: {m['how']}" if m.get("how") and not m.get("complete") else "")
+    return said + (f". What Modal reported: {m['how']}" if m.get("how") and not m.get("complete") else "") + unknown
 
 
 def book(project: Any, job_id: str, **parts: Any) -> tuple[float, str, str]:

@@ -78,7 +78,7 @@ def _follow(env, app, **kw):
     got: list[str] = []
 
     def work(job):
-        def line(text):
+        def line(text, at):
             job.log(text)
             got.append(text)
 
@@ -235,7 +235,7 @@ def test_a_line_a_second_behind_another_is_new_and_one_that_cannot_be_taken_in_h
     got = []
 
     def work(job):
-        def line(text):
+        def line(text, at):
             got.append(text)
             if text == "bad":
                 raise OverflowError("cannot convert float infinity to integer")
@@ -593,7 +593,6 @@ def test_the_same_call_sent_twice_is_not_a_second_arm(env):
 
 @pytest.mark.parametrize("given", ["ckpts", "absolute"])
 def test_a_job_that_saves_where_output_dir_says_is_not_told_it_saved_nothing(env, monkeypatch, given):
-    monkeypatch.setattr(failures, "UNSAVED_MINUTES", 0.02)
     monkeypatch.setattr(command, "WROTE_EVERY", 0.1)
     env.jobs.watch_every = 0.1
     folder = env.dir / "ckpts"
@@ -602,6 +601,8 @@ def test_a_job_that_saves_where_output_dir_says_is_not_told_it_saved_nothing(env
     r = job_command(env.ctx, "pilot", f"echo x > {folder}/adapter.bin; sleep 4", cost_usd=1.0, expected_minutes=5,
                     output_dir=str(folder) if given == "absolute" else given)
     jid = r.metadata["job_id"]
+    _until(lambda: (env.jobs.get(jid).get("outputs_seen") or {}).get("files") == 1)
+    monkeypatch.setattr(failures, "UNSAVED_MINUTES", 0.02)  # only now: a slow machine starts the command after 1.2 s
     _until(lambda: env.jobs.get(jid)["state"] == "succeeded")
     seen = env.jobs.get(jid)["outputs_seen"]
     assert (seen["files"], seen["newest"]) == (1, "adapter.bin")

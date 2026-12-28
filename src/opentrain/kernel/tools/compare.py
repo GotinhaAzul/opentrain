@@ -148,6 +148,7 @@ def versions_pick(ctx: ToolContext, name: str, versions: list[str], average: lis
                 return
             scores[v] = _means(rec)
             table.append({"version": v, "mean": rec["summary"]["mean_score"], "eval": rec["id"],
+                          **({"groups": rec["summary"]["groups"]} if rec["summary"].get("groups") else {}),
                           **({"overlap": rec["overlap"]} if rec.get("overlap") else {})})
 
         for i, v in enumerate(chosen):
@@ -167,8 +168,9 @@ def versions_pick(ctx: ToolContext, name: str, versions: list[str], average: lis
         ranked = sorted(scores, key=lambda v: -(sum(scores[v].values()) / max(len(scores[v]), 1)))
         for row in table:
             if ranked and row["version"] in scores and row["version"] != ranked[0]:
-                p = paired(scores[ranked[0]], scores[row["version"]], chance=0.025)
-                row["behind_top"] = {k: p[k] for k in ("delta", "ci", "rows")}
+                D._derive(state, {"id": row["eval"]}, row, "behind_top", lambda row=row: {
+                    k: x for k, x in paired(scores[ranked[0]], scores[row["version"]], chance=0.025).items()
+                    if k in ("delta", "ci", "rows")})
         table.sort(key=lambda r: ranked.index(r["version"]) if r["version"] in ranked else len(ranked))
         if not scores:
             raise RuntimeError("no version could be scored: " + "; ".join(r.get("error", "") for r in table))
@@ -185,6 +187,8 @@ def versions_pick(ctx: ToolContext, name: str, versions: list[str], average: lis
 
 def _pick_said(r: dict[str, Any]) -> str:
     from opentrain.evals.overlap import said
+    from opentrain.evals.scoreboard import groups_said
+    from opentrain.kernel.tools.data import _not_computed
 
     lines = []
     for x in r["versions"]:
@@ -196,6 +200,7 @@ def _pick_said(r: dict[str, Any]) -> str:
                      + (f" (average of {', '.join(r['of'])})" if x["version"] == r.get("average") else "")
                      + (f"; {r['top']} is ahead by {b['delta']:+.3f} [{b['ci'][0]:+.3f}, {b['ci'][1]:+.3f}] on "
                         f"{b['rows']} rows: " + ("beyond noise" if b["ci"][0] > 0 else "within noise") if b else "")
+                     + (f"; {groups_said(x['groups'])}" if x.get("groups") else "") + _not_computed(x)
                      + said(x.get("overlap")))
     if r.get("average_failed"):
         lines.append(f"the average was not made and scored: {r['average_failed']}")

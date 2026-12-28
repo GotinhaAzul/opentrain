@@ -635,6 +635,11 @@ def brief(project: Any, root: str, rec: dict[str, Any], at_step: dict[str, Any] 
     lines = ["Data review brief. Training is planned; check the data it trains on, then file your verdict.", ""]
     if rec.get("goal"):
         lines.append(f"Goal: {rec['goal']}")
+    from opentrain.kernel.requirements import beside_work
+
+    if asked := beside_work(project, root)[1:]:
+        lines += ["What the person asked for, in their words, with how the agents read it and what they said "
+                  "they would check (their readings can be wrong):", *asked]
     lines.append("Training steps: " + "; ".join(
         f"{s['label']} ({s['kind']}, " + (f"est. ${float(s['estimate_usd']):.2f})" if s.get("estimate_usd") is not None
                                           else "no price yet)") for s in steps))

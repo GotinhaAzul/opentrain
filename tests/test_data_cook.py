@@ -458,6 +458,7 @@ def test_the_declared_data_recipe_is_the_one_training_uses_and_it_is_recorded(li
         return ToolResult("Started.", metadata={"job_id": job["id"]})
 
     monkeypatch.setattr(train_tools, "job_start", launched)
+    monkeypatch.setattr("opentrain.kernel.tools.data._plan_step", lambda ctx, kind, smoke=False: "s1")
     r = c.post("/api/outside/call", {"name": "dataset_train", "input": {"name": "cook", "method": "sft"}})
     assert not r["is_error"], r["output"]
     assert f"data recipe {want}, declared" in r["output"]
@@ -613,3 +614,100 @@ def test_a_row_with_tools_but_no_answer_is_not_labelled():
     session = {"messages": [*called["messages"], {"role": "tool", "content": "31C"}], "tools": tools}
     assert not answered(asked) and answered(called) and answered(session)
     assert not answered({"messages": [*session["messages"], {"role": "user", "content": "and tomorrow?"}]})
+
+
+def test_building_a_training_set_reads_each_row_once_however_many_datasets_and_passes(tmp_path, monkeypatch):
+    """A launch read every training row again for each of the project's datasets, sealed rows or not, and for each
+    decontaminate pass: 31,920 rows and 12 datasets held the server for 14 minutes."""
+    from opentrain.kernel import integrity
+    from opentrain.kernel.tools import data as tools
+
+    class Ctx:
+        session_id = "s"
+
+        class project:
+            state, directory = tmp_path, tmp_path
+
+    monkeypatch.setattr(tools, "data_recipe_for", lambda ctx: (DataRecipe.parse(
+        {"filters": ["decontaminate"], "mix": {"c": 1.0}}, "dataset"), "default"))
+    monkeypatch.setattr("opentrain.kernel.tools.train._server", lambda ctx: type("S", (), {
+        "run": type("R", (), {"run_id": "r1"})}))
+    ds = dsm.Datasets(tmp_path)
+    ds.add("c", [{"prompt": f"marked {words(i)}", "completion": "x"} for i in range(20)], heldout=0.0)
+    reads, real = [], integrity._words
+    monkeypatch.setattr(integrity, "_words", lambda t: reads.append(t) or real(t))
+
+    def count() -> int:
+        reads.clear()
+        assert tools.build_training_set(Ctx, "c")["examples"] == 20
+        return sum("marked" in t for t in reads)
+
+    ds.add("held0", [{"prompt": words(500 + i), "completion": "x"} for i in range(6)], heldout=1.0)
+    one = count()
+    for n in range(1, 8):
+        ds.add(f"held{n}", [{"prompt": words(1000 * n + i), "completion": "x"} for i in range(6)], heldout=1.0)
+    assert count() == one
+
+
+@pytest.mark.parametrize("item", ["s1", None])
+def test_the_same_launch_again_is_refused_before_it_builds_the_set_a_second_time(tmp_path, monkeypatch, item):
+    """The step was asked for after the build: a launch sent again while the first one built the same set built it too,
+    beside it, and was refused 20 minutes later, or, naming no step, started a second paid job. A launch with no
+    approved plan built it for nothing."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from opentrain.kernel import plan
+    from opentrain.kernel.project import Project
+    from opentrain.kernel.tool import ToolError, ToolResult
+    from opentrain.kernel.tools import data as tools
+    from opentrain.kernel.tools import train as train_tools
+
+    monkeypatch.setenv("OPENTRAIN_FAKE_BACKEND", "1")
+    (tmp_path / "Trainfile").write_text("trainer      fake\nbase model   Qwen/Qwen2.5-0.5B-Instruct\n")
+    p = Project(tmp_path, state=tmp_path / "state")
+    sid = p.create_session()["id"]
+    ctx = SimpleNamespace(project=p, session_id=sid, agent=SimpleNamespace(name="train"), for_item=None)
+    dsm.Datasets(p.state).add("c", [{"prompt": words(i), "completion": "x"} for i in range(20)], heldout=0.0)
+    builds, building, go_on, steps = [], threading.Event(), threading.Event(), []
+
+    def build(*a):
+        builds.append(1)
+        building.set()
+        go_on.wait(10)
+        return {"recipe": {}, "recipe_hash": "h", "recipe_from": "default", "examples": 20, "dataset": "c"}
+
+    async def launched(ctx, *a, step=None, **kw):
+        steps.append(step)
+        return ToolResult("Started.")
+
+    monkeypatch.setattr(tools, "build_training_set", build)
+    monkeypatch.setattr(train_tools, "job_start", launched)
+    monkeypatch.setattr(train_tools, "need_model", lambda ctx: None)
+
+    async def call():
+        token = plan.CALL.set(plan.Call("dataset_train", {"name": "c", "item": item}))
+        try:
+            return await tools.dataset_train(ctx, "c", method="sft")
+        finally:
+            plan.CALL.get().ended = True
+            plan.CALL.reset(token)
+
+    async def main():
+        with pytest.raises(ToolError, match="plan"):
+            await call()
+        assert not builds  # no approved plan
+        plan.set_plan(p, sid, "sft", [{"id": "s1", "kind": "train", "label": "SFT", "estimate_usd": 1.0}])
+        plan.approve(p, sid)
+        ctx.for_item = item
+        first = asyncio.create_task(call())
+        await asyncio.to_thread(building.wait, 10)
+        with pytest.raises(ToolError, match="already starting its job"):
+            await call()
+        assert len(builds) == 1
+        go_on.set()
+        await first
+
+    asyncio.run(main())
+    assert len(builds) == 1 and steps == ["s1"]

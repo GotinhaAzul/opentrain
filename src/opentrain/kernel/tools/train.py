@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from opentrain.kernel.jobs import JobContext
-from opentrain.kernel.tool import Tool, ToolContext, ToolError, ToolResult, schema
+from opentrain.kernel.requirements import SHOWN
+from opentrain.kernel.tool import MAX_OUTPUT, Tool, ToolContext, ToolError, ToolResult, schema
 from opentrain.kernel.views import SCHEMA as VIEW
 from opentrain.recipes.data.recipe import PRESETS
 
@@ -73,7 +74,7 @@ def recipe_state(ctx: ToolContext) -> str | None:
 # from one search and a paper it never opened (a pretraining plan, 2026-12-24) trained what nobody researched, and a
 # recommendation written while the research ran (2026-12-27) went to the person before the research had read a
 # page. Until `recipe design` files a recipe, a plan that trains and every job that trains are held, and the agent is
-# told to wait for it. Only the person's own words go without it (``recipe_skip``).
+# told to wait for it. Only the person's own decision goes without it (``recipe_skip``).
 
 NEEDS_NO_RECIPE = ("eval", "sample_base", "serve")
 """Plan steps that use a model as it is (score it, see it try the tasks, serve it): they run before any research.
@@ -129,7 +130,7 @@ def _researching(j: dict[str, Any]) -> str:
 
 WAIT = ("Tell the person the research is running and what it is looking at, give no recommendation of your own "
         "(a method, a model, data or a plan: that is the recipe's), and end your turn: the recipe wakes you when it is "
-        "filed. Only the person can say to go without it (`recipe skip` with their words).")
+        "filed. Only the person can say to go without it (`recipe skip` with their words, or the option they picked).")
 
 
 def research_hold(project: Any, sid: str | None, doing: str) -> str | None:
@@ -150,7 +151,7 @@ def research_hold(project: Any, sid: str | None, doing: str) -> str | None:
                else "filed no recipe")
         other = ("go without it (`recipe skip`, no quote: nobody is here to ask) and say so in your report"
                  if autonomy.is_on(project, sid) else
-                 "ask the person whether to go without it (`recipe skip` with their words)")
+                 "ask the person whether to go without it (`recipe skip` with their words, or the option they picked)")
         return (f"Held, nothing ran or was spent: {doing} waits for OpenTrain's research, and the last one (job "
                 f"{last['id']}) {how}{times}. Start `recipe design` again with the goal and what you checked, or "
                 f"{other}.")
@@ -172,13 +173,16 @@ def plan_needs_recipe(steps: list[dict[str, Any]] | None) -> bool:
                for s in steps or [])
 
 
-def recipe_skip(ctx: ToolContext, quote: str = "") -> Any:
-    """The person said to go without research: their words, checked against what they typed in this chat. A design
+async def recipe_skip(ctx: ToolContext, quote: str = "") -> Any:
+    """The person said to go without research: ``quote`` is what they typed in this chat, or the whole option they
+    picked on a question card, and what they meant by it is read from the chat (``research_skip.decided``). A design
     still running is stopped. Plans and training then run without a recipe, and say so. In autonomous mode nobody
     answers: once a design has ended without a recipe, the agent may decide it (no quote)."""
     from opentrain.kernel import autonomy
     from opentrain.kernel.plan import root_session
-    from opentrain.kernel.tools.recipe_design import person_messages, quoted
+    from opentrain.kernel.questions import answers
+    from opentrain.kernel.tools import research_skip
+    from opentrain.kernel.tools.recipe_design import _words, person_messages, quoted
 
     sid = ctx.session_id
     if has_recipe(ctx.project, sid):
@@ -186,19 +190,20 @@ def recipe_skip(ctx: ToolContext, quote: str = "") -> Any:
     chat = root_session(ctx.project, sid)
     alone = (not quote and autonomy.is_on(ctx.project, sid) and bool(design_jobs(ctx.project, sid))
              and not design_running(ctx.project, sid))
-    if not alone and (not quote or not quoted(person_messages(ctx, chat), quote)):
-        raise ToolError("quote is not the person's words in this chat, word for word: only they can say to go without "
-                        "OpenTrain's research. Ask them, or start `recipe design`")
+    picked = [o for a in answers(ctx.project, chat) for o in a.get("options") or []]
+    if not alone and not (_words(quote) and (_words(quote) in map(_words, picked) or quoted(person_messages(ctx, chat), quote))):
+        raise ToolError("quote is not the person's words in this chat, word for word, nor an option they picked: only "
+                        "they can say to go without OpenTrain's research. Ask them, or start `recipe design`")
+    kept = {"autonomous": True} if alone else await research_skip.decided(ctx, chat, quote)
     if running := design_running(ctx.project, sid):
-        _jobs(ctx).cancel(running["id"], by="the person (go without research)", quiet=True)
+        await asyncio.to_thread(_jobs(ctx).cancel, running["id"], by="the person (go without research)", quiet=True)
     from opentrain.kernel.store import lock_for
 
     with lock_for(chat):
-        ctx.project.store.update("session", chat, {"metadata": {"research_skipped": {
-            **({"autonomous": True} if alone else {"quote": quote}), "at": time.time()}}})
-    return {"skipped": True, **({} if alone else {"quote": quote}),
+        ctx.project.store.update("session", chat, {"metadata": {"research_skipped": {**kept, "at": time.time()}}})
+    return {"skipped": True, **({} if alone else {"quote": kept["quote"]}),
             "note": "Plans and training now run without a recipe, "
-                    + ("as you decided after the research failed. " if alone else "on the person's word. ") + "Say on the plan and in your "
+                    + ("as you decided after the research failed. " if alone else "as the person decided. ") + "Say on the plan and in your "
                     "reply that nothing was researched, and what you base each choice on."}
 
 
@@ -345,7 +350,16 @@ def plan_set(ctx: ToolContext, recipe: str, steps: list[dict[str, Any]], goal: s
             out = {**out, "built_in_trainer": builtin}
     if isinstance(out, dict) and (no_recipe := recipe_state(ctx)):
         out = {**out, "recipe": no_recipe}
-    return out
+    return {**out, **_request(ctx)}
+
+
+def _request(ctx: ToolContext) -> dict[str, Any]:
+    """What the person asked for, beside the plan that is to meet it. ``plan_show`` puts it first and its result may be
+    longer by as much (``max_output``: two thirds of it is the head), so nothing else of the plan is cut for it."""
+    from opentrain.kernel.requirements import beside_work
+
+    lines = beside_work(ctx.project, ctx.session_id)
+    return {"request": lines} if lines else {}
 
 
 def plan_approve(ctx: ToolContext, quote: str, skip: list[str] | None = None) -> Any:
@@ -396,7 +410,7 @@ def plan_show(ctx: ToolContext) -> Any:
 
     out = show(ctx.project, ctx.session_id) or {"plan": None, "note": "this chat has no plan yet; set one with plan_set"}
     work = worklist.shown(ctx.project, ctx.session_id)
-    return {**out, "work": work} if work else out
+    return {**_request(ctx), **out, **({"work": work} if work else {})}
 
 
 def plan_file(ctx: ToolContext, job: str, step: str) -> Any:
@@ -416,8 +430,13 @@ def plan_file(ctx: ToolContext, job: str, step: str) -> Any:
 
 def work_item(ctx: ToolContext, id: str, status: str, reason: str = "", evidence: list[str] | None = None,
               by: str = "", outcome: str = "", against: str = "", built: str = "") -> Any:
-    from opentrain.kernel import worklist
+    from opentrain.kernel import plan, worklist
 
+    if not worklist.has(ctx.project, ctx.session_id, id) and plan.has_step(ctx.project, ctx.session_id, id):
+        try:
+            return {"step": plan.settle(ctx.project, ctx.session_id, id, status, reason)}
+        except plan.PlanError as exc:
+            raise ToolError(str(exc)) from None
     try:
         item = worklist.update(ctx.project, ctx.session_id, id, status, reason=reason, evidence=evidence, by=by,
                                outcome=outcome, against=against, built=built)
@@ -673,12 +692,12 @@ def project_status(project: Any, session_id: str | None = None) -> dict[str, Any
         "sandbox": _sandbox(),
         **({"recipe_scoreboard": board} if (board := _scoreboard(state)) else {}),
         "jobs_running": [{"id": j["id"], "kind": j["kind"], "title": j["title"], "progress": j.get("progress"),
-                          "detail": j.get("detail")} for j in jobs],
+                          "progress_of": j.get("progress_of"), "detail": j.get("detail")} for j in jobs],
     }
 
 
 def _scoreboard(state: Path) -> dict[str, Any]:
-    """Per dataset or goal: the best measured recipe by gain per dollar, and each run's regret."""
+    """Per dataset or goal: each measured recipe's gain, gain per dollar and regret."""
     from opentrain.recipes.ledger import scoreboard
 
     try:
@@ -2179,10 +2198,11 @@ async def job_start(ctx: ToolContext, epochs: int | None = None, lora_rank: int 
                     learning_rate: float | None = None, method: str | None = None,
                     extra: dict[str, Any] | None = None, batch_size: int | None = None,
                     smoke: bool = False, max_tokens: int | None = None, gpu: str | None = None,
-                    skip_reason: str | None = None, credit: bool = True, defaulted: dict[str, Any] | None = None) -> ToolResult:
+                    skip_reason: str | None = None, credit: bool = True, defaulted: dict[str, Any] | None = None,
+                    step: str | None = None) -> ToolResult:
     """``credit``: score the run against the chat's designed recipe here (``run dataset`` does it itself, with what
     it knows of the call); ``defaulted``: the settings its caller filled from defaults (``run dataset``'s recipe),
-    else worked out here. Neither is an argument the agent sees."""
+    else worked out here; ``step``: the plan step its caller already took. None is an argument the agent sees."""
     need_model(ctx)  # a smoke run too: what it trains comes from the recipe
     failed_runs = "" if smoke else _smoke_gate(ctx)
     designed, unused = None, []
@@ -2230,7 +2250,7 @@ async def job_start(ctx: ToolContext, epochs: int | None = None, lora_rank: int 
         raise ToolError(f"trainer {est['trainer']} is not available here: {est['backend_detail']}")
     if not est.get("examples"):
         raise ToolError("no training set; run data_build from imported traces (no tasks required), or sample_run then data_build")
-    step = _plan_step(ctx, "train", smoke=smoke)
+    step = _plan_step(ctx, "train", smoke=smoke) if step is None else step
     remote = est["trainer"] not in ("local", "fake")
     if remote:
         await ctx.ask("upload", [est["trainer"]], metadata={"what": est["uploads"], "trainer": est["trainer"]},
@@ -2345,7 +2365,7 @@ def rendering_note(base: str, method: str, extra: dict[str, Any] | None) -> str:
 def jobs_list(ctx: ToolContext, active_only: bool = False) -> Any:
     from opentrain.kernel.jobs import seen_line
 
-    return [{**{k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "detail", "cost_usd", "version",
+    return [{**{k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "progress_of", "detail", "cost_usd", "version",
                                       "error")}, **({"seen": line} if (line := seen_line(j)) else {})}
             for j in _jobs(ctx).list(active=active_only)[:20]]
 
@@ -2367,7 +2387,14 @@ def _woken(ctx: ToolContext) -> bool:
 
 
 def job_status(ctx: ToolContext, job_id: str) -> Any:
-    """One job as it stands; for a running job, the fact that its result wakes the chat when it ends."""
+    """One job as it stands; for a running job, the fact that its result wakes the chat when it ends. What an ended Modal
+    job saved is read again first when that is not known yet (``command.look_again``)."""
+    from opentrain.kernel.tools.command import look_again
+
+    try:
+        look_again(_jobs(ctx), job_id)
+    except Exception:  # noqa: BLE001 - the job as recorded is still an answer
+        logging.getLogger("opentrain").exception("reading again what job %s saved", job_id)
     out = _job_view(ctx, job_id)
     if out.get("state") not in ("succeeded", "failed", "cancelled") and _woken(ctx):
         out = {**out, "note": RUNNING_ATTEMPTS_NOTE if out.get("attempts") else RUNNING_NOTE}
@@ -2405,7 +2432,7 @@ def _job_view(ctx: ToolContext, job_id: str) -> dict[str, Any]:
         j = _jobs(ctx).get(job_id)
     from opentrain.kernel.charts import for_agent
 
-    out = {k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "detail", "cost_usd", "estimate_usd",
+    out = {k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "progress_of", "detail", "cost_usd", "estimate_usd",
                                  "estimate_minutes", "version", "error", "result", "time")}
     from opentrain.kernel.jobs import seen_line
 
@@ -2715,7 +2742,7 @@ def version_register(ctx: ToolContext, source: str, base_model: str | None = Non
     src = (source or "").strip()
     here = resolve(ctx.project, src) if src and not src.startswith(("/vol/", "/adapters/", "modal-volume://",
                                                                     "hf://", "http")) else None
-    if here is not None and here.is_dir():  # a folder in the project: a local adapter, registered as it is
+    if here is not None and here.is_dir():  # a folder in the project, registered as it is
         guard(ctx.project, here)
         names, src = [src, *names], str(here)
     return _refuse(_server(ctx).t_version_register)(src, base_model, kind, dataset, [str(f) for f in files], names,
@@ -2761,7 +2788,7 @@ def export(ctx: ToolContext, out: str = "opentrain-export", version: str | None 
     from opentrain.data.export import push_weights
 
     if push_to and not version:
-        raise ToolError("push_to needs a version: name the trained version whose adapter goes to Hugging Face")
+        raise ToolError("push_to needs a version: name the version whose weights go to Hugging Face")
     p = Path(out).expanduser()
     p = p if p.is_absolute() else ctx.project.directory / p
     try:
@@ -3021,7 +3048,9 @@ def tools() -> list[Tool]:
           "version is registered or shipped. Set any status yourself; not_run, deferred, replaced, inconclusive "
           "and failed take a one-sentence `reason`; `evidence` refs are optional. scored needs a recorded eval or "
           "a succeeded job behind it. `built`: what you actually built (\"598 rows, 1 epoch\"), shown beside the plan's numbers. "
-          "`outcome`: won, lost, kept...; a loss `against` an eval within noise is recorded as inconclusive.",
+          "`outcome`: won, lost, kept...; a loss `against` an eval within noise is recorded as inconclusive. `id` can also "
+          "be a plan step whose job ended without its outcome being seen (its log ends in an error, or detached work "
+          "stopped): done or failed is then what you judge of it from its output.",
           S({"id": {"type": "string"}, "status": {"type": "string", "enum": list(STATUSES)},
              "reason": {"type": "string"}, "evidence": {"type": "array", "items": {"type": "string"}},
              "by": {"type": "string"}, "outcome": {"type": "string"}, "against": {"type": "string"},
@@ -3042,7 +3071,8 @@ def tools() -> list[Tool]:
             ["reason"]), work_end, changes_state=True),
         T("plan_show", "This chat's plan as it stands: each step's state, job, estimate, cost so far and result, "
           "whether it is approved, and the totals. A step's state is what all its runs come to (`all_runs`); `others`: what runs "
-          "outside the steps. States: planned, skipped, ready, running, succeeded, failed, cancelled.", S(), plan_show),
+          "outside the steps. States: planned, skipped, ready, running, succeeded, failed, cancelled.", S(), plan_show,
+          max_output=MAX_OUTPUT + 3 * (SHOWN + 100) // 2),
         T("sample_run", "Job: attempt training tasks n times each, several at once, each in its own history-free box, "
           "then verify every attempt by the task's tests. teacher: base (the default: the untrained base model), a trained "
           "version id (v1, v2: a keep-what-passes round on its own passes), or frontier (the user's Claude Code/Codex: no "
@@ -3096,8 +3126,9 @@ def tools() -> list[Tool]:
              "training": {"type": "object", "description": "e.g. {name, why, method, base_model, settings}"}}),
           recipe_set, title=lambda a: "recipes", changes_state=True),
         T("recipe_skip", "Go without OpenTrain's research, only when the person said so: `quote` is their words in "
-          "this chat, word for word. Until a recipe is filed, a plan that trains and every job that trains are held; "
-          "this lifts that hold (and stops a design that runs). Never on your own judgment, except in "
+          "this chat, or the option they picked on a card, word for word. Until a recipe is filed, a plan that trains and every job that trains are held; "
+          "this lifts that hold (and stops a design that runs). What they meant is read from the chat, so words about "
+          "something else are refused. Never on your own judgment, except in "
           "autonomous mode after a design ended without a recipe: then without a quote.",
           S({"quote": {"type": "string"}}, []), recipe_skip, title=lambda a: "go without research",
           changes_state=True),
@@ -3208,6 +3239,8 @@ def tools() -> list[Tool]:
              "expected_minutes": {"type": "number", "description": "how long you expect it to run; required for "
                                   "work a provider bills. Past it (and at 2x, 4x) you are told and must tell the "
                                   "person what it cost and whether it is still progressing. It is never stopped for it"},
+             "until_stopped": {"type": "boolean", "description": "true for what has no end of its own (a page, a "
+                               "server): nothing waits for it to finish"},
              "timeout_minutes": {"type": "number", "description": "a hard stop after this long. Left out, a Modal "
                                  "container (gpu=) stops at 6x expected_minutes (at least 1 h, at most 24 h) and "
                                  "other work runs until it ends or is stopped; a limit the person gave goes here"},
@@ -3269,10 +3302,12 @@ def tools() -> list[Tool]:
           permission=lambda a: [("promote", a["version"])], changes_state=True),
         T("versions", "Every model version, its gate decision, and what is live.", S(), versions),
         T("version_register", "Make weights trained outside OpenTrain a version, so dataset evals and the gate work "
-          "on them. source: a Hugging Face model (merged or not) or LoRA adapter (org/name), a LoRA adapter on the "
-          "opentrain Modal volume (/vol/adapters/<name>), or a LoRA adapter folder on this machine (a path; served "
-          "from here, exported by copying it). Checks it is there and records where it came from; an "
-          "adapter needs its base_model unless its adapter_config.json names it. data: the files it was trained on "
+          "on them. source: a Hugging Face model (merged or not) or LoRA adapter (org/name), or a folder holding "
+          "either: on this machine (a path; served from here), or on the opentrain Modal volume "
+          "(/vol/adapters/<name>, or where a job saved it; a whole model there is exported and run here, not yet "
+          "scored from there); a folder with both registers as the adapter. Checks its weights are all there and "
+          "records where it came from; an adapter needs its base_model unless its adapter_config.json names it, and a "
+          "whole model takes one too (the model it was made from). data: the files it was trained on "
           "(what a job_command script read; rows with messages, or prompt and answer columns), kept with it so the "
           "gate checks held-out rows against them; without it the verdict says its training data is unknown. "
           "scored_as: names these weights were already scored under (the label a practice or final eval by a "
@@ -3288,14 +3323,15 @@ def tools() -> list[Tool]:
           "'previous' (roll back).", S({"version": {"type": "string"}}, ["version"]), version_use,
           permission=lambda a: [("serve", a["version"])], changes_state=True),
         T("export", "Write tasks and the training set in open formats (Harbor, JSONL) for any trainer. With version: "
-          "also download that trained version's LoRA adapter (PEFT files) into <out>/weights/<version>; push_to "
-          "(owner/name) uploads it to a Hugging Face model repo, private unless public is true. Merging into the "
-          "base weights is not done here.",
+          "also download that version's weights (its LoRA adapter's PEFT files, or the whole model it was registered "
+          "as) into <out>/weights/<version>; push_to (owner/name) uploads them to a Hugging Face model repo, private "
+          "unless public is true. In the shell, `opentrain model export <version> --as merged|mlx|gguf` converts one "
+          "and `opentrain model run <version>` serves it on this machine.",
           S({"out": {"type": "string"}, "version": {"type": "string"}, "push_to": {"type": "string"},
              "public": {"type": "boolean"}}), export,
           permission=lambda a: [("export", a.get("out") or "*")] + (
               [("upload", f"Hugging Face {a['push_to']}" + (" (PUBLIC: anyone can download it)" if a.get("public")
                                                             else " (private to your account)"),
-                {"what": f"{a.get('version')}'s LoRA adapter", "publish": a["push_to"],
+                {"what": f"{a.get('version')}'s weights", "publish": a["push_to"],
                  "public": bool(a.get("public"))})] if a.get("push_to") else []), changes_state=True),
     ]

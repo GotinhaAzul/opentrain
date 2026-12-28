@@ -13,6 +13,7 @@ and the agent is woken when it ends. ``attach_pid`` follows something already ru
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -20,6 +21,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
@@ -29,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from opentrain.kernel import cost
+from opentrain.kernel.billing import claimed_apps
 from opentrain.kernel.failures import SAFE_ENV, SAFE_ENV_CODE, where
 from opentrain.kernel.jobs import JobCancelled, JobContext
 from opentrain.kernel.tool import ToolContext, ToolError, ToolResult
@@ -105,6 +108,7 @@ class _Progress:
         self.has_log = False  # a log file is read beside the output
         self.ahead: OrderedDict[str, int] = OrderedDict()  # {a line that gives numbers: times the log file is ahead with it; below 0: the output}
         self.end: int | None = None  # where the line being read ends in its file (``read_new``)
+        self.at: float | None = None  # when the lines being read were read (``read_new``)
         self.run: Any = None  # a ScriptRun: steps, loss and memory read from the output (kernel/script_run.py)
         self.scored: list[str] = []  # metric lines the script printed itself (``frozen.metric_of``): self-scored
         self.facts: Any = None  # kernel fallbacks and metric events kept on the job (kernel/job_facts.py)
@@ -129,15 +133,17 @@ class _Progress:
         self.run = ScriptRun(self.job, own_progress=own_progress, usd_per_hour=usd_per_hour)
         return self
 
-    def line(self, text: str, from_log: bool = False) -> None:
-        """One line of the job's output, or (``from_log``) of the log file it names (``log_path``)."""
+    def line(self, text: str, from_log: bool = False, at: float | None = None) -> None:
+        """One line of the job's output, or (``from_log``) of the log file it names (``log_path``). ``at``: when it was
+        printed, where the provider says; else when it was read, one time for all the lines read in one go."""
+        at = at or self.at
         if self._twice(text, from_log):
             return
         if self.on_line is not None:
             self.on_line(text)
         heard = None
         if self.run is not None:
-            self.run.line(text)
+            self.run.line(text, at)
             heard, self.run.heard = self.run.heard, None
         result = None
         if '"metric"' in text:
@@ -171,7 +177,7 @@ class _Progress:
                 phase = _PHASE.search(m.group(1))
                 total = re.search(r"\btotal=(\d+)", m.group(1))
                 self.run.declared(int(vals["step"]), int(total.group(1)) if total else None,
-                                  phase.group(1) if phase else None)
+                                  phase.group(1) if phase else None, at)
         elif result:
             self._row({"metric": result["metric"], "value": result["value"]}, from_log)
         elif heard:  # a trainer's own log line, in its own words
@@ -320,7 +326,8 @@ def read_new(path: Path, pos: int, line: Callable[[str], None], final: bool = Fa
     """The lines written to ``path`` past ``pos`` (whole lines only, at most 1 MB a read), each to ``line``;
     ``final``: the writer has ended, so everything left, a last line with no newline too. Returns the new position:
     the job keeps it (``out_pos``) so a server that follows it again starts there. ``prog`` is told where each line
-    ends, which its rows keep."""
+    ends, which its rows keep, and when they were read."""
+    now = time.time()
     while True:
         try:
             with open(path, "rb") as f:
@@ -344,10 +351,10 @@ def read_new(path: Path, pos: int, line: Callable[[str], None], final: bool = Fa
         for raw in chunk.split(b"\n"):
             at += len(raw) + 1
             if prog is not None:
-                prog.end = min(at, pos + step)
+                prog.end, prog.at = min(at, pos + step), now
             line(raw.decode(errors="replace"))
         if prog is not None:
-            prog.end = None
+            prog.end = prog.at = None
         pos += step
         if not more:
             return pos
@@ -480,6 +487,22 @@ def _ended_remote(rem: dict[str, Any], seconds: float) -> str:
             "gives no exit status for a detached app, so whether that work succeeded was not seen here (an "
             f"unverified end): read its own output (`modal app logs {first}`, or the files it wrote) before "
             "relying on it")
+
+
+def _log_ends_in(jobs: Any, job_id: str) -> dict[str, str]:
+    """For the result of a job that did not fail by its exit code: the error its log ends in, when it ends in one. A
+    script can catch its own error, or lose one part of its work, and exit 0. What the job wrote stands either way, so
+    this is a fact of its own beside the state: the plan does not count the step done until someone looked
+    (``plan.unverified``)."""
+    from opentrain.kernel.failures import crash_in_log
+
+    crash = crash_in_log(jobs.logs(job_id, 2000))
+    return {"log_ends_in": crash} if crash else {}
+
+
+def _log_ends_in_line(r: dict[str, Any]) -> str:
+    return (f", but its log ends in an error: {r['log_ends_in']} (whether that lost any of its work was not seen here: "
+            "what it wrote says, and `plan item` with its plan step's id records what you found)") if r.get("log_ends_in") else ""
 
 
 def _reading(watch: ModalWatch | None) -> Any:
@@ -616,7 +639,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                 python: str | None = None, inputs: list[str] | None = None, parent: str | None = None,
                 secrets: list[str] | None = None, base_model: str | None = None, kernels: str | None = None,
                 wake_on_metrics: list[str] | None = None, method: str | None = None,
-                view: list[dict[str, Any]] | None = None) -> ToolResult:
+                view: list[dict[str, Any]] | None = None, until_stopped: bool = False) -> ToolResult:
     """``env``: more environment for the command (a ladder's custom rung: where its rows are); not an argument the
     agent sees. ``gpu``, ``image``, ``pip`` or ``apt``: the command is an entry point run on Modal in that
     image (``managed_job``); OpenTrain writes the Modal app. Every job gets an output folder (``OT_OUT``), its
@@ -693,12 +716,14 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
         job.note(command=command, workdir=str(cwd), pid=attach_pid, log_path=str(log_file) if log_file else None,
                  usd_per_hour=usd_per_hour, provider=cost_source or None,
                  estimate_usd=cost_usd, reservation=rid, began=time.time(), cancel_command=cancel_command,
-                 cost_command=cost_command, expected_minutes=expected_minutes,
+                 cost_command=cost_command, expected_minutes=expected_minutes, **({"until_stopped": True} if until_stopped else {}),
                  deadline=time.time() + timeout_minutes * 60 if timeout_minutes else None)  # a restart keeps it
-        # Modal apps the command starts, whatever their name: listed in `gpus`, billed to this job when its own
-        # output names them (or no other job ran when they appeared)
-        watch = ModalWatch(job.job_id, str(ctx.project.state), usd_per_hour, job.log,
-                           on_claim=lambda apps: job.note(modal_apps=apps)).start() if command else None
+        # Modal apps the command starts: listed in `gpus` and billed to this job when OpenTrain's launcher named them
+        # or the job's output has their page
+        watch = ModalWatch(job.job_id, str(ctx.project.state), usd_per_hour, lambda text: job.log(text, own=True),
+                           on_claim=lambda apps: job.note(modal_apps=apps),
+                           launched=mj.app_names(_jobs(ctx).get(job.job_id)),
+                           taken=lambda: claimed_apps(ctx.project.store, job.job_id)).start() if command else None
         prog = _Progress(job, cwd, progress_regex, progress_files, total, watch.line if watch is not None else None) \
             .follow(own_progress=bool(progress_regex or progress_files), usd_per_hour=usd_per_hour)
         prog.has_log = log_file is not None
@@ -886,17 +911,14 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                         "be read", own=True)
         prog.tick()
         _end_facts(job, ctx.project.state, local_out, None if managed else output_dir, cwd, t0, kspec)
-        if code:
-            raise RuntimeError(_with_report(f"exit code {code}. Last log lines:\n"
-                                            + "\n".join(_jobs(ctx).logs(job.job_id, TAIL)),
-                                            _jobs(ctx).get(job.job_id), cwd, ctx.project))
-        from opentrain.kernel.failures import crash_in_log, passed_errors
+        from opentrain.kernel.failures import ExitError, passed_errors
 
-        crash = crash_in_log(_jobs(ctx).logs(job.job_id, 2000))
-        if crash:  # exit 0 is not success when the log ends in a crash (a script that swallows its own error)
-            raise RuntimeError(_with_report(f"exit code {code or 0}, but the log ends in a crash: {crash}. Last log "
-                                            "lines:\n" + "\n".join(_jobs(ctx).logs(job.job_id, TAIL)),
-                                            _jobs(ctx).get(job.job_id), cwd, ctx.project))
+        if code:
+            raise ExitError(_with_report(f"exit code {code}. Last log lines:\n"
+                                         + "\n".join(_jobs(ctx).logs(job.job_id, TAIL)),
+                                         _jobs(ctx).get(job.job_id), cwd, ctx.project),
+                            code, _jobs(ctx).logs(job.job_id))
+
         pred = mj.check_predictions(local_out / mj.PREDICTIONS)
         job.note(predictions=pred, lineage={**lin, "output_checkpoint": remote_ckpt or _checkpoint(output_dir,
                                                                                                     local_out, cwd)})
@@ -912,12 +934,14 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
             logging.getLogger("opentrain").exception("self-scored lines of %s", job.job_id)
         passed = passed_errors(_jobs(ctx).logs(job.job_id, 2000))
         return {"exit": code, "seconds": round(time.time() - t0, 1), "cost_usd": spent or None,
+                **_log_ends_in(_jobs(ctx), job.job_id),
                 **({"errors_on_the_way": passed} if passed else {}),
                 "outputs": str(local_out), **({"predictions": pred["path"]} if pred else {}),
                 **({"remote": {"app": remote[0], "state": remote[1], "verified": False}} if remote else {})}
 
     # model folders it wrote, however it ends: candidates the deliverable lists until one is a version
-    work = _keeps_written(_on_account(run, account), ctx.project, local_out, None if managed else output_dir, cwd, in_workdir=kspec is None)
+    work = _on_account(_keeps_written(run, ctx.project, local_out, None if managed else output_dir, cwd,
+                                      key=key if managed else None), account)
 
     def summary(r: Any) -> str:
         tail = _jobs(ctx).logs(job["id"], TAIL)
@@ -935,6 +959,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
         else:
             head = (f"Exit code {r.get('exit')}" if r.get("exit") is not None else "The process ended") + \
                 f" after {r['seconds']:.0f}s"
+        head += _log_ends_in_line(r)
         if errs := r.get("errors_on_the_way"):
             head += (f". It went on after {len(errs)} error{'s' if len(errs) != 1 else ''} in its log and finished, so "
                      f"check what was skipped: {'; '.join(errs[:3])}" + (f"; and {len(errs) - 3} more" if len(errs) > 3 else ""))
@@ -1040,8 +1065,8 @@ def _end_facts(job: JobContext, state: Path, local_out: Path, output_dir: str | 
     from opentrain.kernel.job_facts import wrote
 
     try:
-        job.note(wrote=wrote(local_out, output_dir, cwd, began, in_workdir=kspec is None,
-                             state=state))
+        job.note(wrote=wrote(local_out, output_dir, cwd, began, in_workdir=kspec is None, state=state,
+                             left=(job.jobs.get(job.job_id).get("left_on_volume") if kspec is not None else None)))
     except Exception:  # noqa: BLE001 - a fact about the result, never a reason to lose it
         logging.getLogger("opentrain").exception("what job %s wrote", job.job_id)
     if kspec is None:
@@ -1078,31 +1103,40 @@ def _on_account(work: Callable[[JobContext], Any], profile: str | None) -> Calla
 
 
 def _keeps_written(work: Callable[[JobContext], Any], project: Any, local_out: Path, output_dir: str | None,
-                   cwd: Path, in_workdir: bool) -> Callable[[JobContext], Any]:
+                   cwd: Path, key: str | None = None) -> Callable[[JobContext], Any]:
     """``work`` with the model folders it wrote recorded as candidates (``candidates.from_job``) whatever its
     end: a job that saved weights and then crashed, timed out or was cancelled still wrote them. Its ``wrote``
-    record is taken first when the end it reached did not take it. A failed record never changes how the job
-    ends."""
+    record is taken first when the end it reached did not take it; for OpenTrain's Modal job (``key``) that is read
+    from the volume (``_left_by_stopped``). A failed record never changes how the job ends."""
 
     def run(job: JobContext) -> Any:
         exc: BaseException | None = None
+        started = time.time()
+        result: Any = None
         try:
-            return work(job)
+            result = work(job)
+            return result
         except BaseException as e:
             exc = e
             raise
         finally:
             try:
                 j = job.jobs.get(job.job_id) or {}
-                if j.get("wrote") is None:
+                unread = bool(key) and ((j.get("left_on_volume") or {}).get("at") or 0) < started
+                if unread:
+                    _left_by_stopped(job, key, local_out)
+                    j = job.jobs.get(job.job_id) or j
+                if unread or j.get("wrote") is None:
                     from opentrain.kernel.job_facts import wrote
 
                     job.note(wrote=wrote(local_out, output_dir, cwd, float(j.get("began") or time.time()),
-                                         in_workdir=in_workdir, state=project.state))
+                                         in_workdir=key is None, state=project.state,
+                                         left=j.get("left_on_volume") if key else None))
                     j = job.jobs.get(job.job_id) or j
                 from opentrain.evals.candidates import from_job
 
-                from_job(project.state, j, project.directory, job_state=_ended_as(job, exc))
+                from_job(project.state, j, project.directory, job_state=_ended_as(job, exc),
+                         log_ends_in=(result or {}).get("log_ends_in"))
             except Exception:  # noqa: BLE001 - a record beside the result, never a reason to lose it
                 logging.getLogger("opentrain").exception("model folders written by %s", job.job_id)
 
@@ -1509,30 +1543,30 @@ def resume(jobs: Any, j: dict[str, Any]) -> bool:
                 spent, _, _ = cost.book(project, j["id"], metered=cost.metered(meter.reading() if meter.apps else None),
                                         accrued=cost.accrued(j, ended(), "to its end, followed after a restart"))
         code = (kept_exit(j.get("out_path")) or (None, 0.0))[0]
-        from opentrain.kernel.failures import crash_in_log
-
-        crash = None if code else crash_in_log(jobs.logs(j["id"], 2000))
         # it writes its exit code last, whatever the code: with none, it was killed
         killed = code is None and bool(j.get("keeps_exit")) and not remote
-        if code or crash or killed:
-            why = (f"exit code {code}" if code else f"the log ends in a crash: {crash}" if crash else
-                   "the process was killed before it could finish (it left no exit code)")
-            raise RuntimeError(_with_report(f"{why}. Last log lines:\n" + "\n".join(jobs.logs(j["id"], TAIL)),
-                                            jobs.get(j["id"]), workdir, project))
+        if code or killed:
+            from opentrain.kernel.failures import ExitError
+
+            why = f"exit code {code}" if code else "the process was killed before it could finish (it left no exit code)"
+            message = _with_report(f"{why}. Last log lines:\n" + "\n".join(jobs.logs(j["id"], TAIL)),
+                                   jobs.get(j["id"]), workdir, project)
+            raise ExitError(message, code, jobs.logs(j["id"])) if code else RuntimeError(message)
         return {"exit": code, "seconds": round(ended() - t0, 1), "cost_usd": spent or None,
+                **_log_ends_in(jobs, j["id"]),
                 **({"remote": {"app": remote[0], "state": remote[1], "verified": False}} if remote else {})}
 
     def summary(r: Any) -> str:
         head = (_ended_remote(r["remote"], r["seconds"]) if r.get("remote") else
                 (f"Exit code {r['exit']}" if r.get("exit") is not None else "The process ended")
                 + f" after {r['seconds']:.0f}s")
-        return _with_report(f"{head} (followed again after a server restart). Last log lines:\n"
+        return _with_report(f"{head} (followed again after a server restart){_log_ends_in_line(r)}. Last log lines:\n"
                             + "\n".join(jobs.logs(j["id"], TAIL)), jobs.get(j["id"]), workdir, project)
 
     out_dir = Path(j["outputs"]) if j.get("outputs") else workdir / ".no-outputs"
     jobs.start_local(j.get("session_id"), "command", j.get("title") or "command",
-                     _keeps_written(_on_account(work, j.get("modal_profile")), project, out_dir, j.get("output_dir"),
-                                    workdir, in_workdir=True),
+                     _on_account(_keeps_written(work, project, out_dir, j.get("output_dir"), workdir),
+                                 j.get("modal_profile")),
                      summarize=summary, job_id=j["id"])
     return True
 
@@ -1558,7 +1592,7 @@ def _ended_on_volume(job: JobContext, key: str, local_out: Path, seen: Any) -> t
     the facts, how many files came back). Nothing here depends on a local client having lived to the end."""
     from opentrain.kernel import managed_job as mj
 
-    facts = mj.left_on_volume(key)
+    facts = {"at": time.time(), **mj.left_on_volume(key)}
     job.note(left_on_volume=facts)
     try:
         copied = mj.fetch_small(key, local_out, facts)
@@ -1575,6 +1609,86 @@ def _ended_on_volume(job: JobContext, key: str, local_out: Path, seen: Any) -> t
         return (int(code) if code is not None else None), facts, copied
     except (TypeError, ValueError):
         return None, facts, copied
+
+
+def _reader(key: str) -> str:
+    """The name of the thread that reads a stopped job's folder."""
+    return f"read {key}"
+
+
+def _read_stopped(key: str, launched: str | None, local_out: Path, wait: bool) -> dict[str, Any]:
+    """What a stopped Modal job left on the volume, with where its app stood when it was read (``app``, ``mj.APP_END``).
+    The volume is read before the app list is asked, so a slow list costs no file, and again once Modal lists the app as
+    stopped: a container being stopped may still save. ``wait``: ask again while the app is stopping. It has
+    ``LOOK_SECONDS`` in all, in a thread of its own; then the last read is what is known."""
+    from opentrain.kernel import managed_job as mj
+
+    got = {"at": time.time(), "path": f"{mj.REMOTE_ROOT}/{key}", "error": f"no answer from Modal in {mj.LOOK_SECONDS:g} s"}
+    over = threading.Event()
+
+    def read(app: str) -> None:
+        nonlocal got
+        facts = {"at": time.time(), "app": app, **mj.left_on_volume(key)}
+        if got.get("error") or not facts.get("error"):
+            got = facts
+        mj.fetch_small(key, local_out, facts)
+
+    def look() -> None:
+        nonlocal got
+        read("not asked")
+        while not over.is_set():
+            app = mj.app_end(key, launched)
+            got = {**got, "app": "running" if app == "stopped" else app}  # what is read so far was read before it stopped
+            if app == "stopped":
+                return read(app)
+            if app != "running" or not wait:
+                return
+            over.wait(2)
+
+    reader = threading.Thread(target=contextvars.copy_context().run, args=(look,), daemon=True,  # the job's Modal account
+                              name=_reader(key))
+    reader.start()
+    reader.join(mj.LOOK_SECONDS)
+    over.set()
+    return got
+
+
+def _left_by_stopped(job: JobContext, key: str, local_out: Path) -> None:
+    """What OpenTrain's Modal job left when it did not end by itself (stopped, past its timeout, cut at its launch): the
+    same record ``_ended_on_volume`` keeps, with ``app``. The stop was sent before this, and the job ends whatever Modal
+    answers."""
+    from opentrain.kernel import managed_job as mj
+
+    launched = ((job.jobs.get(job.job_id) or {}).get("provider_ref") or {}).get("app_id")
+    facts = _read_stopped(key, launched, local_out, wait=True)
+    job.note(left_on_volume=facts)
+    job.log(mj.left_line(facts), own=True)
+
+
+def look_again(jobs: Any, job_id: str) -> None:
+    """Read an ended Modal job's folder once more, when its record says what it saved is not known (``left_on_volume``
+    could not be read, or was read before its app had stopped): called when someone asks how the job stands. Once the
+    app was stopped, or a second look found no app of it listed, there is no more to learn."""
+    from opentrain.evals.candidates import from_job
+    from opentrain.kernel.job_facts import wrote
+
+    j = jobs.get(job_id)
+    left = j.get("left_on_volume") or {}
+    if j["state"] not in ("succeeded", "failed", "cancelled") or not j.get("run_key") or left.get("last") or not (
+            left.get("error") or left.get("app", "stopped") != "stopped"):
+        return
+    if any(t.name == _reader(j["run_key"]) for t in threading.enumerate()):  # Modal has not answered the last look yet
+        return
+    local_out, project = Path(j["outputs"]), jobs.project
+    with using(j.get("modal_profile")):
+        facts = _read_stopped(j["run_key"], (j.get("provider_ref") or {}).get("app_id"), local_out, wait=False)
+    if facts.get("error"):
+        return
+    facts["last"] = facts["app"] == "not listed"
+    jobs.store.update("job", job_id, {"left_on_volume": {**{k: None for k in left}, **facts}, "wrote": wrote(
+        local_out, None, Path(j["workdir"]), float(j.get("began") or 0), state=project.state, left=facts)})
+    from_job(project.state, jobs.get(job_id), project.directory, job_state=j["state"],
+             log_ends_in=(j.get("result") or {}).get("log_ends_in"))
 
 
 def _note_up(job: JobContext, text: str) -> None:
@@ -1650,10 +1764,10 @@ def _follow_managed(job: JobContext, key: str, local_out: Path, cancel_command: 
     else:
         rm.keep_ref(job, ref)
 
-    def line(text: str) -> None:
+    def line(text: str, at: float | None = None) -> None:
         _note_up(job, text)
         job.log(text)
-        prog.line(text)
+        prog.line(text, at=at)
 
     def each() -> None:
         tick()
@@ -1663,8 +1777,12 @@ def _follow_managed(job: JobContext, key: str, local_out: Path, cancel_command: 
                      on_cancel=lambda: cancel_remote(cancel_command, cwd, job.log))
     code, facts, _ = _ended_on_volume(job, key, local_out, seen)
     if code is None:
-        raise RuntimeError(f"Modal says the work stopped ({seen.said}), and no record of its entry ending was found. "
-                           f"{mj.left_line(facts)}")
+        from opentrain.kernel.failures import JobFailure
+
+        left = mj.left_line(facts)
+        raise JobFailure(f"Modal says the work stopped ({seen.said}), and no record of its entry ending was found. {left}",
+                         kind="provider_stopped", facts={"app": ref.get("app_id"), "provider_state": seen.state,
+                                                         "left_on_volume": left})
     return code
 
 
@@ -1694,10 +1812,10 @@ def resume_managed(jobs: Any, j: dict[str, Any]) -> bool:
         prog = _Progress(job, workdir, None, None, None).follow(usd_per_hour=per_hour)
         outputs = _outputs(job, key, None)
 
-        def line(text: str) -> None:
+        def line(text: str, at: float | None = None) -> None:
             _note_up(job, text)
             job.log(text)
-            prog.line(text)
+            prog.line(text, at=at)
 
         def each() -> None:
             outputs.check()
@@ -1768,24 +1886,24 @@ def resume_managed(jobs: Any, j: dict[str, Any]) -> bool:
             how = f"its entry exited {code}" if code is not None else "no record of its entry ending was found"
             message = f"followed after a server restart: {how}. {said} Last log lines:\n" + "\n".join(
                 jobs.logs(j["id"], TAIL))
-            if code is not None:  # its own code's exit: what it printed says why
-                raise RuntimeError(message)
-            from opentrain.kernel.failures import JobFailure
+            from opentrain.kernel.failures import ExitError, JobFailure
 
+            if code is not None:  # its own code's exit: what it printed says why
+                raise ExitError(message, code, jobs.logs(j["id"]))
             raise JobFailure(message, kind="provider_stopped" if live else "restart_lost",
                              facts={"app": ref.get("app_id"), "provider_state": seen.state, "left_on_volume": said})
         return {"exit": 0, "seconds": round(time.time() - t0, 1), "cost_usd": spent or None,
-                "outputs": str(local_out), "copied": copied, "left_on_volume": facts,
+                "outputs": str(local_out), "copied": copied, "left_on_volume": facts, **_log_ends_in(jobs, j["id"]),
                 **({"predictions": pred["path"]} if pred else {})}
 
     def summary(r: Any) -> str:
         return _with_report(f"Its entry exited 0 on Modal (followed again after a server restart; {r['seconds']:.0f}s "
-                            f"since it began). {mj.left_line(r.get('left_on_volume'))} {r.get('copied', 0)} small "
+                            f"since it began){_log_ends_in_line(r)}. {mj.left_line(r.get('left_on_volume'))} {r.get('copied', 0)} small "
                             f"files came back to {r.get('outputs')}. Last log lines:\n"
                             + "\n".join(jobs.logs(j["id"], TAIL)), jobs.get(j["id"]), workdir, project)
 
     jobs.start_local(j.get("session_id"), "command", j.get("title") or "command",
-                     _keeps_written(_on_account(work, j.get("modal_profile")), project, local_out, None, workdir,
-                                    in_workdir=False),
+                     _on_account(_keeps_written(work, project, local_out, None, workdir, key=key),
+                                 j.get("modal_profile")),
                      summarize=summary, job_id=j["id"])
     return True

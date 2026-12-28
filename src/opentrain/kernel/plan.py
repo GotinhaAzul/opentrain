@@ -77,8 +77,16 @@ class PlanError(ValueError):
 
 ENDED_BADLY = ("failed", "cancelled")
 ENDED = ("succeeded", *ENDED_BADLY)
+
+
+def as_judged(job: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The job as its plan step and work item count it: one the agent judged failed (``settle``) failed, with its reason."""
+    said = (job or {}).get("judged") or {}
+    return {**job, "state": "failed", "error": said["reason"]} if said.get("status") == "failed" else job
+
+
 def _job(project: Any, step: dict[str, Any]) -> dict[str, Any]:
-    return (project.store.get("job", step["job_id"]) if step.get("job_id") else None) or {}
+    return as_judged(project.store.get("job", step["job_id"]) if step.get("job_id") else None) or {}
 
 
 def finished_at(project: Any, rec: dict[str, Any]) -> float | None:
@@ -569,8 +577,11 @@ def _needs(i: int, needs: Any) -> list[str]:
     return [str(n).strip()[:60] for n in needs if str(n).strip()]
 
 
-def approve(project: Any, sid: str, skip: list[str] | None = None, by: str = "person") -> dict[str, Any]:
-    """Approve the chat's plan minus ``skip``. ``by``: the person, or ``autonomous`` (autonomous mode)."""
+def approve(project: Any, sid: str, skip: list[str] | None = None, by: str = "person",
+            revision: int | None = None) -> dict[str, Any]:
+    """Approve the chat's plan minus ``skip``. ``by``: the person, or ``autonomous`` (autonomous mode). The same
+    approval given again (a second click, a request sent twice) changes nothing: ``approved_at`` stays. ``revision``:
+    the plan the person read; one that was set again since is not approved unseen."""
     rec = _record(project, sid)
     if rec is None:
         raise PlanError("this chat has no plan to approve")
@@ -582,7 +593,11 @@ def approve(project: Any, sid: str, skip: list[str] | None = None, by: str = "pe
     readiness = assess(project, [s for s in rec["steps"] if s["id"] not in skip])
     with lock_for(f"plan:{root_session(project, sid)}"):
         rec = _record(project, sid) or rec  # a job may have joined it meanwhile
+        if revision is not None and revision != rec.get("revision", 1):
+            raise PlanError("the plan changed after you opened it, so nothing was approved: read it again, then approve")
         steps = [{**s, "skipped": s["id"] in skip} for s in rec["steps"]]
+        if rec.get("approved") and steps == rec["steps"] and (rec.get("approved_by") == by or by_person(rec)):
+            return show(project, sid)
         now = time.time()
         history = rec.get("approvals", [])
         if not rec.get("approved"):
@@ -598,6 +613,20 @@ def approve(project: Any, sid: str, skip: list[str] | None = None, by: str = "pe
         artifacts.save(project.state, id=artifact_id, kind="canonical_plan", title="Plan", session_id=rec["session_id"],
                        source="system", blocks=[{"type": "text", "text": "The approved plan, updated as its steps run."}])
     return show(project, sid)
+
+
+def tell_approval(project: Any, sid: str) -> None:
+    """Set the agent to work on the plan the person approved with its button, once for each approval: which one it was
+    told of is on the plan (``told``), so a request sent again, or an app page opened before an update that still sends
+    its own message, wakes nobody twice, and an approval saved just before a crash still reaches the agent."""
+    rec = _record(project, sid) or {}
+    if not rec.get("approved") or rec.get("approved_by") != "person" or rec.get("told") == rec["approved_at"]:
+        return
+    steps = show(project, sid)["steps"]
+    dropped = "; ".join(s["label"] for s in steps if s.get("skipped")) or "none"
+    project.services["runner"].prompt(sid, f"Plan approved. Dropped: {dropped}. Run the approved steps.", said="",
+                                      approved=[s["label"] for s in steps if not s.get("skipped")])
+    project.store.update("plan", rec["id"], {"told": rec["approved_at"]})
 
 
 def by_person(rec: dict[str, Any]) -> bool:
@@ -726,8 +755,14 @@ def require(project: Any, sid: str, kind: str, smoke: bool = False, about: str |
 
     root = root_session(project, sid)
     with lock_for(f"plan:{root}"):
-        step = _require(project, sid, kind, smoke, about, root, prefer, named)
         call = CALL.get()  # a tool call (its context reaches the thread a sync tool runs in)
+        for key, held in list(_holds.items()) if call is not None else ():
+            of, _, taken = key.rpartition(":")
+            if of == root and held[0] is not call and _held(root, taken) and call.tool \
+                    and held[0].mark(project) == call.mark(project):
+                raise PlanError(f"Not run (plan step): this same call is already starting its job for {taken}. "
+                                "Another arm beside it needs something that differs")
+        step = _require(project, sid, kind, smoke, about, root, prefer, named)
         if step and call is not None:
             _holds[f"{root}:{step}"] = (call, time.time(), about)
         return step
@@ -813,11 +848,7 @@ def _named_step(project: Any, rec: dict[str, Any], kind: str, smoke: bool, about
     if (call := CALL.get()) is not None:
         mine = call.mark(project)
         for s in (s for s in steps if _root(steps, s["id"]) == _root(steps, step["id"])):
-            held = _holds.get(f"{root}:{s['id']}") if _held(root, s["id"]) else None
             running = project.store.get("job", s["job_id"]) if s.get("job_id") else None
-            if held and held[0].mark(project) == mine:
-                raise PlanError(f"Not run (plan step): this same call is already starting its job for {s['id']}. "
-                                "Another arm beside it needs something that differs")
             if running and running.get("plan_call") == mine and running.get("state") not in ("succeeded", "failed", "cancelled"):
                 raise PlanError(f"Not run (plan step): this same call already runs as job {running['id']} "
                                 f"({s['id']}). Another arm beside it needs something that differs")
@@ -1243,15 +1274,64 @@ def unfiled(project: Any, sid: str) -> list[dict[str, Any]]:
             for r, j in groups(project, rec)[1] if r.get("fits")]
 
 
-def unverified(job: dict[str, Any] | None) -> bool:
+def unseen(job: dict[str, Any] | None) -> bool:
     """The job ended without its outcome being seen: detached provider work that stopped on its own (Modal gives
-    no exit status). Its step ran to an end but is not counted as done well."""
+    no exit status), or an exit 0 whose log ends in an error."""
     r = (job or {}).get("result")
-    return isinstance(r, dict) and isinstance(r.get("remote"), dict) and r["remote"].get("verified") is False
+    if not isinstance(r, dict):
+        return False
+    return bool(r.get("log_ends_in")) or (isinstance(r.get("remote"), dict) and r["remote"].get("verified") is False)
+
+
+def unverified(job: dict[str, Any] | None) -> bool:
+    """``unseen``, and the agent has not said what it came to (``settle``). Its step ran to an end but is not counted as
+    done well."""
+    return unseen(job) and not job.get("judged")
 
 
 UNVERIFIED = ("ended without its outcome being seen, so it is not a step done; its job's result says where its "
               "own output is")
+
+
+def _check(job: dict[str, Any]) -> str:
+    """How an ``unseen`` job's step stands, in words: what was not seen, and what the agent judged of it."""
+    error, said = job["result"].get("log_ends_in"), job.get("judged")
+    how = f"counted {said['status']} by the agent, from its output" + (f": {said['reason']}" if said["reason"] else "") if said else UNVERIFIED
+    return how + (f". Its log ends in an error: {error}" if error else "")
+
+
+def has_step(project: Any, sid: str, step_id: str) -> bool:
+    return any(s["id"] == step_id for s in (_record(project, sid) or {}).get("steps") or [])
+
+
+def settle(project: Any, sid: str, step_id: str, status: str, reason: str = "") -> dict[str, Any]:
+    """The agent's own word on a step whose job ended ``unseen``: done or failed. Kept on the job, so a new run of the step
+    stands by itself. Every other step's state is its job's. Returns the step as shown."""
+    step = next((s for s in show(project, sid)["steps"] if s["id"] == step_id), None)
+    job = project.store.get("job", step["job_id"]) if step and step.get("job_id") else None
+    if job is None or job.get("state") not in ENDED or not unseen(job):
+        raise PlanError(f"step {step_id} takes its state from its job ({(step or {}).get('state', 'not run')}): only one whose "
+                        "job ended without its outcome being seen is yours to settle")
+    if status not in ("done", "failed"):
+        raise PlanError("a plan step is settled as done or failed")
+    if status == "failed" and not reason.strip():
+        raise PlanError("To mark it failed, say why in a sentence (`reason`)")
+    project.store.update("job", job["id"], {"judged": {"status": status, "reason": " ".join(reason.split()), "at": time.time()}})
+    return next(s for s in show(project, sid)["steps"] if s["id"] == step_id)
+
+
+def unsettled(project: Any, sid: str) -> list[dict[str, str]]:
+    """The plan's ``unverified`` steps, as the reminders name open work."""
+    return [{"id": s["id"], "title": f"{s['label']} (plan step: its job ended, what it came to is not recorded)"}
+            for s in (show(project, sid) or {}).get("steps") or []
+            if s.get("verified") is False and not s.get("of") and not s.get("skipped")]
+
+
+def unseen_ends(project: Any, sid: str) -> list[str]:
+    """The plan's steps whose job ended ``unseen``, one line each, for what is said when a run ends."""
+    steps = (show(project, sid) or {}).get("steps") or []
+    return [f"{s['id']} {s['label']} [job {s['job_id']}]: {s['check']}" for s in steps
+            if s.get("check") and not s.get("of") and not s.get("skipped")]
 
 
 def active_jobs(project: Any) -> list[dict[str, Any]]:
@@ -1268,7 +1348,7 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
     by_step = {g["step"]["id"]: g for g in planned}
     steps, spent, estimate = [], 0.0, 0.0
     for s in rec["steps"]:
-        own = project.store.get("job", s["job_id"]) if s.get("job_id") else None
+        own = _job(project, s) or None
         if s.get("added") and own is None and not str(s["id"]).startswith("p"):
             continue  # a run whose job never started
         g = by_step.get(s["id"])
@@ -1279,7 +1359,8 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
         if g:
             s = {**s, "job_id": (job or own or {}).get("id"),
                  "all_runs": [{"job_id": j["id"], "state": j["state"] if j["state"] in ENDED else "running",
-                               "title": j.get("title") or ""} for _, j in g["runs"]]}
+                               "title": j.get("title") or "", **({"verified": False} if unverified(j) else {})}
+                              for _, j in g["runs"]]}
         elif is_loose(s):
             s = {**s, "unfiled": True}
         if not s.get("skipped"):
@@ -1297,7 +1378,7 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
         steps.append({**s, "note": note, "state": state, "cost_usd": cost, **({"sends": SENDS[s["kind"]]} if s["kind"] in SENDS else {}), "cost_source": (own or {}).get("cost_source") or
                       ("estimate" if cost else None), "result": result,
                       "error": (job or {}).get("error"), "started": t.get("started"), "ended": t.get("ended"),
-                      **({"verified": False, "check": UNVERIFIED} if unverified(job) else {}),
+                      **({"verified": False} if unverified(job) else {}), **({"check": _check(job)} if unseen(job) else {}),
                       **{k: job[k] for k in ("rungs", "skip_reason") if (job or {}).get(k)}})
     from opentrain.kernel import review
 

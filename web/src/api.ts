@@ -151,6 +151,8 @@ export type Job = {
   title: string;
   state: "running" | "succeeded" | "failed" | "cancelled";
   progress?: number | null;
+  /** The phase `progress` counts, when the job named one; whether other phases follow is not known. */
+  progress_of?: string | null;
   experiment?: Experiment;
   detail?: string;
   cost_usd?: number;
@@ -173,7 +175,7 @@ export type Job = {
   views?: { kind?: string }[];
   method?: string;
   epochs?: number | null;
-  steps_seen?: { total?: number } | null;
+  steps_seen?: { total?: number; first?: [number, number]; last?: [number, number] } | null;
   /** Running counts some local jobs report (generated bugs: kept, tried, dropped by reason). */
   counts?: { kept: number; tried: number; dropped: Record<string, number>; limit: number };
   time?: { created?: number; started?: number; ended?: number };
@@ -308,7 +310,7 @@ export type PlanStep = {
   of?: string;
   /** Every job that ran for this step, oldest first. The step's own state, times and result are what they come to,
    *  worked out by the server (`standing` in kernel/plan.py): never work it out again here. */
-  all_runs?: { job_id: string; state: PlanStepState; title: string }[];
+  all_runs?: { job_id: string; state: PlanStepState; title: string; verified?: boolean }[];
   /** A job on no step yet, not a step: it is in the plan's `others` while it runs. */
   unfiled?: boolean;
   kind: string;
@@ -321,6 +323,10 @@ export type PlanStep = {
   skipped?: boolean;
   job_id?: string | null;
   state: PlanStepState;
+  /** False: its job ended without its outcome being seen, and the agent has not said what it came to. */
+  verified?: boolean;
+  /** How such a step stands, in words, also once the agent has judged it. */
+  check?: string;
   cost_usd?: number | null;
   cost_source?: "estimate" | "modal" | null;
   result?: string | null;
@@ -464,7 +470,7 @@ export type Board = {
   live: { version: string | null; dataset: string | null };
   training: TrainRun[];
   gate: Gate | null;
-  running: { id: string; kind: string; title: string; progress?: number | null; detail?: string; dataset?: string; target?: string }[];
+  running: { id: string; kind: string; title: string; progress?: number | null; progress_of?: string | null; detail?: string; dataset?: string; target?: string }[];
   proposals: Proposal[];
   coding?: { tasks: number; heldout: number; examples: number };
 };

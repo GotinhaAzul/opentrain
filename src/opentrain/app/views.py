@@ -392,7 +392,7 @@ def _compute(project: Any, j: dict[str, Any], *, count_examples: bool = True) ->
     started, ended = t.get("started") or t.get("created"), t.get("ended")
     out: dict[str, Any] = {
         "id": j["id"], "title": j.get("title"), "kind": j.get("kind"), "state": j.get("state"),
-        "session_id": j.get("session_id"), "progress": j.get("progress"), "detail": j.get("detail"),
+        "session_id": j.get("session_id"), "progress": j.get("progress"), "progress_of": j.get("progress_of"), "detail": j.get("detail"),
         "experiment": j.get("experiment"), "result": j.get("result"),
         "error": j.get("error"), "version": j.get("version"), "cost_usd": j.get("cost_usd"),
         "cost_source": j.get("cost_source"), "estimate_usd": j.get("estimate_usd"), "time": t,

@@ -117,6 +117,39 @@ def test_statuses_follow_the_jobs_bound_to_each_item(tmp_path):
     assert worklist.update(p, "ses_a", "w1", "scored", outcome="kept")["status"] == "scored"
 
 
+@pytest.mark.parametrize("item", ["w1", "final"])
+@pytest.mark.parametrize("said,then", [("item done", "done"), ("job done", "done"), ("job failed", "failed"), ("ran again", "done")])
+def test_an_exit_0_whose_log_ends_in_an_error_leaves_its_item_open_until_it_is_settled(tmp_path, item, said, then):
+    """Laxman's review of #294: the plan step stayed open, and the work item of the same job was marked done."""
+    from opentrain.evals.registry import Registry
+
+    p = _project(tmp_path)
+    worklist.build(p, "ses_a", RECIPE)
+    item = worklist.shown(p, "ses_a")["items"][-1]["id"] if item == "final" else item
+
+    def now():
+        return next(i for i in worklist.shown(p, "ses_a")["items"] if i["id"] == item)
+
+    def run(**result):
+        j = p.store.create("job", {"session_id": "ses_a", "kind": "train", "state": "succeeded", "result": result})
+        worklist.job_started(p, "ses_a", item, j["id"])
+        Registry(p.state).add(run_id=None, base_model="org/base", backend="modal", checkpoint="c", training_job_id=j["id"])
+        return j["id"]
+
+    job = run(log_ends_in="ValueError: no rows")
+    assert now()["status"] == "running" and not now()["done"] and now()["unsettled"] == [job]
+    assert item in [i["id"] for i in worklist.open_items(p, "ses_a")]
+    assert f"job {job} ended without its outcome being seen" in "\n".join(worklist.report_lines(p, "ses_a"))
+    if said == "item done":
+        worklist.update(p, "ses_a", item, "done")
+    elif said == "ran again":
+        run()
+    else:
+        p.store.update("job", job, {"judged": {"status": said.split()[1], "reason": "no rows were read"}})
+    assert now()["status"] == then and "unsettled" not in now()
+    assert "without its outcome being seen" not in "\n".join(worklist.report_lines(p, "ses_a"))
+
+
 def test_the_delivery_step_closes_on_a_registered_version_or_a_sentence(tmp_path):
     from opentrain.evals.registry import Registry
 
@@ -156,7 +189,7 @@ def test_a_delivery_step_marked_done_closes_it(tmp_path):
     assert "delivery step not done: marked done by the agent, with no model version registered by it" in line
 
 
-def test_a_skipped_delivery_step_says_the_best_so_far_and_why(tmp_path):
+def test_a_skipped_delivery_step_says_nothing_is_live_the_scores_and_why(tmp_path):
     p = _project(tmp_path)
     worklist.build(p, "ses_a", RECIPE)
     _eval(p, "eval_a", 0.6)
@@ -165,7 +198,8 @@ def test_a_skipped_delivery_step_says_the_best_so_far_and_why(tmp_path):
     worklist.update(p, "ses_a", final, "not_run", reason="the pilot is the best model: more data hurt it")
     assert final not in [i["id"] for i in worklist.open_items(p, "ses_a")]
     line = worklist.report_lines(p, "ses_a")[0]
-    assert line.startswith("Delivered: best so far: eval_a 0.6 on d (Try base model: org/other")
+    assert line.startswith("Delivered: no version of this chat is live through the gate; ")
+    assert any(ln.startswith("Scores recorded here: 1, ") for ln in worklist.report_lines(p, "ses_a"))
     assert line.endswith("delivery step not done: the pilot is the best model: more data hurt it")
 
 
@@ -237,9 +271,9 @@ def test_best_lists_each_tests_leader_and_reads_direction_from_the_record(tmp_pa
                                                    "time": t, "summary": summary, "rows": [], **extra}))
     for item, eid in (("w1", "eval_a"), ("w2", "eval_b"), ("w3", "eval_c"), ("w5", "eval_d")):
         worklist.update(p, "ses_a", item, "scored", evidence=[eid])
-    tops = {t["dataset"]: t for t in worklist.best(p, "ses_a")}
-    assert tops["test"]["eval"] == "eval_b" and tops["wer"]["eval"] == "eval_d"  # lower wins on both
-    assert [t["dataset"] for t in worklist.best(p, "ses_a")] == ["wer", "test"]  # one per test, none chosen
+    got = [(s["dataset"], s["eval"], s["higher_is_better"]) for s in worklist.scores(p, "ses_a")]
+    assert got == [("wer", "eval_d", False), ("wer", "eval_c", False),  # every one, each way said, newest first
+                   ("test", "eval_b", False), ("test", "eval_a", False)]
 
 
 def test_a_loss_within_noise_is_inconclusive_and_carries_to_next_to_try(tmp_path, monkeypatch):
@@ -268,23 +302,106 @@ def test_a_loss_within_noise_is_inconclusive_and_carries_to_next_to_try(tmp_path
     assert {"title": it["title"], "status": "inconclusive", "from": "r1"} in carried
 
 
-def test_the_best_scored_result_is_handed_over_labelled(tmp_path):
+def _scored(p, eid, target, t, groups, dataset="d", sid="ses_a"):
+    """An eval of the chat on held-out rows: ``groups`` is {field: {value: (passed, rows)}}."""
+    cells = {f: {v: {"rows": n, "graded": n, "passed": ok, "pass_rate": round(ok / n, 4), "mean_score": round(ok / n, 4)}
+                 for v, (ok, n) in g.items()} for f, g in groups.items()}
+    ok, n = (sum(c[i] for c in next(iter(groups.values())).values()) for i in (0, 1))
+    _eval(p, eid, round(ok / n, 4), graded=n, passed=ok, pass_rate=round(ok / n, 4), errors=0, groups=cells)
+    f = p.state / "evals" / f"{eid}.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "dataset": dataset, "target": target, "time": t,
+                             "split": "heldout", "session_id": sid}))
+
+
+def _closing(p):
+    """What the closing brief says of the scores: its scores line and the work report."""
+    from opentrain.kernel import autonomy
+
+    return autonomy.scores(p, "ses_a"), "\n".join(worklist.report_lines(p, "ses_a"))
+
+
+def test_running_out_picks_no_version_and_a_mean_goes_with_its_groups(tmp_path):
+    """Ghost, Dec 26: "best so far" named v1 (0 of 376 call rows right, first of the work list's evidence) after v3 to
+    v5 were scored, and the deliverable led with v5's 0.878 on a test where it got 0 of 144 call rows right."""
     p = _project(tmp_path)
     worklist.build(p, "ses_a", RECIPE)
-    assert "nothing scored yet" in worklist.hand_over(p, "ses_a", "the time limit was reached")["label"]
-    _eval(p, "eval_b", 0.8, graded=10)  # per-row means: higher is better
-    _eval(p, "eval_a", 0.6, graded=10)
-    worklist.update(p, "ses_a", "w2", "scored", evidence=["eval_b"])
-    worklist.update(p, "ses_a", "w1", "scored", evidence=["eval_a"])  # newer, and worse
-    out = worklist.hand_over(p, "ses_a", "the time limit was reached")
-    assert out["best"][0]["item"] == "w2" and "direction" not in out["best"][0]  # the real best, not the newest
-    assert out["label"].startswith("Best usable results so far") and "direction unknown" not in out["label"]
-    assert out["label"] in worklist.report_lines(p, "ses_a")
-    # with no direction on the record, nothing says which is better: the newest is listed, marked
-    _eval(p, "eval_b", 0.8)
-    _eval(p, "eval_a", 0.6)
-    out = worklist.hand_over(p, "ses_a", "the time limit was reached")
-    assert out["best"][0]["direction"] == "unknown" and "direction unknown" in out["label"]
+    worklist.hand_over(p, "ses_a", "the time is up")
+    lines = worklist.report_lines(p, "ses_a")
+    assert lines[0].startswith("Delivered: nothing scored") and "The work stopped with items open: the time is up." in lines
+    _scored(p, "eval_1", "v1", 1, {"has_target": {"calls": (0, 376), "none": (3224, 3254)}})
+    worklist.update(p, "ses_a", "w1", "scored", evidence=["eval_1"])
+    _scored(p, "eval_4", "v4", 4, {"has_target": {"calls": (3, 144), "none": (1000, 1034)}})  # tied to no item
+    _scored(p, "eval_5", "v5", 5, {"has_target": {"calls": (0, 144), "none": (1034, 1034)}})
+    _scored(p, "eval_9", "v9", 9, {"has_target": {"calls": (9, 144), "none": (9, 1034)}}, sid="ses_other")
+    line, work = _closing(p)
+    assert "Scores recorded here: 3, of 3 model(s) on 1 test(s), none ranked; each with its groups is in `eval results`" in work
+    assert "v5 on d 0.878 (eval_5; has_target: calls 0/144, none 1034/1034)" in line
+    assert "calls 3/144" in line and "calls 0/376" in line and "v9" not in line + work
+    assert "best" not in (line + work).lower()  # nothing names a leader
+
+
+@pytest.mark.parametrize(("versions", "tests", "values"), [(5, 4, 2), (10, 1, 30), (10, 4, 30), (30, 8, 2), (30, 8, 30)])
+def test_the_closing_report_is_bounded_whatever_was_scored(tmp_path, versions, tests, values):
+    p = _project(tmp_path)
+    worklist.build(p, "ses_a", RECIPE)
+    for v in range(1, versions + 1):
+        for d in range(tests):
+            _scored(p, f"eval_{v:03d}_{d}", f"v{v}", v * 100 + d, dataset=f"set-{d}",
+                    groups={"tool": {f"tool_{k}": (0 if k == 7 else 5, 10) for k in range(values)}})
+    line, work = _closing(p)
+    assert len(line) < 4200 and len(work) < 1500
+    assert f"Scores recorded here: {versions * tests}, of {versions} model(s) on {tests} test(s)" in work
+    # no tools are left to look a score up with: the newest are always here, a group at zero with them
+    listed = [f"eval_{v:03d}_{d}" in line for v in range(versions, 0, -1) for d in range(tests - 1, -1, -1)]
+    n = sum(listed)
+    assert n >= min(8, versions * tests) and all(listed[:n])
+    assert n == versions * tests or f"{versions * tests - n} more not listed here: each score is in `eval results`" in line
+    assert values == 2 or "tool_7 0/10" in line
+
+
+def _finals(monkeypatch, tests, models, values, others=0):
+    """The report line of ``tests`` frozen tests with ``models`` scored on each final, beside ``others`` newer evals."""
+    from opentrain.evals import frozen
+
+    cells = {"tool": {f"tool_{k}": {"passed": 5, "graded": 10, "mean_score": 0.5, "pass_rate": 0.5} for k in range(values)}}
+    many = [{"eval": f"eval_{i}", "dataset": "other", "model": f"v{i}", "mean_score": 0.5, "time": i} for i in range(others)]
+    ts = [{"id": f"test_{t}", "dataset": f"main-{t}", "final_rows": 90, "final": {
+        "scored": True, "pick": "v3", "picks": ["v3"], "scores": {
+            f"v{m}": {"eval": f"eval_f{t}_{m}", "mean_score": 0.61, "groups": cells} for m in range(models)}}}
+        for t in range(tests)]
+    monkeypatch.setattr(frozen, "report", lambda state, sid: {
+        "tests": ts, "self_scored": [], "data_checks": [], "recorded": {"evals": many, "tasks": [], "gates": []}})
+    return frozen.report_line
+
+
+@pytest.mark.parametrize(("tests", "models", "values"), [(1, 4, 2), (8, 5, 2), (8, 5, 30), (10, 4, 5)])
+def test_every_final_score_is_in_the_report_beside_more_evals_than_fit(tmp_path, monkeypatch, tests, models, values):
+    line = _finals(monkeypatch, tests, models, values, others=300)(tmp_path / ".opentrain", "ses_a")
+    assert all(f"v{m}{' (pick)' if m == 3 else ''} 0.610 (eval_f{t}_{m}" in line for t in range(tests) for m in range(models))
+    assert " more not listed here" in line and len(line) < 4200
+    assert "v299 on other 0.500 (eval_299)" in line or tests > 1  # then the newest
+
+
+@pytest.mark.parametrize("status", ["running", "not_run", "done"])
+def test_the_version_the_gate_put_live_is_said_when_the_delivery_step_names_another(tmp_path, status):
+    from opentrain.evals.registry import Registry
+
+    p = _project(tmp_path)
+    worklist.build(p, "ses_a", RECIPE)
+    _scored(p, "eval_1", "v1", 1, {"kind": {"a": (1, 2)}})
+    reg = Registry(p.state)
+    first, second = (reg.add(run_id=None, base_model="m", backend="fake", checkpoint=f"fake://{x}", session_id="ses_a").version
+                     for x in "ab")
+
+    def line():
+        w = worklist.shown(p, "ses_a")
+        w["items"][-1] = {**w["items"][-1], "version": second, "status": status, "done": status != "running"}
+        return worklist.shipped_line(p, "ses_a", w)
+
+    assert "the gate put" not in line()
+    assert status == "done" or "no version of this chat is live through the gate" in line()
+    reg.promote(first, "gate passed")
+    assert f"the gate put {first} live" in line() and "no version of this chat" not in line()
 
 
 STEPS = [{"kind": "eval", "label": "Score the base", "estimate_usd": 1.0},

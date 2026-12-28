@@ -93,7 +93,7 @@ def test_a_script_run_fills_the_fields_the_built_in_path_uses(tmp_path):
         run.line(f" {i}%|█| {i}/100 [00:0{i}<01:00]")
         run.line(f"{{'loss': {2.0 - i * 0.1}, 'epoch': 0.0{i}}}")
     # fake an older clock so the speed is measurable
-    run.first = [t0 - 30, 1, None]
+    run.count.first = [t0 - 30, 1, None]
     run.dirty = True
     run.flush()
     j = jobs.get(ctx.job_id)
@@ -118,7 +118,7 @@ def test_declared_progress_is_the_jobs_progress_under_its_phase(tmp_path):
     assert j["progress"] == 0.01 and j["detail"] == "train step 2/200"
     assert j["steps_seen"]["declared"] is True and j["steps_seen"]["phase"] == "train"
     r = report(j, tmp_path)
-    assert "train steps it declared: stopped at step 2/200" in r and "all done" not in r
+    assert "train steps it declared: the last was step 2 of 200 planned" in r and "all done" not in r
 
 
 def test_a_step_line_in_text_is_not_reported_as_training_done(tmp_path):
@@ -180,7 +180,7 @@ def test_early_check_reaches_the_agent_once_from_a_script_run(tmp_path):
     run = ScriptRun(ctx)
     for i in range(1, 8):
         run.line(f"step {i}/50 loss={2 - i / 10}")
-    run.first = [time.time() - 60, 1, None]
+    run.count.first = [time.time() - 60, 1, None]
     run.dirty = True
     run.flush()
     run.dirty = True
@@ -249,7 +249,7 @@ def test_report_of_a_partial_run_and_a_base_mismatch(tmp_path):
     job = {"steps_seen": {"last": [9, 40], "total": 100, "declared": True}, "curve": [[0, 2.0]], "output_dir": "out",
            "design_base_model": "Qwen/Qwen3-8B"}
     r = report(job, tmp_path)
-    assert "stopped at step 40/100" in r
+    assert "the last was step 40 of 100 planned" in r and "stopped" not in r  # it may print one step in ten
     assert "NOT the recipe's base model Qwen/Qwen3-8B" in r
 
 
@@ -370,7 +370,7 @@ def test_an_eval_bar_does_not_move_the_training_clock(tmp_path):
     run.line("{'loss': 1.0, 'epoch': 0.1}")
     run.line(_bar(16, 16))  # an eval inside the run
     run.line(_bar(11, 200))
-    assert (run.step, run.total) == (11, 200)
+    assert (run.count.step, run.count.total) == (11, 200)
 
 
 def test_a_data_pass_before_training_gives_way_to_the_training_bar(tmp_path):
@@ -379,7 +379,7 @@ def test_a_data_pass_before_training_gives_way_to_the_training_bar(tmp_path):
     run.line(_bar(5000, 5000))  # tokenising 5000 rows
     run.line(_bar(1, 200))
     run.line(_bar(2, 200))
-    assert (run.step, run.total) == (2, 200)
+    assert (run.count.step, run.count.total) == (2, 200)
 
 
 def test_a_bar_that_restarts_each_epoch_carries_on(tmp_path):
@@ -388,7 +388,7 @@ def test_a_bar_that_restarts_each_epoch_carries_on(tmp_path):
     run.line(_bar(100, 100) + " loss=1.0")
     run.line(_bar(1, 100) + " loss=0.9")
     run.line(_bar(5, 100) + " loss=0.8")
-    assert run.step == 105 and run.total is None
+    assert run.count.step == 105 and run.count.total is None
 
 
 def test_a_trusted_step_source_outranks_a_bare_bar(tmp_path):
@@ -397,7 +397,7 @@ def test_a_trusted_step_source_outranks_a_bare_bar(tmp_path):
     run.line(_bar(400, 1000))
     run.line("step 3/50 loss=1.2")
     run.line(_bar(401, 1000))
-    assert (run.step, run.total) == (3, 50)
+    assert (run.count.step, run.count.total) == (3, 50)
 
 
 def test_reading_and_recording_never_fail_the_job(tmp_path):
@@ -411,7 +411,7 @@ def test_reading_and_recording_never_fail_the_job(tmp_path):
     run.line("step 1/10 loss=1.0")
     run.flush()  # no exception
     run.line("\x00{{{" * 100)
-    assert run.step == 1
+    assert run.count.step == 1
 
 
 def test_chained_and_every_rank_tracebacks_are_one_crash(tmp_path):

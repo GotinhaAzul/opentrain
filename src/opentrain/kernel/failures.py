@@ -186,9 +186,8 @@ ABOUT: dict[str, str] = {
                     "already showed the work stopped, with no record of how its entry ended. The facts say what "
                     "was found on the provider (its state, the files on its volume); work saved there before it "
                     "stopped is still there.",
-    "provider_stopped": "OpenTrain followed this job again after a restart and the provider then reported its app "
-                        "stopped, with no record of its entry ending. The facts say what was found on the provider "
-                        "(its state, the files on its volume).",
+    "provider_stopped": "The provider reported this job's app stopped, with no record of its entry ending. The facts say "
+                        "what was found on the provider (its state, the files on its volume).",
     "predict_timeout": "The predict command ran past its time limit (the facts give the limit) and was stopped; no "
                        "predictions were read. How long it takes depends on the rows, the model's speed where the "
                        "command runs it, and the answer cap.",
@@ -300,9 +299,19 @@ class JobFailure(Exception):
         head = (str(self).strip().splitlines() or [""])[0][:300]
         mine = {"kind": self.kind, "evidence": head, "about": about_for(self.kind, job_kind), "facts": self.facts}
         inner = classify(self.output, job_kind=job_kind) if self.output else None
+        if inner and is_unknown(self.kind):
+            return {**inner, "facts": self.facts}
         if inner and not is_unknown(inner["kind"]):
             return {**inner, "raised": self.kind, "facts": self.facts}
         return {**mine, **({"traceback": inner["traceback"]} if inner and inner.get("traceback") else {})}
+
+
+class ExitError(JobFailure, RuntimeError):
+    """A job's own process ended with an exit code: that is the fact, and what the job printed (``output``) is all that is
+    read for why. ``message`` also carries OpenTrain's report on the job, which is never evidence."""
+
+    def __init__(self, message: str, code: int, output: list[str]) -> None:
+        super().__init__(message, kind=UNKNOWN, facts={"exit_code": code}, output=[f"exit code {code}", *output])
 
 
 LOCAL_KINDS = {"eval", "score", "check"}
@@ -471,7 +480,8 @@ def warnings(job: dict[str, Any], status: dict[str, Any], now: float | None = No
     out: list[dict[str, str]] = []
     moved = job.get("moved_at") or (job.get("time") or {}).get("started") or now
     # a command that finished is not quiet: what it left up on the provider is said apart (``remote_up``)
-    if now - moved > QUIET_MINUTES * 60 and not job.get("command_done_at"):
+    # and one that runs until it is stopped has no progress to make
+    if now - moved > QUIET_MINUTES * 60 and not job.get("command_done_at") and not job.get("until_stopped"):
         out.append({"kind": "quiet", "text": f"no new step, loss or progress for {int((now - moved) // 60)} min"})
     out += unsaved(job, now)
     loss = status.get("loss")
@@ -616,6 +626,27 @@ def _minutes(seconds: float) -> str:
     return f"{seconds / 60:.0f} min" if seconds < 5400 else f"{seconds / 3600:.1f} h"
 
 
+def read_at(job: dict[str, Any], seen: dict[str, Any]) -> float | None:
+    """When the reading a time left is worked out from was taken (epoch seconds); None when nobody kept it."""
+    last = (job.get("steps_seen" if seen.get("basis") == "steps" else "progress_seen") or {}).get("last")
+    return float(last[0]) if last else None
+
+
+def _age(job: dict[str, Any], seen: dict[str, Any], now: float) -> str:
+    at = read_at(job, seen)
+    if at is None:
+        return ""
+    ago = max(0.0, now - at)
+    return f", read {f'{ago:.0f} s' if ago < 90 else _minutes(ago)} ago"
+
+
+def steps_left(job: dict[str, Any], seen: dict[str, Any], now: float | None = None) -> str:
+    """The steps and time left of the count a job is on, under the phase its lines name, and how old the reading is."""
+    phase = (job.get("steps_seen") or {}).get("phase")
+    return (f"{seen['steps_total'] - seen['step']:,} of {seen['steps_total']:,} steps{f' of phase {phase}' if phase else ''}"
+            f" left ≈ {_minutes(seen['seconds_left'])} more{_age(job, seen, now or time.time())}")
+
+
 def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None = None,
              spent: Any = None) -> list[dict[str, Any]]:
     """Once a running job has measured its pace, what it will take: time and dollars left against what it was
@@ -623,7 +654,7 @@ def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None
     then again only when the projected total has moved ``FORECAST_STEP`` times (either way) from the projection
     last said (``forecast_said_s``, kept by the job's ``say_warnings``): a small move never repeats it. Information for the
     agent, never an instruction: what to do about a slow run is the agent's call."""
-    if not seen or seen.get("seconds_left") is None:
+    if not seen or not seen.get("seconds_left"):  # not measured, or nothing of the count is left
         return []
     enough = (seen.get("steps_measured", 0) >= FORECAST_AFTER_STEPS
               or (seen.get("seconds_measured", 0) >= FORECAST_AFTER_S and seen.get("basis") == "steps"
@@ -633,7 +664,8 @@ def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None
         return []
     now = now or time.time()
     started = (job.get("time") or {}).get("started") or now
-    total_s = (now - started) + seen["seconds_left"]
+    # the total as of its reading: time passing with no new reading is no news
+    total_s = max(0.0, (read_at(job, seen) or now) - started) + seen["seconds_left"]
     last = job.get("forecast_said_s")
     if isinstance(last, (int, float)) and last > 0 and 1 / FORECAST_STEP < total_s / last < FORECAST_STEP:
         return []
@@ -643,20 +675,23 @@ def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None
         pace = f"{seen['seconds_per_step']} s/step"
         if seen.get("tokens_per_s"):
             pace += f", {seen['tokens_per_s']:,} tokens/s"
-        left = (f"{seen['steps_total'] - seen['step']:,} of {seen['steps_total']:,} steps left"
-                if seen.get("steps_total") else "steps left unknown")
-        parts.append(f"measured {pace}; {left} ≈ {_minutes(seen['seconds_left'])} more")
+        parts.append(f"measured {pace}; {steps_left(job, seen, now)}")
     else:
-        parts.append(f"{seen['progress']:.0%} done; at this pace ≈ {_minutes(seen['seconds_left'])} more")
+        parts.append(f"{seen['progress']:.0%} done; at this pace ≈ {_minutes(seen['seconds_left'])} more"
+                     + _age(job, seen, now))
+    phase = (job.get("steps_seen") or {}).get("phase") if seen.get("basis") == "steps" else None
     quoted = job.get("estimate_minutes") or job.get("expected_minutes")
-    parts.append(f"about {_minutes(total_s)} in all" + (f", against {quoted:g} min quoted" if quoted else ""))
+    ends = _minutes(now - started + seen["seconds_left"])
+    parts.append((f"this count of phase {phase} ({seen['steps_total']:,} steps) ends about {ends} into the job"
+                  " (its lines do not say whether more follows)" if phase
+                  else f"about {ends} in all") + (f", against {quoted:g} min quoted" if quoted else ""))
     left, est = seen.get("usd_left"), job.get("estimate_usd")
     spent = spent if isinstance(spent, (int, float)) else None
     if left is not None or spent is not None:
         money = [f"quoted ${est:.2f}" if isinstance(est, (int, float)) else "no quote",
                  f"spent ${spent:.2f}" if spent is not None else None,
-                 f"≈ ${left:.2f} to go" if left is not None else None,
-                 f"≈ ${spent + left:.2f} in all" if spent is not None and left is not None else None]
+                 f"≈ ${left:.2f} to go{' in this count' if phase else ''}" if left is not None else None,
+                 f"≈ ${spent + left:.2f} {'by the end of it' if phase else 'in all'}" if spent is not None and left is not None else None]
         parts.append("money: " + ", ".join(m for m in money if m))
     if seen.get("utilization") is not None:
         parts.append(f"estimated model FLOPs utilization about {seen['utilization']:.1%} of the "

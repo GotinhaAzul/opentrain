@@ -664,5 +664,5 @@ def test_the_mining_job_streams_its_lines_and_progress_to_the_job(tmp_path, monk
     train.tasks_mine(ctx)
     assert jobs.done.wait(10)
     assert seen == [["Found       2 sessions (claude-code 2) in 1 folders"]]
-    assert {"progress": 0.5, "detail": "certified 1/2 tasks"} in jobs.patches
+    assert {"progress": 0.5, "progress_of": None, "detail": "certified 1/2 tasks"} in jobs.patches
     assert "This run: 0 new tasks (0 sealed) from 2 sessions" in jobs.result and "2 sessions skipped" in jobs.result

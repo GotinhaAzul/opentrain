@@ -201,6 +201,11 @@ export function pct(x?: number | null) {
   return x === null || x === undefined ? "—" : `${(x * 100).toFixed(x >= 0.995 || x === 0 ? 0 : 1)}%`;
 }
 
+/** How far a job is, under the name of the phase it counts when the job gave one: "train 50%". */
+export function reached(j: { progress?: number | null; progress_of?: string | null }, share: (x: number) => string = pct) {
+  return j.progress == null ? "" : `${j.progress_of ? `${j.progress_of} ` : ""}${share(j.progress)}`;
+}
+
 // ------------------------------------------------------------------ data hooks
 
 export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {

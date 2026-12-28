@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiAt, DataReview, Need, Plan, PlanStep, Readiness, ServerEvent } from "../api";
+import { api, DataReview, Need, Plan, PlanStep, Readiness, ServerEvent } from "../api";
 import { useApp } from "../App";
-import { dur, money, toast, toastError, useNow } from "../ui";
+import { dur, money, toastError, useNow } from "../ui";
 import { useResource } from "../useResource";
 import { fillComposer } from "./Composer";
 
@@ -12,12 +12,14 @@ const STATE_LABEL: Record<string, string> = {
   planned: "planned", ready: "ready", skipped: "dropped", running: "running",
   succeeded: "done", failed: "failed", cancelled: "stopped",
 };
+const labelOf = (s: { state: PlanStep["state"]; verified?: boolean }) =>
+  stationOf(s) === "unseen" ? "ended, not checked" : STATE_LABEL[s.state] || s.state;
 
 const ACTIVE = new Set(["running"]);
 const FINISHED = new Set(["succeeded", "failed", "cancelled"]);
 
 /** Where a step stands, in the states the plan map shows. */
-export type Station = { id: string; label: string; state: "done" | "failed" | "stopped" | "running" | "todo" | "skipped" };
+export type Station = { id: string; label: string; state: "done" | "unseen" | "failed" | "stopped" | "running" | "todo" | "skipped" };
 
 /** Whether a chat's plan waits for the person's go-ahead. */
 export const planPending = (p: Plan | null | undefined): p is Plan => !!p && !p.approved && p.steps.length > 0;
@@ -87,14 +89,7 @@ export function PlanView({ sid }: { sid: string }) {
     setBusy(true);
     try {
       const skip = plan.steps.filter((s) => dropped.has(s.id)).map((s) => s.id);
-      const here = apiAt();
-      const p = await here.post<Plan>(`/api/session/${encodeURIComponent(sid)}/plan/approve`, { skip });
-      set(p);
-      const labels = p.steps.filter((s) => s.skipped).map((s) => s.label);
-      await here.post(`/api/session/${encodeURIComponent(sid)}/prompt`, {
-        text: `Plan approved. Dropped: ${labels.length ? labels.join("; ") : "none"}. Run the approved steps.`, decided: true,
-        said: "", approved: p.steps.filter((s) => !s.skipped).map((s) => s.label),
-      }).catch(() => toast("Plan approved; the agent will see it next time it looks."));
+      set(await api.post<Plan>(`/api/session/${encodeURIComponent(sid)}/plan/approve`, { skip, revision: plan.revision }));
     } catch (e) { toastError(e); } finally { setBusy(false); }
   };
 
@@ -203,16 +198,17 @@ export const stepsOf = (plan: Plan): PlanStep[] => plan.steps.filter((s) => !s.o
 /** How many of the kept steps are done, as the server counts them. */
 export const doneOf = (plan: Plan): string => {
   const kept = stepsOf(plan).filter((s) => !s.skipped);
-  return `${plan.progress?.done ?? kept.filter((s) => s.state === "succeeded").length} of ${plan.progress?.steps ?? kept.length} done`;
+  return `${plan.progress?.done ?? kept.filter((s) => stationOf(s) === "done").length} of ${plan.progress?.steps ?? kept.length} done`;
 };
 
-/** Where a step stands, in the states a picture can show. A finished step with no measured pass is still "done": the result line says what it measured. */
-export function stationOf(s: { state: PlanStep["state"]; skipped?: boolean }): Station["state"] {
+/** Where a step stands, in the states a picture can show. A finished step with no measured pass is still "done": the result line says what it measured. One whose
+ *  outcome was not seen (`verified` false) is not: the server does not count it either. */
+export function stationOf(s: { state: PlanStep["state"]; skipped?: boolean; verified?: boolean }): Station["state"] {
   if (s.state === "skipped" || s.skipped) return "skipped";
   if (s.state === "running") return "running";
   if (s.state === "failed") return "failed";
   if (s.state === "cancelled") return "stopped";
-  if (s.state === "succeeded") return "done";
+  if (s.state === "succeeded") return s.verified === false ? "unseen" : "done";
   return "todo";
 }
 
@@ -252,7 +248,7 @@ function Setup({ r, approved }: { r: Readiness; approved: boolean }) {
   );
 }
 
-const MARK: Record<Station["state"], string> = { done: "✓", failed: "✕", stopped: "■", skipped: "–", running: "▸", todo: "" };
+const MARK: Record<Station["state"], string> = { done: "✓", unseen: "?", failed: "✕", stopped: "■", skipped: "–", running: "▸", todo: "" };
 
 /** One step, one line, like the Live card: tick (while the plan waits) or its state, the label, and on the right
  *  its price and time, or how long it has run. What it printed, its needs and its rules sit below, quietly. */
@@ -284,23 +280,24 @@ function StepRow({ step: s, n, now, pending, kept, onToggle, disabled, needs, pa
       <div className="pstep-top">
         {pending
           ? <input type="checkbox" checked={kept} onChange={onToggle} disabled={disabled} aria-label={`${kept ? "Drop" : "Keep"} ${s.label}`} />
-          : <span className="pstep-mark" title={STATE_LABEL[state] || state}>{MARK[st] || n}</span>}
+          : <span className="pstep-mark" title={labelOf({ ...s, state })}>{MARK[st] || n}</span>}
         <span className="pstep-n">{n}</span>
         <span className="pstep-label">{s.label}
           {s.implements && s.implements.length > 0 && <small className="plan-parallel">Runs the design's {s.implements.join(", ")}</small>}
           {parallel && state !== "skipped" && <small className="plan-parallel">Planned in parallel · {s.parallel_group}</small>}
         </span>
-        <span className={`pstep-nums${over ? " over" : ""}`} title={costText(s, running, finished)}>{[cost, time].filter(Boolean).join(" · ") || STATE_LABEL[state]}</span>
+        <span className={`pstep-nums${over ? " over" : ""}`} title={costText(s, running, finished)}>{[cost, time].filter(Boolean).join(" · ") || labelOf({ ...s, state })}</span>
       </div>
-      {(out || shown.length > 0 || earlier.length > 0 || s.job_id || s.note || s.review || (s.then?.length ?? 0) > 0) && (
+      {(out || s.check || shown.length > 0 || earlier.length > 0 || s.job_id || s.note || s.review || (s.then?.length ?? 0) > 0) && (
         <div className="pstep-sub">
           {out && <p className={failed ? "err" : ""}>{out.slice(0, 220)}</p>}
+          {s.check && <p>{s.check}</p>}
           {s.review && <Review r={s.review} />}
           {!finished && shown.length > 0 && <p>{shown.map((x) => `${x.name}: ${NEED_LABEL[x.state]}`).join(" · ")}</p>}
           <div className="pstep-links">
             {earlier.length > 0 && <span className="plan-runs" aria-label={`${earlier.length} more runs`}>
               {earlier.map((r) => <a key={r.job_id} href={`#/jobs/${encodeURIComponent(r.job_id)}`}
-                className={`plan-run st-${stationOf(r)}`} title={`${r.title ? `${r.title}: ` : ""}${STATE_LABEL[r.state] || r.state}`} />)}
+                className={`plan-run st-${stationOf(r)}`} title={`${r.title ? `${r.title}: ` : ""}${labelOf(r)}`} />)}
               <span>+{earlier.length} run{earlier.length > 1 ? "s" : ""}</span>
             </span>}
             {s.job_id && <a href={`#/jobs/${encodeURIComponent(s.job_id)}`}>log ↗</a>}

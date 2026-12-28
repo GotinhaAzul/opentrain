@@ -1,7 +1,7 @@
 import { ExperimentCard, experimentCost } from "./Experiment";
 import { Job } from "../api";
 import { useApp } from "../App";
-import { dur, money, pct, Progress, useNow } from "../ui";
+import { dur, money, pct, Progress, reached, useNow } from "../ui";
 import { useResource } from "../useResource";
 import { JobLogFold, JobPhaseLine, useJobTail } from "./JobPhase";
 import { TabPages } from "./Artifacts";
@@ -14,7 +14,7 @@ import "./data.css";
 
 type Run = {
   experiment?: Job["experiment"]; result?: Job["result"];
-  id: string; title: string; kind: string; state: string; progress?: number | null; detail?: string; error?: string | null;
+  id: string; title: string; kind: string; state: string; progress?: number | null; progress_of?: string | null; detail?: string; error?: string | null;
   version?: string | null; cost_usd?: number | null; cost_source?: string | null; estimate_usd?: number | null;
   time: { created?: number; started?: number; ended?: number }; seconds?: number | null;
   provider?: string | null; gpu?: string | string[] | null; device?: string | null; usd_per_hour?: number | null; model?: string | null;
@@ -94,7 +94,7 @@ function OtherRunCard({ run, job }: { run: Run; job?: Job }) {
       <div className="row">
         <span className={`dot ${tone}`} />
         <a className="grow" href={`#/jobs/${encodeURIComponent(run.id)}`}><b>{run.title}</b></a>
-        <span className="label">{KIND[run.kind] || run.kind} · {live ? (run.progress != null ? pct(run.progress) : "running") : run.state}</span>
+        <span className="label">{KIND[run.kind] || run.kind} · {live ? (reached(run) || "running") : run.state}</span>
       </div>
       {job && <JobPhaseLine job={job} lines={lines} />}
       {live && <Progress value={run.progress} />}

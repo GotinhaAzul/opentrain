@@ -9,8 +9,9 @@ says so here.
 ### OpenTrain's research comes first, and the chat shows it is still running
 - Until `recipe design` files a recipe, a plan that trains and every job that trains (paid, or free on this machine
   with a method) are held, with how far the research is and what to do. Scoring the base, sampling it and serving
-  are not held. Only the person's own words go without it: `recipe skip` with their quote (checked against their
-  messages) lifts the hold and stops a design that runs. An outside agent's chat (`opentrain bridge`) is never held.
+  are not held. Only the person goes without it: `recipe skip` with what they typed, or an option they picked on
+  a card, lifts the hold and stops a design that runs. A model reads the chat to say whether they decided that: "4B"
+  picked on a card about the model's size does not. When no model can be asked, OpenTrain asks them on its own card. An outside agent's chat (`opentrain bridge`) is never held.
 - While the team reads, the main agent does not read papers and pages itself or write its own research page in Live;
   it is told to say the research is running, give no recommendation of its own and end its turn. The filed recipe is
   reported as OpenTrain's recommendation, never beside the agent's own reading.
@@ -34,6 +35,46 @@ says so here.
 - The SDK moves from 1.2.39 to 1.2.49. Prompt tokens are priced at the prompt price; they were counted at the higher
   answer price. SFT weighs every trained token the same across a batch, as on Tinker, instead of every example.
 - An attempt in a cloud sandbox at a model that answers only on this machine is refused before it starts.
+
+### How a job ended is on its record
+- A Modal job that was stopped, or cut off by a time limit, says what it had saved. "Not read", "no files" and "N files as
+  read at 18:30" are three answers, and `job_status` reads the folder again while the answer is not known.
+- A job that exits 0 has succeeded. An error its log ends in is shown beside that: its plan step and work item stay open
+  until the agent settles it (`plan item`), and a ladder's own rung registers no version from it.
+- The report of a timed run waits for the jobs it cut off, and names what they saved.
+- `job_command until_stopped=true` says a job runs until it is stopped, such as a page: nothing waits for it to finish.
+- Percent and time left are kept for each count under its phase's name, with the age of the reading.
+- After an extension, the agent is told the run's whole length.
+
+### Spend reads the record
+- The final report's spend comes from the spend record, with finished work and estimates apart. It said $0.00 before.
+- A Modal or RunPod bill that does not name a job is no longer a bill of $0: the job keeps its own figure.
+
+### Scores are shown, not ranked
+- An eval keeps its result when a comparison made from it fails, and pairs that differ on more than 1,030 rows compare.
+- The final report, README and work list show every version's scores with their groups, and what the gate put live. None
+  names a best version. `delivery.json` has `scores` in place of `best_recorded`, and `status` no longer has
+  `best_by_gain_per_dollar`.
+- An eval says "no source in common" only when the rows record where they came from. A launch names every source it trains
+  on, the person's own agent sessions too.
+
+### Approvals, answers and order
+- Approving a plan, or deciding on a page, wakes the agent in the same request, once.
+- What the person answers on a question card is on the request record, and the plan and the data review show that record.
+  An option they picked is marked as the agent's wording.
+- The calls of one reply run in the order written when an earlier one can change something, so a job starts with the file
+  just edited. Reads and subagents still run side by side.
+
+### Faster launches, and whole models
+- A dataset launch takes its plan step first and reads the training file once for its overlap check.
+- `versions register` takes a folder with a whole model, not only an adapter. It exports, converts to MLX and runs.
+
+### A Modal app is billed to the job that started it, and to no other
+- An app belongs to a `job_command` when OpenTrain launched it for that job, or when the job's output has the page Modal
+  prints for an app it starts. That it appeared while the job ran no longer counts.
+- `opentrain gpus` and the `gpus` tool also list a running Modal app with no such link, as "owner not known". It is in no
+  job's cost and is stopped only by its id.
+
 ### A sidebar that stays put
 - Opening a chat of another project no longer loads the app again. The projects keep their order, what you folded stays
   folded, and Back works across projects.

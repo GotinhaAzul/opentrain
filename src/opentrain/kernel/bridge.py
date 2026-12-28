@@ -4,7 +4,7 @@ Started by the provider as ``python -m opentrain.kernel.bridge`` with the server
 session and directory in its environment. ``tools/list`` asks the server which tools the
 session's agent may see; ``tools/call`` posts the call to the server, which checks permission,
 runs it (a repeated costly call once), records it in the session and returns the output. The bridge
-holds no state and makes no decisions.
+makes no decisions: it only hands the calls over in the order the provider sent them.
 
 Protocol: JSON-RPC 2.0, one message per line (MCP stdio).
 """
@@ -23,19 +23,36 @@ from opentrain.app.client import Client, ClientError
 
 PROTOCOL = "2025-06-18"
 
-PARALLEL = {"readOnlyHint": True}
-"""OpenTrain's own CLI sessions list every tool with this hint, so the agent's own choice of what to run at once is
-kept. Claude Code and Codex run the calls of one reply side by side only for tools marked read-only, and one at a
-time otherwise (measured 2026-12-16: two 8-second calls took 16 s unmarked, 8 s marked, in both CLIs), so three
-subagents the model started in one reply ran one after another.
+def side_by_side(spec: dict[str, Any], engine: str) -> dict[str, Any]:
+    """The hint for OpenTrain's own CLI sessions. Claude Code and Codex send the calls of one reply together only for
+    tools marked read-only, and one at a time otherwise.
 
-The label is not true of every tool, and it is safe here for these reasons only. The CLIs run with every OpenTrain
-tool allowed and their own approvals off, so the hint skips no prompt: the server checks each call's permission.
-OpenTrain's own engine already runs a step's calls concurrently, and the server locks what calls share (each
-dataset's files, ``data/datasets.py``). Claude Code repeats a read-only call that was in flight when its MCP
-connection dropped; the server runs such a repeat of anything that starts work, spends or deletes only once
-(``kernel/loop.py`` ``Repeats``). An agent outside OpenTrain (``opentrain mcp``) runs under its user's own
-permission modes, so it gets honest labels instead (``labels``)."""
+    Claude Code has no tools but OpenTrain's and sends a reply's calls in the order written, so every tool is marked:
+    the server, which knows the action of each call, then decides what waits for what (``kernel/loop.py``
+    ``_start_call``), and a plain read of a verb that can also write does not wait. Codex has a shell of its own that
+    the server does not see, and it may send marked calls out of order, so it is told which tools can change something
+    and orders those itself (both measured 2026-12-27: Claude Code 2.1.353, Codex 0.179).
+
+    The CLIs run with every OpenTrain tool allowed and their own approvals off, so the hint skips no prompt: the server
+    checks each call's permission. Claude Code repeats a read-only call that was in flight when its MCP connection
+    dropped; the server runs such a repeat of anything that starts work, spends or deletes only once
+    (``kernel/loop.py`` ``Repeats``). An agent outside OpenTrain (``opentrain mcp``) runs under its user's own
+    permission modes, so it gets ``labels``."""
+    from opentrain.ot import SIDE_BY_SIDE
+
+    return {"readOnlyHint": engine != "codex" or all(o in SIDE_BY_SIDE for o in operations(spec))}
+
+
+def operations(spec: dict[str, Any]) -> list[str]:
+    """The operations a listed tool can run: those of the actions it shows, or itself."""
+    from opentrain.ot import HELP, VERBS
+
+    name = spec["name"]
+    if name not in VERBS:
+        return [name]
+    acts = VERBS[name][1]
+    shown = ((spec.get("schema") or {}).get("properties") or {}).get("action", {}).get("enum") or list(acts)
+    return [acts.get(a, f"{name}_{a}") for a in shown if a != HELP]
 
 
 def labels(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -43,15 +60,9 @@ def labels(spec: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     tool shows only reads (one name cannot be read-only for ``data show`` and not for ``data label``); destructive
     when any action starts work, spends or deletes (``opentrain.ot.COSTLY``); and asking the user every time when
     all of them do (``run``), since a CLI's read-only or auto-approve mode would otherwise skip the prompt."""
-    from opentrain.ot import COSTLY, HELP, READS, VERBS
+    from opentrain.ot import COSTLY, READS
 
-    name = spec["name"]
-    if name in VERBS:
-        acts = VERBS[name][1]
-        shown = ((spec.get("schema") or {}).get("properties") or {}).get("action", {}).get("enum") or list(acts)
-        ops = [acts.get(a, f"{name}_{a}") for a in shown if a != HELP]
-    else:
-        ops = [name]
+    ops = operations(spec)
     if ops and all(o in READS for o in ops):
         return {"readOnlyHint": True}, {}
     costly = [o for o in ops if o in COSTLY]
@@ -134,18 +145,18 @@ class Bridge:
         specs = self.client.get("/api/outside/tools" if self.outside else f"/api/session/{self.session}/tools")
         out = []
         for t in specs:
-            annotations, meta = labels(t) if self.outside else (PARALLEL, {})
+            annotations, meta = labels(t) if self.outside else (side_by_side(t, os.environ.get("OPENTRAIN_ENGINE", "")), {})
             out.append({"name": t["name"], "description": t["description"], "inputSchema": t["schema"],
                         "annotations": annotations, **({"_meta": meta} if meta else {})})
         return out
 
-    def call(self, name: str, args: dict[str, Any], cli_id: str = "") -> dict[str, Any]:
+    def call(self, name: str, args: dict[str, Any], cli_id: str = "", taken: Any = None) -> dict[str, Any]:
         try:
             path = "/api/outside/call" if self.outside else f"/api/session/{self.session}/tool-call"
             r = self.client.request("POST", path,
                                     {"name": name, "input": args or {}, "call_id": cli_id or f"mcp_{uuid.uuid4().hex[:16]}",
                                      "repeat_id": cli_id, "via_mcp": True},
-                                    timeout=7 * 24 * 3600)
+                                    timeout=7 * 24 * 3600, taken=taken)
         except ClientError as exc:
             return {"content": [{"type": "text", "text": f"error: {exc.message}"}], "isError": True}
         content = [{"type": "text", "text": r.get("output") or "(no output)"}]
@@ -153,7 +164,7 @@ class Bridge:
             content.append({"type": "image", "data": r["image"]["data"], "mimeType": r["image"].get("mime") or "image/png"})
         return {"content": content, "isError": bool(r.get("is_error"))}
 
-    def handle(self, msg: dict[str, Any]) -> dict[str, Any] | None:
+    def handle(self, msg: dict[str, Any], taken: Any = None) -> dict[str, Any] | None:
         method, mid = msg.get("method"), msg.get("id")
         if mid is None:
             return None
@@ -166,7 +177,7 @@ class Bridge:
                 result = {"tools": self.tools()}
             elif method == "tools/call":
                 p = msg.get("params", {})
-                result = self.call(p.get("name", ""), p.get("arguments") or {}, call_id(p))
+                result = self.call(p.get("name", ""), p.get("arguments") or {}, call_id(p), taken)
             elif method == "ping":
                 result = {}
             else:
@@ -178,13 +189,15 @@ class Bridge:
     def serve(self) -> None:
         lock = threading.Lock()
 
-        def reply(msg: dict[str, Any]) -> None:
-            out = self.handle(msg)
+        def reply(msg: dict[str, Any], taken: Any = None) -> None:
+            out = self.handle(msg, taken)
             if out is not None:
                 with lock:
                     sys.stdout.write(json.dumps(out) + "\n")
                     sys.stdout.flush()
 
+        sent = threading.Event()  # the server has the call before
+        sent.set()
         for line in sys.stdin:
             line = line.strip()
             if not line:
@@ -194,8 +207,16 @@ class Bridge:
             except ValueError:
                 continue
             if msg.get("method") == "tools/call":  # calls may wait on a permission prompt: run them side by side
-                def call_then_notify(m: dict[str, Any] = msg) -> None:
-                    reply(m)
+                before, sent = sent, threading.Event()
+
+                def call_then_notify(m: dict[str, Any] = msg, before: threading.Event = before,
+                                     sent: threading.Event = sent) -> None:
+                    if not self.outside:  # one after another to the server, which keeps their order
+                        before.wait()
+                    try:
+                        reply(m, sent.set)
+                    finally:
+                        sent.set()
                     if (m.get("params") or {}).get("name") == "skill":  # a skill may bring tools: list again
                         with lock:
                             sys.stdout.write(json.dumps({"jsonrpc": "2.0",

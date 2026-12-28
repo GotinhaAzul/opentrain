@@ -43,7 +43,7 @@ def test_where_each_chat_stands_is_read_without_opening_its_project(tmp_path):
     p.store.create("plan", {"session_id": ids["plan"], "approved": False, "steps": [{"id": "s1"}]})
     p.store.create("plan", {"session_id": ids["empty plan"], "approved": False, "steps": []})
     p.store.create("job", {"session_id": child, "kind": "train", "title": "Train", "state": "running", "progress": 0.42,
-                           "backend_job": "fc-1"})
+                           "progress_of": "eval", "backend_job": "fc-1"})
     p.store.create("job", {"session_id": ids["gone"], "kind": "eval", "title": "Score", "state": "running"})
     p.store.create("job", {"session_id": ids["fine"], "kind": "train", "title": "Old", "state": "succeeded", "backend_job": "x"})
     _reply(p, ids["failed"], "half an answer", finish="error")
@@ -53,7 +53,7 @@ def test_where_each_chat_stands_is_read_without_opening_its_project(tmp_path):
     got = {r["title"]: r for r in rows}
     assert n == 6 and "helper" not in got
     assert [t for t, r in got.items() if r["waiting"]] == ["plan"]
-    assert got["job"]["job"] == {"kind": "train", "title": "Train", "progress": 0.42}  # its subagent's job
+    assert got["job"]["job"] == {"kind": "train", "title": "Train", "progress": 0.42, "progress_of": "eval"}  # its subagent's job
     # nobody follows this project, and a job of the server's own ended with the server: not said to run
     assert "gone" not in got or got["gone"]["job"] is None
     assert home.open_work(p.state, followed=True)["jobs"].keys() == {ids["job"], ids["gone"]}

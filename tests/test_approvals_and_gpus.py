@@ -180,12 +180,13 @@ def test_a_command_jobs_modal_app_is_attributed_listed_flagged_and_stoppable(mon
     watch = gpus.ModalWatch(job["id"], str(project.state), 3.95, lines.append).start()
     listing.append([USERS_APP, AGENT_APP, {"app_id": "ap-t", "description": "opentrain-train", "tasks": "1"}])
     gpus.remember("modal", "eval", "ap-t", name="opentrain-eval")  # OpenTrain's own eval app, recorded at its start
+    watch.line("✓ App deployed! View Deployment: https://modal.com/apps/me/main/deployed/my-sft-run")
     assert watch.check(force=True) == ["ap-agent"]  # not the person's app from before, nor OpenTrain's own
     assert gpus.registry()["ap-agent"]["job_id"] == job["id"]
     monkeypatch.setattr(gpus, "_runpod_pods", lambda: None)
     monkeypatch.setattr(gpus, "_processes", lambda: [])
     items = {i.id: i for i in gpus.inventory()[0]}
-    assert "ap-user" not in items  # untracked and not OpenTrain's
+    assert items["ap-user"].kind == "app" and not items["ap-user"].owner_known  # up, and nobody's here
     it = items["ap-agent"]
     assert it.kind == "command" and it.billing and it.usd_per_hour == 3.95 and not it.orphan
 
@@ -200,15 +201,13 @@ def test_a_command_jobs_modal_app_is_attributed_listed_flagged_and_stoppable(mon
     assert gpus.stop(it)[0] and stopped == ["ap-agent"] and "ap-agent" not in gpus.registry()
 
 
-def test_two_jobs_running_at_once_each_claim_only_the_apps_their_own_output_names(monkeypatch, tmp_path):
+def test_each_job_claims_only_the_apps_its_own_output_has_the_page_of(monkeypatch, tmp_path):
     project, sid = _project(tmp_path)
     a, b = (project.store.create("job", {"session_id": sid, "kind": "command", "title": t, "state": "running"})
             for t in ("a", "b"))
     listing = [[USERS_APP]]
     monkeypatch.setattr(gpus, "_modal_apps", lambda *x: listing[-1])
-    told: dict[str, list[str]] = {"a": [], "b": []}
-    wa = gpus.ModalWatch(a["id"], str(project.state), 3.95, told["a"].append).start()
-    wb = gpus.ModalWatch(b["id"], str(project.state), 3.95, told["b"].append).start()
+    wa, wb = (gpus.ModalWatch(j["id"], str(project.state), 3.95).start() for j in (a, b))
     stray = {"app_id": "ap-stray1", "description": "a-teammates-app", "state": "ephemeral", "tasks": "1"}
     deployed = {"app_id": "ap-dep001", "description": "b-server", "state": "deployed", "tasks": "1"}
     mine = {**AGENT_APP, "app_id": "ap-agent1"}
@@ -220,13 +219,10 @@ def test_two_jobs_running_at_once_each_claim_only_the_apps_their_own_output_name
     assert wb.check(force=True) == ["ap-dep001"]
     assert gpus.registry()["ap-agent1"]["job_id"] == a["id"] and gpus.registry()["ap-dep001"]["job_id"] == b["id"]
     assert "ap-stray1" not in gpus.registry()
-    assert sum("a-teammates-app" in ln and "not billed to this job" in ln for ln in told["a"]) == 1  # said once
     wb.finish()
-    assert wa.check(force=True) == []  # it could have been b's: still not put down to a once b has ended
     alone = {"app_id": "ap-alone1", "description": "later", "state": "ephemeral", "tasks": "1"}
     listing.append([*listing[-1], alone])
-    assert wa.check(force=True) == ["ap-alone1"]  # started while a ran alone: a's, as before
-    wa.finish()
+    assert wa.check(force=True) == [] and wa.claimed == ["ap-agent1"]  # it appeared while a ran alone: that says nothing
 
 
 def test_an_app_modal_lists_as_stopping_counts_as_stopped(monkeypatch, tmp_path):
@@ -239,6 +235,7 @@ def test_an_app_modal_lists_as_stopping_counts_as_stopped(monkeypatch, tmp_path)
     monkeypatch.setattr(gpus, "_modal_apps", lambda *a: listing[-1])
     lines: list[str] = []
     watch = gpus.ModalWatch(job["id"], str(project.state), 3.95, lines.append).start()
+    watch.line("https://modal.com/apps/me/main/deployed/my-sft-run")
     listing.append([{**AGENT_APP, "state": "stopping..."}])
     assert watch.finish() == [] and not any("still up" in ln for ln in lines)
     assert "ap-agent" not in gpus.registry()  # already on its way down: nothing to track
@@ -246,13 +243,14 @@ def test_an_app_modal_lists_as_stopping_counts_as_stopped(monkeypatch, tmp_path)
 
 
 def test_a_command_job_records_the_apps_it_started(live, monkeypatch):
-    """job_command lists the Modal apps before the command and after it, and notes on the job what appeared."""
+    """job_command lists the Modal apps before the command and after it, and notes on the job those it started."""
     from test_job_command import _call, _job_id, _wait
 
     calls: list[int] = []
     monkeypatch.setattr(gpus, "_modal_apps", lambda: [] if not calls.append(1) and len(calls) == 1 else [AGENT_APP])
     c = live.client(live.proj)
-    jid = _job_id(_call(c, "job_command", view=NO_GRAPH, title="launch", command="echo launched"))
+    jid = _job_id(_call(c, "job_command", view=NO_GRAPH, title="launch",
+                         command="echo https://modal.com/apps/me/main/deployed/my-sft-run"))
     assert _wait(c, jid)["state"] == "succeeded"
     job = live.hub.project(live.proj).store.get("job", jid)  # job_wait shows only some of the record
     assert job["modal_apps"] == ["ap-agent"] and job["fingerprint"]

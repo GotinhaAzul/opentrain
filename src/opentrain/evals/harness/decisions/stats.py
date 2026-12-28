@@ -9,6 +9,7 @@ false "changed" across all labels at ``alpha``.
 from __future__ import annotations
 
 import random
+from math import exp, lgamma, log, log1p
 from statistics import NormalDist
 from typing import Any
 
@@ -105,19 +106,40 @@ def is_binary(*scores: list[float]) -> bool:
 
 def sign_p(fixed: int, regressed: int) -> float:
     """One-sided exact p of McNemar's test: the chance of ``fixed`` or more of the changed rows going the
-    candidate's way if each changed row were a coin flip."""
-    from math import comb
-
+    candidate's way if each changed row were a coin flip (so, ``regressed`` or fewer going the other way)."""
     k = fixed + regressed
-    if k == 0:
-        return 1.0
-    return sum(comb(k, i) for i in range(fixed, k + 1)) / 2 ** k
+    ways = total = 1
+    for i in range(regressed):
+        ways = ways * (k - i) // (i + 1)
+        total += ways
+    return total / 2 ** k
+
+
+def _betainc(a: float, b: float, x: float) -> float:
+    """The regularized incomplete beta I_x(a, b), by its continued fraction (Lentz), run until it settles: about
+    the square root of the larger of ``a`` and ``b`` steps."""
+    if x <= 0 or x >= 1:
+        return 0.0 if x <= 0 else 1.0
+    if swapped := x > (a + 1) / (a + b + 2):  # the fraction settles fast only below the mean
+        a, b, x = b, a, 1 - x
+    front = exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * log(x) + b * log1p(-x)) / a
+    c, d = 1.0, 1 / (1 - (a + b) * x / (a + 1) or 1e-30)
+    f, m, step = d, 0, 0.0
+    while abs(step - 1) > 1e-14 and m < 100_000:
+        m += 1
+        step = 1.0
+        for num in (m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m)),
+                    -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1))):
+            d = 1 / (1 + num * d or 1e-30)
+            c = 1 + num / c or 1e-30
+            step *= c * d
+        f *= step
+    return 1 - front * f if swapped else front * f
 
 
 def _upper_tail(k: int, n: int, p: float) -> float:
-    from math import comb
-
-    return sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k, n + 1))
+    """P(X >= k) of a binomial, 1 <= k <= n."""
+    return _betainc(k, n - k + 1, p)
 
 
 def clopper_pearson(k: int, n: int, chance: float) -> tuple[float, float]:
@@ -160,29 +182,10 @@ def flip_p(diffs: list[float], *, two_sided: bool = False, draws: int = FLIP_DRA
 
 
 def _t_quantile(q: float, df: int) -> float:
-    """Student's t quantile (bisection on its CDF via the regularized incomplete beta)."""
-    from math import exp, lgamma, log
-
-    def betainc(a: float, b: float, x: float) -> float:
-        if x <= 0 or x >= 1:
-            return 0.0 if x <= 0 else 1.0
-        if x > (a + 1) / (a + b + 2):
-            return 1 - betainc(b, a, 1 - x)
-        front = exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * log(x) + b * log(1 - x)) / a
-        c, d, f = 1.0, 1 - (a + b) * x / (a + 1), 0.0
-        d = 1 / (d if abs(d) > 1e-30 else 1e-30)
-        f = d
-        for m in range(1, 200):
-            for num in (m * (b - m) * x / ((a + 2 * m - 1) * (a + 2 * m)),
-                        -(a + m) * (a + b + m) * x / ((a + 2 * m) * (a + 2 * m + 1))):
-                d = 1 + num * d
-                d = 1 / (d if abs(d) > 1e-30 else 1e-30)
-                c = 1 + num / c if abs(1 + num / c) > 1e-30 else 1e-30
-                f *= c * d
-        return front * f
+    """Student's t quantile (bisection on its CDF via ``_betainc``)."""
 
     def cdf(t: float) -> float:
-        tail = 0.5 * betainc(df / 2, 0.5, df / (df + t * t))
+        tail = 0.5 * _betainc(df / 2, 0.5, df / (df + t * t))
         return 1 - tail if t > 0 else tail
 
     lo, hi = -1e3, 1e3

@@ -723,7 +723,8 @@ def parser() -> argparse.ArgumentParser:
 
     gp = sub.add_parser("gpus", help="everything OpenTrain has running on any GPU provider, with $/hour; "
                                      "--stop stops it all")
-    gp.add_argument("--stop", action="store_true", help="stop every app, pod and worker listed")
+    gp.add_argument("--stop", action="store_true", help="stop every app, pod and worker listed, except a Modal "
+                                                              "app whose owner is not known")
     gp.add_argument("--json", action="store_true", help="also print the list as JSON")
     gp.set_defaults(fn=cmd_gpus)
 

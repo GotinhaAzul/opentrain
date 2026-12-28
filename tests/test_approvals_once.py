@@ -106,7 +106,7 @@ def test_an_upload_to_hugging_face_asks_with_a_card_that_says_where_and_how_publ
     (action, resource, meta), = [p for p in export.permission({"push_to": "me/m", "version": "v2", "public": True})
                                  if p[0] == "upload"]
     assert "me/m" in resource and "PUBLIC" in resource
-    assert meta == {"what": "v2's LoRA adapter", "publish": "me/m", "public": True}
+    assert meta == {"what": "v2's weights", "publish": "me/m", "public": True}
 
 
 def test_autonomous_mode_never_publishes_weights_on_its_own(tmp_path):

@@ -502,3 +502,26 @@ def test_a_job_whose_ending_cannot_be_read_still_ends_and_wakes_its_chat(env, mo
         monkeypatch.setattr("opentrain.kernel.jobs.classify", boom)
     job = env.jobs.start_local(env.ctx.session_id, "command", "x", work, summarize=boom)
     assert _wait(env, job["id"])["state"] == ("failed" if breaks == "classify" else "succeeded")
+
+
+def test_a_page_is_no_work_to_wait_for_and_never_quiet_and_a_job_that_says_nothing_is_as_before(env, monkeypatch):
+    """rageprompt, Dec 24 to 26: 12 pages ran as jobs (one for 19 h). Eight were reported as making no progress, and while
+    one was up its chat counted as working, so nothing pushed it on."""
+    from opentrain.kernel.loop import Runner
+
+    monkeypatch.setattr(failures, "QUIET_MINUTES", 0.02)
+    env.jobs.watch_every = 0.2
+    runner = Runner(env.project)
+    page = _run(env, title="Listening gallery", command="python3 -m http.server 0 --bind 127.0.0.1", until_stopped=True)
+    work = _run(env, title="score", command="sleep 60")
+    end = time.time() + 20
+    while "quiet" not in (env.jobs.get(work).get("warned") or []):
+        assert time.time() < end
+        time.sleep(0.1)
+    assert "quiet" not in (env.jobs.get(page).get("warned") or [])
+    assert [j["id"] for j in runner._working(env.ctx.session_id)] == [work]
+    env.jobs.cancel(work)
+    _wait(env, work)
+    assert runner._working(env.ctx.session_id) == [] and env.jobs.get(page)["state"] == "running"
+    env.jobs.cancel(page)
+    assert _wait(env, page)["state"] == "cancelled"

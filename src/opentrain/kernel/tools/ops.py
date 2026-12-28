@@ -31,7 +31,8 @@ def _gpu_stop(ctx: ToolContext, id: str = "", all: bool = False) -> Any:  # noqa
         raise ToolError("name what to stop (`id`: an app id, pod id or name from `gpus`) or pass all=true")
     items, notes = inventory()
     targets = [i for i in items if i.kind != "worker" and (
-        (all and (i.billing or i.provider in ("modal", "runpod"))) or id in (i.id, i.name))]
+        (all and i.owner_known and (i.billing or i.provider in ("modal", "runpod")))
+        or id == i.id or (id == i.name and i.kind != "app"))]
     left = []
     if not id:  # `all` is this project's: another project's GPU, or a server it shares, is stopped only by name
         mine = str(ctx.project.state)
@@ -246,7 +247,8 @@ def tools() -> list[Tool]:
     return [
         Tool("gpus", "What OpenTrain has running on a GPU now, whether each is billing, its price per hour, and "
              "LEFTOVER when its job is over. It lists Modal training and serving apps, Modal apps a job_command started, "
-             "RunPod pods, local servers. Ask this before saying anything is off.",
+             "RunPod pods, local servers. `owner_known` false: a Modal app no record here explains, in no job's cost; "
+             "gpu_stop takes it by its exact id, never with `all`. Ask this before saying anything is off.",
              schema(), _gpus, title=lambda a: "what is running"),
         Tool("gpu_stop", "Stop something OpenTrain runs on a GPU, by `id` or name from `gpus`, or all=true (this "
              "project's only: a server other projects use too is left running unless named). A Modal app is stopped "

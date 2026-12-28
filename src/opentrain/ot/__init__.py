@@ -127,6 +127,10 @@ READS: frozenset[str] = frozenset({
 """Operations that only read. For an agent outside OpenTrain a tool is listed read-only only if every action it
 shows is one of these: a verb that also writes (``data`` shows and labels) is listed as writing."""
 
+SIDE_BY_SIDE: frozenset[str] = READS | {"subagent"}
+"""Operations a reply's later calls do not wait for. Any other may change what a later call reads or starts from, a
+shell included, so the calls written after it run once it has ended (``kernel/loop.py`` ``_start_call``)."""
+
 CHEAP_WRITES: frozenset[str] = frozenset({
     "artifact_make", "data_card", "eval_comparison", "framework_file", "goal_set", "init", "job_charts", "job_watch",
     "key_request",

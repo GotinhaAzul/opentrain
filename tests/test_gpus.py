@@ -217,7 +217,7 @@ APPS = [{"app_id": "ap-train", "description": "opentrain-train", "state": "ephem
         {"app_id": "ap-old", "description": "opentrain-train", "state": "stopped", "tasks": "0"}]
 
 
-def test_inventory_lists_only_opentrain_and_prices_it(monkeypatch, tmp_path):
+def test_inventory_lists_opentrains_with_its_price_and_a_strangers_app_as_such(monkeypatch, tmp_path):
     monkeypatch.setattr(gpus, "_modal_apps", lambda: APPS)
     monkeypatch.setattr(gpus, "_runpod_pods", lambda: [
         {"id": "pod1", "name": "opentrain-serve-Qwen3.5-4B", "status": "RUNNING", "cost": 0.44, "gpu": {"id": "NVIDIA L4"}},
@@ -225,7 +225,8 @@ def test_inventory_lists_only_opentrain_and_prices_it(monkeypatch, tmp_path):
     monkeypatch.setattr(gpus, "_processes", lambda: [])
     items, notes = gpus.inventory()
     ids = {i.id: i for i in items}
-    assert set(ids) == {"ap-train", "ap-serve", "pod1"}
+    assert set(ids) == {"ap-train", "ap-serve", "pod1", "ap-other"}
+    assert ids["ap-other"].kind == "app" and ids["ap-other"].usd_per_hour is None
     assert ids["ap-serve"].state == "idle" and not ids["ap-serve"].billing
     assert ids["pod1"].usd_per_hour == 0.44 and ids["pod1"].kind == "serving"
     assert not notes

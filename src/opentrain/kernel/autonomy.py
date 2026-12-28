@@ -19,7 +19,8 @@ In it:
 
 A time limit (``metadata.auto_minutes``, chosen beside the switch: 1h, 4h, 24h, any number of minutes, or none
 for "until done") changes when the run ends. Until ``metadata.auto_until`` (stamped when the mode is turned on in a chat
-already under way, else at its first step), the agent is pushed on even once the work is finished: to check it and keep improving
+already under way, else at its first step; ``auto_from`` keeps when the run began, which a limit chosen again does not
+move), the agent is pushed on even once the work is finished: to check it and keep improving
 toward the goal. The agent is told the limit the person set (its whole length) but never a countdown or the clock;
 it decides what to run, and the run ends before its time only when the agent says the goal is met: ``plan end`` with
 ``goal_met``. Where the record reads the plan's target otherwise (``target_check``), the agent is told, and its word
@@ -139,8 +140,9 @@ def room_text(r: dict[str, Any], gain: dict[str, Any] | None = None) -> str:
         out = f"{spent}, no spend limit"
     if gain:
         lo, hi = gain["interval"]
-        out += (f"; newest trained version {gain.get('model') or gain['eval']} against the best earlier "
-                f"{gain.get('against_model') or gain['against']} on {gain['dataset']} (same rows, grader and "
+        out += (f"; newest trained version {gain.get('model') or gain['eval']} against "
+                f"{gain.get('against_model') or gain['against']}, the {'highest' if gain['higher'] else 'lowest'} "
+                f"earlier mean on {gain['dataset']} (same rows, grader and "
                 f"settings): {gain['gain']:+.3f} in the metric's better direction ({gain['level']:.0%} interval "
                 f"{lo:+.3f} to {hi:+.3f})")
     return out
@@ -192,9 +194,9 @@ def _alike(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def last_gain(project: Any, sid: str) -> dict[str, Any] | None:
-    """Information for the wake-up, never a cut: the newest eval of a trained version against the best earlier
-    eval of another model that measured the same thing (``_alike``), paired on the rows both graded, with its
-    interval. ``gain`` is the improvement in the metric's own direction (``kernel.metric``: for a lower-is-better
+    """Information for the wake-up, never a cut: the newest eval of a trained version against the earlier
+    eval of another model with the leading mean that measured the same thing (``_alike``), paired on the rows both
+    graded, with its interval. ``higher``: a higher score is better. ``gain`` is the improvement in the metric's own direction (``kernel.metric``: for a lower-is-better
     metric a drop is a gain). The base model or a teacher is never the new side. None when nothing compares."""
     try:
         from opentrain.kernel import metric
@@ -218,8 +220,8 @@ def last_gain(project: Any, sid: str) -> dict[str, Any] | None:
         return None
     if t is None:
         return None
-    return {"gain": t["gain"], "beyond": bool(t["better"]), "interval": t["interval"], "level": t["level"],
-            "dataset": new["dataset"], "eval": new["id"], "against": old["id"], "model": new.get("target"),
+    return {"gain": t["gain"], "higher": higher, "beyond": bool(t["better"]), "interval": t["interval"],
+            "level": t["level"], "dataset": new["dataset"], "eval": new["id"], "against": old["id"], "model": new.get("target"),
             "against_model": old.get("target")}
 
 
@@ -364,9 +366,28 @@ def scores(project: Any, sid: str) -> str:
 
 
 def targets(project: Any, sid: str) -> str:
-    """The final report's targets line: the plan's own "done" (what good enough is), met, missed or not measured,
-    so a run that stopped short of it never reads as finished. Read from the record where the rule names a score
-    (``target_check``)."""
+    """The final report's targets line. First how many checks on what the person asked for passed
+    (``kernel.requirements``), when any was recorded: a plan's goal is the agent's, and the last plan's can be for
+    one small step. Then that plan's own goal (``_plan_goal``)."""
+    goal = _plan_goal(project, sid)
+    try:
+        from opentrain.kernel.plan import root_session
+        from opentrain.kernel.requirements import check_delivered
+
+        got = [c.get("result") for c in check_delivered(project, root_session(project, sid))]
+    except Exception:  # noqa: BLE001 - the report is written without it
+        got = []
+    if not got:
+        return goal
+    met, missed = got.count("pass"), got.count("fail")
+    return (f"what the person asked for, by the checks on record: {met} of {len(got)} met, {missed} missed, "
+            f"{len(got) - met - missed} not measured (copy this as given; each is under Asked versus built). "
+            f"Separately, {goal}")
+
+
+def _plan_goal(project: Any, sid: str) -> str:
+    """The plan's own "done" (what good enough is), met, missed or not measured, so a run that stopped short of it
+    never reads as finished. Read from the record where the rule names a score (``target_check``)."""
     c = target_check(project, sid)
     if c:
         return (f"the plan's goal ({c['rule']}): {'met' if c['met'] else 'missed'} by the record (the pick's "
@@ -437,8 +458,9 @@ def deadline(project: Any, sid: str | None) -> float | None:
         return None
     until = meta.get("auto_until")
     if not until:
-        until = time.time() + float(minutes) * 60
-        project.store.update("session", root["id"], {"metadata": {"auto_until": until}})
+        now = time.time()
+        until = now + float(minutes) * 60
+        project.store.update("session", root["id"], {"metadata": {"auto_from": now, "auto_until": until}})
     return float(until)
 
 
@@ -474,8 +496,15 @@ def system(project: Any, sid: str | None) -> str:
     agent sizes its work to it) and that OpenTrain ends it, never a countdown of what is left."""
     if not timed(project, sid):
         return SYSTEM
-    minutes = float(((_root(project, sid).get("metadata") or {}).get("auto_minutes")) or 0)
-    return SYSTEM + "\n" + TIMED.format(limit=say_limit(minutes))
+    meta = _root(project, sid).get("metadata") or {}
+    began = _began(meta)
+    return SYSTEM + "\n" + TIMED.format(limit=say_limit((float(meta["auto_until"]) - began) / 60))
+
+
+def _began(meta: dict[str, Any]) -> float:
+    """When the timed run a chat is in began: a limit chosen again moves its end, never this. A run from before it
+    was kept began its limit's length before its end."""
+    return float(meta.get("auto_from") or float(meta["auto_until"]) - float(meta["auto_minutes"]) * 60)
 
 
 def say_limit(minutes: float) -> str:
@@ -546,7 +575,10 @@ def set_mode(project: Any, sid: str, on: bool, minutes: Any = _KEEP) -> dict[str
             raise ValueError("minutes must be 0 or more")
         # the clock starts when the work does: now in a chat already under way, else at its first step
         started = bool(project.store.find("message", session_id=root, limit=1))
-        meta.update({"auto_minutes": m or None, "auto_until": time.time() + m * 60 if m and started else None,
+        now, was = time.time(), (project.session(root) or {}).get("metadata") or {}
+        goes_on = was.get("autonomous") and was.get("auto_minutes") and float(was.get("auto_until") or 0) > now
+        meta.update({"auto_minutes": m or None, "auto_until": now + m * 60 if m and started else None,
+                     "auto_from": (_began(was) if goes_on else now) if m and started else None,
                      "auto_time_up": None, "auto_nudges": None})
     session = project.store.update("session", root, {"metadata": meta})
     settled = settle_waiting(project, sid) if on else {}

@@ -106,14 +106,15 @@ def _write(state: Path, rows: list[dict[str, Any]]) -> None:
 
 
 def from_job(state: Path, job: dict[str, Any], project_dir: Path | None,
-             job_state: str | None = None) -> list[dict[str, Any]]:
+             job_state: str | None = None, log_ends_in: str | None = None) -> list[dict[str, Any]]:
     """Record each model folder an ended job wrote (``written``), as written by that job (id, title, when it
     ended, and ``job_state``: how it ended, succeeded / failed / cancelled / timed_out, since a job that crashed
-    after a save still wrote that folder). Returns what was recorded."""
+    after a save still wrote that folder; ``log_ends_in``: the error its log ended in though it exited 0). Returns what was recorded."""
     ended = (job.get("time") or {}).get("ended") or time.time()
+    have = {(c["key"], u.get("job")) for c in listed(state) for u in c["used_by"]}  # a job's folder can be read again
     rows = [{**w, "by": "job", "job": job.get("id"), "title": job.get("title"), "ended": ended,
-             **({"job_state": job_state} if job_state else {})}
-            for w in written(job, project_dir)]
+             **({"job_state": job_state} if job_state else {}), **({"log_ends_in": log_ends_in} if log_ends_in else {})}
+            for w in written(job, project_dir) if (w["key"], job.get("id")) not in have]
     _write(state, rows)
     return rows
 

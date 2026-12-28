@@ -7,6 +7,7 @@ one specialised source next to it, used when the user asks for it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -537,17 +538,8 @@ def _scorer_check(ctx: ToolContext, name: str, spec: dict[str, Any]) -> dict[str
     from opentrain.data.datasets import prompt_text, reference_of
     from opentrain.evals.graders import variants
 
-    try:
-        rows = _ds(ctx).rows(name)
-    except Exception:  # noqa: BLE001 - a check beside the result, never a reason to lose it
-        return None
-    cases = [(r["id"], prompt_text(r), reference_of(r)) for r in rows if reference_of(r)][:5]
-    if not cases:
-        return None
-    try:
-        return variants(spec, cases, directory=ctx.project.directory)
-    except Exception:  # noqa: BLE001
-        return None
+    cases = [(r["id"], prompt_text(r), reference_of(r)) for r in _ds(ctx).rows(name) if reference_of(r)][:5]
+    return variants(spec, cases, directory=ctx.project.directory) if cases else None
 
 
 def dataset_label(ctx: ToolContext, name: str, teacher: str | None = None, only_missing: bool = True,
@@ -909,11 +901,10 @@ def dataset_eval(ctx: ToolContext, name: str, model: str, limit: int | None = No
         _facts(state, rec, trained, out)
         from opentrain.evals.datasets import paired_with_others
 
-        if found := paired_with_others(state, rec, _base_model(ctx)):  # every other model scored on these rows
-            out["compared"] = found
-        check = _scorer_check(ctx, name, meta.get("grader") or {"type": "judge"})
-        if check:
-            out["scorer_check"] = check
+        # every other model scored on these rows
+        _derive(state, rec, out, "compared", lambda: paired_with_others(state, rec, _base_model(ctx)))
+        _derive(state, rec, out, "scorer_check",
+                lambda: _scorer_check(ctx, name, meta.get("grader") or {"type": "judge"}))
         if split in ("train", "practice"):  # held-out results are aggregate only: which rows fail is sealed
             out["failed_ids"] = [r["id"] for r in rec["rows"] if r["passed"] is False][:40]
         return out
@@ -926,7 +917,7 @@ def dataset_eval(ctx: ToolContext, name: str, model: str, limit: int | None = No
         return (f"{r['model']} on {r['dataset']} ({r['split']}): mean score {r['mean_score']:.3f}, "
                 f"{r['passed']}/{r['graded']} graded rows passed, pass rate {r['pass_rate']:.3f}"
                 + (f" ({r['errors_note']})" if r.get("errors_note") else "") + f", "
-                f"${r['cost_usd']:.2f}. Eval id {r['eval']}."
+                f"${r['cost_usd']:.2f}. Eval id {r['eval']}." + _not_computed(r)
                 + (f" Per group, {groups_line(r['groups'])}" if r.get("groups") else "")
                 + (f" Before this eval these held-out rows were scored in {before['evals']} held-out evals, under "
                    + "; ".join(before["graders"]) + "." if before.get("evals") else "")
@@ -964,15 +955,44 @@ def _learned_from(state: Path, model: str) -> dict[str, Any] | None:
 
 
 def _facts(state: Path, rec: dict[str, Any], seen: dict[str, Any] | None, out: dict[str, Any]) -> None:
-    """The overlap and shared-source facts of a finished eval, put in ``out``; never a reason to lose the result."""
+    """The overlap and shared-source facts of a finished eval, put in ``out``."""
     from opentrain.evals.overlap import for_eval, provenance_for_eval
 
     for key, fn in (("overlap", for_eval), ("provenance", provenance_for_eval)):
-        try:
-            if seen and (got := fn(state, rec, seen)):
-                out[key] = got
-        except Exception as e:  # noqa: BLE001 - a fact about the result, never a reason to lose it
-            logging.getLogger("opentrain").warning("%s: %s not computed: %s", rec["id"], key, e)
+        _derive(state, rec, out, key, lambda fn=fn: fn(state, rec, seen))
+
+
+DERIVED = {"overlap": "the overlap with what the model learned from",
+           "provenance": "the sources shared with what the model learned from",
+           "compared": "the comparison with other models on these rows",
+           "scorer_check": "the grader's check on variants of the reference",
+           "behind_top": "how far it is behind the top version",
+           "model_folder": "the link to the model folder it names"}
+
+
+def _derive(state: Path, rec: dict[str, Any], out: dict[str, Any], key: str, fn: Any) -> None:
+    """Something worked out from the saved eval ``rec``, put in ``out[key]``. The eval is what was measured and is
+    already on its record, so an error here is a fact of its own, kept on the job's result and the eval's record
+    (``not_computed``) and said right after the score (``_not_computed``): it never changes how the job ended."""
+    from opentrain.app import telemetry
+    from opentrain.evals.datasets import annotate
+
+    try:
+        if got := fn():
+            out[key] = got
+    except Exception as e:  # noqa: BLE001 - whatever it is, the eval was measured
+        logging.getLogger("opentrain").exception("%s: %s not computed", rec["id"], key)
+        telemetry.exception("job", e)
+        out.setdefault("not_computed", {})[key] = f"{type(e).__name__}: {e}"
+        with contextlib.suppress(OSError, ValueError):  # the job's result says it either way
+            annotate(state, rec["id"], not_computed=out["not_computed"])
+
+
+def _not_computed(r: dict[str, Any]) -> str:
+    """What could not be worked out from a saved eval, and why (empty when all of it was)."""
+    failed = r.get("not_computed") or {}
+    return (" Not computed (the score itself is complete and saved): "
+            + "; ".join(f"{DERIVED.get(k, k)} ({why})" for k, why in failed.items()) + ".") if failed else ""
 
 
 BASE_COMMAND = "base (base_command)"
@@ -1040,6 +1060,8 @@ def _final(ctx: ToolContext, name: str, pick: str, test: dict[str, Any], base: l
         except KeyError:
             return False
 
+    # what each version learned from: read before anything is scored, as the eval tool does
+    learned = {} if scorer else {t: _learned_from(state, t) for t in [*bases, *chosen]}
     claim = _err(frozen.claim_final)(state, name, pick, bases, alive, chosen)
     asked = [m for m in [*bases, *chosen] if m not in cmds and m not in claim["evals"]]
     usd: float | None = 0.0
@@ -1089,17 +1111,19 @@ def _final(ctx: ToolContext, name: str, pick: str, test: dict[str, Any], base: l
         facts: dict[str, dict[str, Any]] = {t: {} for t in recs}
         if not scorer:  # what each scored version learned from, against these rows: the eval tool's facts
             for t, r in recs.items():
-                _facts(state, r, _learned_from(state, t), facts[t])
+                _facts(state, r, learned.get(t), facts[t])
         keys = ("mean_score", "pass_rate", "passed", "graded", "errors", "metric", "value", "higher_is_better",
                 "groups")
         compared = []
+        against = _metric_against if scorer else compare_paired
         for p in chosen:
             for b in bases:
-                if scorer:
-                    compared.append(_metric_against(recs[p], recs[b], b))
+                got: dict[str, Any] = {}
+                _derive(state, recs[p], got, f"{p} against {b}", lambda p=p, b=b: against(recs[p], recs[b], b))
+                if got.get("not_computed"):
+                    facts[p].setdefault("not_computed", {}).update(got["not_computed"])
                 else:
-                    compared.append(compare_paired(recs[p], recs[b], label=b) if len(chosen) == 1 else
-                                    f"{p}: " + compare_paired(recs[p], recs[b], label=b))
+                    compared.append(("" if scorer or len(chosen) == 1 else f"{p}: ") + got[f"{p} against {b}"])
         return {"test": test["id"], "dataset": name, "pick": pick, "picks": chosen,
                 "final": {t: {"eval": r["id"], **{k: r["summary"].get(k) for k in keys if k in r["summary"]},
                               **facts.get(t, {})} for t, r in recs.items()},
@@ -1110,12 +1134,12 @@ def _final(ctx: ToolContext, name: str, pick: str, test: dict[str, Any], base: l
         def one(t: str, s: dict[str, Any]) -> str:
             mark = " (pick)" if t in r.get("picks", [r["pick"]]) else ""
             if s.get("metric"):
-                return f"{t}{mark} {frozen.said(s)} (eval {s['eval']})"
+                return f"{t}{mark} {frozen.said(s)} (eval {s['eval']})" + _not_computed(s)
             from opentrain.evals.datasets import groups_line
             from opentrain.evals.overlap import provenance_said, said
 
             return (f"{t}{mark} {s['mean_score']:.3f} ({s['passed']}/{s['graded']} passed, eval {s['eval']}"
-                    + (f"; {groups_line(s['groups']).rstrip('.')}" if s.get("groups") else "") + ")"
+                    + (f"; {groups_line(s['groups']).rstrip('.')}" if s.get("groups") else "") + ")" + _not_computed(s)
                     + said(s.get("overlap")) + provenance_said(s.get("provenance")))
 
         said = "; ".join(one(t, s) for t, s in r["final"].items())
@@ -1233,13 +1257,14 @@ def _predicted(ctx: ToolContext, name: str, label: str, split: str, predictions:
                                        untrained=untrained, source=source, judge_model=judge, meter=meter,
                                        session_id=ctx.session_id)
         from opentrain.evals.candidates import from_eval
-
-        from_eval(state, rec, directory)  # a model folder a job wrote, named as this eval's model: its score
         from opentrain.evals.datasets import paired_with_others
 
-        return {"eval": rec["id"], "model": label, "dataset": name, "split": split, **rec["summary"],
-                "failed_ids": [r["id"] for r in rec["rows"] if r["passed"] is False][:40],
-                **({"compared": found} if (found := paired_with_others(state, rec, _base_model(ctx))) else {})}
+        out = {"eval": rec["id"], "model": label, "dataset": name, "split": split, **rec["summary"],
+               "failed_ids": [r["id"] for r in rec["rows"] if r["passed"] is False][:40]}
+        # a model folder a job wrote, named as this eval's model: its score
+        _derive(state, rec, out, "model_folder", lambda: from_eval(state, rec, directory) and None)
+        _derive(state, rec, out, "compared", lambda: paired_with_others(state, rec, _base_model(ctx)))
+        return out
 
     def summary(r: Any) -> str:
         from opentrain.evals.datasets import paired_said
@@ -1247,6 +1272,7 @@ def _predicted(ctx: ToolContext, name: str, label: str, split: str, predictions:
         return (f"{r['model']} on {r['dataset']} ({r['split']}, predictions): mean score {r['mean_score']:.3f}, "
                 f"{r['passed']}/{r['graded']} passed, {r['missing']} rows had no prediction (counted wrong), "
                 f"{r['extra_ids']} ids not in the set. Eval id {r['eval']}; `eval results eval_id=` shows each row."
+                + _not_computed(r)
                 + (f" {paired_said(r['compared'])}" if r.get("compared") else ""))
 
     job = ctx.project.services["jobs"].start_local(ctx.session_id, "eval", f"score {label} on {name}", work,
@@ -1361,7 +1387,8 @@ def evals_list(ctx: ToolContext, dataset: str | None = None, eval_id: str | None
         from opentrain.evals.datasets import answers
 
         rec = _err(get)(ctx.project.state, eval_id)
-        out = {k: rec[k] for k in ("id", "dataset", "target", "split", "summary", "overlap", "compared")
+        out = {k: rec[k] for k in ("id", "dataset", "target", "split", "summary", "overlap", "compared",
+                                  "not_computed")
                if k in rec}
         if rec["split"] == "heldout":  # aggregate only: which held-out rows pass is part of the seal
             out["rows"] = "held-out rows are sealed: only the summary is shown"
@@ -1504,7 +1531,7 @@ def refuse_unimported(ctx: ToolContext, name: str) -> None:
 def build_training_set(ctx: ToolContext, name: str, exclude: list[str] | None = None) -> dict[str, Any]:
     """This chat's training set from a dataset, built through the run's data recipe (declared with ``recipe set``,
     else the clean preset). The manifest says what the recipe was, its hash and what each step dropped."""
-    from opentrain.evals.datasets import contamination
+    from opentrain.evals.datasets import contaminations
     from opentrain.kernel.runspace import training_set
     from opentrain.kernel.tools.train import _server
 
@@ -1516,7 +1543,7 @@ def build_training_set(ctx: ToolContext, name: str, exclude: list[str] | None = 
     manifest = _err(_ds(ctx).training_file)(name, out, recipe, grade=_row_grader(ctx, name) if grades else None,
                                            exclude=exclude or (), directory=ctx.project.directory)
     manifest["recipe_from"] = origin
-    found = [x for n in _ds(ctx).names() for x in contamination(state, n, out)]  # every sealed row in the project
+    found = contaminations(state, _ds(ctx).names(), out)  # every sealed row in the project
     if leaks := len(found):  # counts only: which held-out rows matched is never said
         from collections import Counter
 
@@ -1555,7 +1582,7 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
                         settings: dict[str, Any] | None = None, smoke: bool = False, skip_reason: str | None = None,
                         exclude: list[str] | None = None) -> ToolResult:
     """``exclude``: training rows kept out of training (a ladder's dev slice); not an argument the agent sees."""
-    from opentrain.kernel.tools.train import job_start
+    from opentrain.kernel.tools.train import job_start, need_model
 
     t = chat_training(ctx)  # the designed recipe's method and settings are this run's, unless the call says otherwise
     refuse_custom(t, method, name)
@@ -1581,13 +1608,15 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
         skip_reason = f"the designed recipe {r['from_design']} starts at {r['method']}"
     r = with_overrides(r, epochs, lora_rank, learning_rate, settings)
     r = with_inference(r, _ds(ctx).meta(name).get("inference"), _tf(ctx).base_model, name, settings)
+    need_model(ctx)
+    step = _plan_step(ctx, "train", smoke=smoke)  # refused, or the step taken, before the minutes a build can take
     manifest = await asyncio.to_thread(build_training_set, ctx, name, exclude)
     warned_first(ctx, manifest)
     epochs, lora_rank, learning_rate, extra = r["epochs"], r["lora_rank"], r["learning_rate"], r["extra"]
     chosen = {*(r.get("overridden") or []), *(r.get("designed") or [])}  # set by the call or the chat's design
     res = await job_start(ctx, epochs, lora_rank, learning_rate, r["method"], extra, r["batch_size"], smoke=smoke,
                           skip_reason=skip_reason, credit=False, max_tokens=r.get("design_max_tokens"),
-                          defaulted={k: v for k, v in (r.get("defaulted") or {}).items() if k not in chosen})
+                          defaulted={k: v for k, v in (r.get("defaulted") or {}).items() if k not in chosen}, step=step)
     jid = res.metadata.get("job_id")
     from opentrain.kernel.tools.train import after_launch
     from opentrain.recipes.recipe import used
@@ -1601,6 +1630,8 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
         call = {k: v for k, v in ran if v is not None and k in (r.get("overridden") or [])}
         notes += after_launch(ctx, jid, "the recipe credit", record_credit, ctx, jid, r["method"],
                               {**call, **(settings or {})})
+    from opentrain.data.datasets import made_of
+
     steps = _steps_said(manifest)
     warned = manifest.get("warnings") or []
     data_said = {"dataset": name, "examples": manifest.get("examples"), "recipe": manifest["recipe"],
@@ -1627,7 +1658,7 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
         used(ctx.project, ctx.session_id, "data", data_said)
     unused = r.get("design_unused") or []
     res.output = ((f"Trained as asked, after these warnings: {'; '.join(warned)}. " if warned else "")
-                  + f"{manifest['examples']} examples from {name} (data recipe {manifest['recipe_hash']}, "
+                  + f"{made_of(manifest)} (data recipe {manifest['recipe_hash']}, "
                   f"{manifest['recipe_from']}{': ' + '; '.join(steps) if steps else ''}); recipe: {r['why']} (used: "
                   f"rank {lora_rank}, lr {learning_rate:g}, {epochs} epochs). "
                   + (f"Not used, this trainer has no place for them: {', '.join(unused)}; say so if the recipe "

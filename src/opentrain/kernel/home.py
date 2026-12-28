@@ -182,7 +182,7 @@ def _said(con: Any, find: str) -> dict[str, str]:
 
 def open_work(state: Path, *, followed: bool) -> dict[str, Any]:
     """What is unfinished in a project, by chat: ``plans`` (chats whose plan the person has not approved) and
-    ``jobs`` ({chat: {kind, title, progress}}, the newest that runs). A subagent's job counts for the chat that
+    ``jobs`` ({chat: {kind, title, progress, and the phase it is of}}, the newest that runs). A subagent's job counts for the chat that
     started it. ``followed``: a server has the project open. When none does, only a job that outlives a server
     (a provider's, or a command's own process) is taken at its word: the others ended with the last one."""
     import sqlite3
@@ -196,9 +196,10 @@ def open_work(state: Path, *, followed: bool) -> dict[str, Any]:
         plans = {r[0] for r in con.execute("SELECT session_id FROM object WHERE kind='plan' "
                                            "AND NOT coalesce(json_extract(data, '$.approved'), 0) "
                                            "AND json_array_length(data, '$.steps') > 0")}
-        jobs = {chat: {"kind": kind, "title": title, "progress": progress} for chat, kind, title, progress in con.execute(
+        jobs = {chat: {"kind": kind, "title": title, "progress": progress, **({"progress_of": of} if of else {})}
+                for chat, kind, title, progress, of in con.execute(
             "SELECT coalesce(s.parent_id, j.session_id), json_extract(j.data, '$.kind'), json_extract(j.data, '$.title'), "
-            "json_extract(j.data, '$.progress') FROM object j LEFT JOIN object s ON s.kind='session' AND s.id=j.session_id "
+            "json_extract(j.data, '$.progress'), json_extract(j.data, '$.progress_of') FROM object j LEFT JOIN object s ON s.kind='session' AND s.id=j.session_id "
             "WHERE j.kind='job' AND json_extract(j.data, '$.state') NOT IN ('succeeded', 'failed', 'cancelled') "
             f"AND json_extract(j.data, '$.kind') IS NOT 'subagent' {outlives}ORDER BY j.created")}
     except sqlite3.Error:

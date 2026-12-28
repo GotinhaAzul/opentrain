@@ -25,6 +25,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -614,6 +615,14 @@ def app_name(key: str) -> str:
     return f"opentrain-job-{key}"
 
 
+def app_names(j: dict[str, Any]) -> tuple[str, ...]:
+    """The Modal apps OpenTrain's launcher starts for this job and no other: its own, and its kernel check's. Known
+    before the launch, so a launch that was cancelled or outlived the server is still the job's. Empty for a command
+    OpenTrain did not launch itself."""
+    name = app_name(j["run_key"]) if j.get("entry") and j.get("run_key") else None
+    return (name, f"{name}-kernels") if name else ()
+
+
 def stop_command(key: str, profile: str | None = None) -> str:
     """The job's ``cancel_command``: stop its app on Modal, found by its name (a detached run has no deployed name
     ``modal app stop`` could look up), in the Modal profile it was launched on."""
@@ -635,6 +644,17 @@ def apps_of(key: str, ids: list[str] | tuple[str, ...] = ()) -> list[dict[str, A
     mine = [a for a in apps if isinstance(a, dict) and (a.get("description") == app_name(key)
                                                           or a.get("app_id") in set(ids))]
     return sorted(mine, key=lambda a: modal_stopped(a.get("state")))
+
+
+def app_end(key: str, launched: str | None = None) -> str:
+    """What Modal's app list says of the job's end, a key of ``APP_END``: of its own app, the one that saves its files
+    (by its name, or the id its launch gave, ``launched``). Another app linked to it may stay up."""
+    apps = apps_of(key, [launched] if launched else [])
+    if apps is None:
+        return "not asked"
+    if not apps:
+        return "not listed"
+    return "stopped" if all(str(a.get("state") or "").strip().lower() == "stopped" for a in apps) else "running"
 
 
 def stop_apps(key: str) -> tuple[bool, list[str]]:
@@ -781,13 +801,33 @@ def ran(key: str) -> tuple[bool, float | None, float | None]:
             float(ended) if isinstance(ended, (int, float)) else None)
 
 
+APP_END = {
+    "stopped": "",
+    "running": ", before Modal said its app had stopped (what it saved later is not in this)",
+    "not listed": ", and Modal lists no app of this job, so whether it had stopped by then is not known (what it saved "
+                  "later is not in this)",
+    "not asked": ", and Modal's app list did not answer, so whether its app had stopped by then is not known (what it "
+                 "saved later is not in this)",
+}
+"""Where a stopped job's app stood when its volume was read, and what that says of the files read. An app being stopped
+("stopping...") is ``running``: its container may still save."""
+
+
+def read_at(facts: dict[str, Any]) -> str:
+    """When the volume was read, for a job that was stopped (" as read at 18:30:05"), and whether Modal had stopped its
+    app by then. "" for one that ended by itself: its last save came before its end."""
+    if "app" not in facts:
+        return ""
+    return f" as read at {time.strftime('%H:%M:%S', time.localtime(facts['at']))}{APP_END[facts['app']]}"
+
+
 def left_line(facts: dict[str, Any] | None) -> str:
     """``left_on_volume`` in words, for the job's end message."""
     if not facts:
         return ""
     if facts.get("error"):
         return f"What it left at {facts['path']} on the {VOLUME} volume could not be read ({facts['error']})."
-    parts = [f"{facts.get('files', 0)} files at {facts['path']} on the {VOLUME} volume"]
+    parts = [f"{facts.get('files', 0)} files at {facts['path']} on the {VOLUME} volume{read_at(facts)}"]
     ex = facts.get("exit")
     parts.append(f"its entry ended with exit code {ex.get('code')}" if isinstance(ex, dict)
                  else "no record of its entry ending")
@@ -808,12 +848,12 @@ def fetch_small(key: str, local_out: Path, facts: dict[str, Any] | None = None) 
         entries = _vol_list(root)
     except Exception:  # noqa: BLE001 - nothing copied; the listing in ``left_on_volume`` says why
         return 0
-    n, total, listing = 0, 0, []
-    for path, size, is_dir in entries:
-        if is_dir:
-            continue
-        rel = path[len(root):].lstrip("/") if path.startswith(root) else path
-        listing.append([rel, size])
+    found = [(path[len(root):].lstrip("/") if path.startswith(root) else path, size)
+             for path, size, is_dir in entries if not is_dir]
+    (local_out / "remote_files.json").write_text(json.dumps(  # before the copies: they can be cut short
+        {"volume": VOLUME, "path": f"{REMOTE_ROOT}/{key}", "files": found}, indent=1))
+    n, total = 0, 0
+    for rel, size in found:
         if size > SMALL or not rel.endswith(SMALL_SUFFIXES) or total + size > SMALL_TOTAL:
             continue
         dest = (local_out / rel).resolve()
@@ -826,8 +866,6 @@ def fetch_small(key: str, local_out: Path, facts: dict[str, Any] | None = None) 
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
         n, total = n + 1, total + size
-    (local_out / "remote_files.json").write_text(json.dumps(
-        {"volume": VOLUME, "path": f"{REMOTE_ROOT}/{key}", "files": listing}, indent=1))
     return n
 
 

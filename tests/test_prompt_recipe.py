@@ -104,9 +104,9 @@ def test_a_hand_written_prompt_is_the_cheap_baseline_and_regret_is_measured(live
     board = recipe_ledger.scoreboard(state)["hw"]
     by = {r["version"]: r for r in board["runs"]}
     assert board["best_gain"] == 1.0 and by[good]["regret"] == 0.0 and by[weak]["regret"] == 1.0
-    assert not by[weak]["regret_within_noise"] and board["best_by_gain_per_dollar"]["version"] == good
+    assert not by[weak]["regret_within_noise"] and by[good]["gain_per_dollar"] > by[weak]["gain_per_dollar"]
     status = _call(c, "status")
-    assert status["recipe_scoreboard"]["hw"]["best_by_gain_per_dollar"]["version"] == good
+    assert status["recipe_scoreboard"]["hw"]["runs"] == board["runs"]  # every run, none named the best
 
 
 def test_a_prompt_version_goes_with_every_request():

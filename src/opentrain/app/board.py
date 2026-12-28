@@ -191,7 +191,7 @@ def board(state: Path, directory: Path, *, dataset: str | None = None, jobs: lis
                       "created_at": v.created_at, "live": v.version == live} for v in versions],
         "live": {"version": live, "dataset": cur.dataset if cur else None},
         "training": curves, "gate": gate,
-        "running": [{k: j.get(k) for k in ("id", "kind", "title", "progress", "detail", "dataset", "target")}
+        "running": [{k: j.get(k) for k in ("id", "kind", "title", "progress", "progress_of", "detail", "dataset", "target")}
                     for j in running],
         "proposals": proposals or [],
         "time": time.time(),

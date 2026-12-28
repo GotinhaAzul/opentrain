@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -137,9 +139,10 @@ MODAL_VOLUME = "opentrain"
 
 
 def export_weights(state: Path, version: str, out: Path) -> dict[str, Any]:
-    """Put a trained version's LoRA adapter in ``out/<version>``: the PEFT files (``adapter_config.json``,
-    ``adapter_model.safetensors``, the tokenizer) and ``opentrain.json`` (base model, rank, where it came from).
-    Resumable saves (``checkpoints/``) stay behind. Returns ``{"folder", "files", "base_model", ...}``."""
+    """Put a version's weights in ``out/<version>``: its LoRA adapter's PEFT files (``adapter_config.json``,
+    ``adapter_model.safetensors``, the tokenizer), or the whole model it was registered as, and ``opentrain.json``
+    (base model, rank, where it came from). Resumable saves (``checkpoints/``) stay behind. Returns ``{"folder",
+    "files", "base_model", ...}``."""
     from opentrain.evals.registry import Registry
 
     v = Registry(state).get(version)
@@ -150,7 +153,6 @@ def export_weights(state: Path, version: str, out: Path) -> dict[str, Any]:
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
     ck = v.checkpoint or ""
-    load = f"PeftModel.from_pretrained(AutoModelForCausalLM.from_pretrained('{v.base_model}'), '{dest}')"
     if ck.startswith("modal://"):
         from opentrain.recipes.backends import JobStore
         from opentrain.serve.modal_account import using
@@ -161,7 +163,9 @@ def export_weights(state: Path, version: str, out: Path) -> dict[str, Any]:
         except (KeyError, OSError, ValueError):
             account = None  # no record of the job here: the account active now
         with using(account):
-            files = _from_modal(jid, dest)
+            files = _from_modal(f"adapters/{jid}", dest)
+    elif ck.startswith("modal-volume://"):
+        files = _from_modal(ck.removeprefix("modal-volume://").strip("/"), dest)
     elif ck.startswith("fireworks-sampler://"):
         from opentrain.recipes.backends import JobStore
         from opentrain.recipes.backends.fireworks import download
@@ -175,30 +179,93 @@ def export_weights(state: Path, version: str, out: Path) -> dict[str, Any]:
         shutil.copytree(ck, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("checkpoints"))
         files = sorted(str(p.relative_to(dest)) for p in dest.rglob("*") if p.is_file())
     else:
-        raise ValueError(f"{version} was trained on {v.backend} ({ck}); only Modal, Fireworks and local adapters download here "
-                         "so far. Hosted trainers keep the weights on their side: use their own export.")
-    if "adapter_config.json" not in files:
-        raise ValueError(f"no adapter_config.json in {ck}: the adapter is missing or incomplete ({len(files)} files)")
+        raise ValueError(f"{version}'s weights are at {ck} ({v.backend}); only weights on Modal's volume, on Fireworks "
+                         "or on this machine download here so far. Hosted trainers keep the weights on their side: use "
+                         "their own export.")
     info = {"version": v.version, "base_model": v.base_model, "backend": v.backend, "checkpoint": ck,
-            "lora_rank": (v.serving or {}).get("lora_rank"), "kind": "peft-lora-adapter"}
-    if shared_outer(dest):
-        info["layout"] = "shared-outer"
-        load = ("experts in Fireworks' shared-outer layout, which PEFT does not load: vLLM 0.36 has "
-                "enable_moe_shared_loras for it")
+            "lora_rank": (v.serving or {}).get("lora_rank"), "kind": "model" if v.is_whole else "peft-lora-adapter"}
+    if v.is_whole:
+        load = f"AutoModelForCausalLM.from_pretrained('{dest}')"
+        if why := missing_weights(top_files(dest), lambda n: (dest / n).read_bytes(), dest):
+            raise ValueError(f"{version}'s model at {ck} is not whole: {why}")
+    else:
+        load = f"PeftModel.from_pretrained(AutoModelForCausalLM.from_pretrained('{v.base_model}'), '{dest}')"
+        if "adapter_config.json" not in files:
+            raise ValueError(f"no adapter_config.json in {ck}: the adapter is missing or incomplete ({len(files)} files)")
+        if shared_outer(dest):
+            info["layout"] = "shared-outer"
+            load = ("experts in Fireworks' shared-outer layout, which PEFT does not load: vLLM 0.36 has "
+                    "enable_moe_shared_loras for it")
     (dest / "opentrain.json").write_text(json.dumps(info, indent=2) + "\n")
     return {"folder": str(dest), "files": [*files, "opentrain.json"], **info,
             "load": load}
 
 
+def _header(path: Path) -> bytes:
+    """A safetensors file's header (its tensors' names and places, as JSON), read without its weights."""
+    with path.open("rb") as fh:  # 8 bytes of length, then the header
+        return fh.read(min(int.from_bytes(fh.read(8), "little"), path.stat().st_size))
+
+
 def shared_outer(folder: Path) -> bool:
     """Whether an adapter keeps its experts in Fireworks' shared-outer layout (one matrix for a layer's experts):
     PEFT skips those tensors, so a merge would lose them without a word."""
-    for p in Path(folder).glob("*.safetensors"):
-        with p.open("rb") as fh:  # 8 bytes of length, then the tensor names as JSON
-            head = fh.read(int.from_bytes(fh.read(8), "little"))
-        if b".moe.experts." in head:
-            return True
-    return False
+    return any(b".moe.experts." in _header(p) for p in Path(folder).glob("*.safetensors"))
+
+
+def top_files(folder: Path) -> dict[str, int]:
+    """The files at a folder's top level: name to bytes."""
+    return {p.name: p.stat().st_size for p in Path(folder).iterdir() if p.is_file()}
+
+
+def missing_weights(files: dict[str, int], read: Callable[[str], bytes], folder: Path | None = None) -> str | None:
+    """Why ``files`` (a folder's top level: name to bytes) are not all of a model's weights, or None when they are:
+    ``config.json`` with one weights file, every file the weights' index lists, or every numbered shard. ``read``
+    gives a small file's content. With ``folder``, on this machine, each safetensors header is read too: a file cut
+    short, or without a tensor the index lists, is said. The weights themselves are never read."""
+    if "config.json" not in files:
+        return "it has no config.json"
+    need: list[str] = []
+    named: set[str] = set()
+    for one in ("model.safetensors", "pytorch_model.bin"):  # what transformers looks for, in its order
+        index = f"{one}.index.json"
+        if one in files:
+            need = [one]
+        elif index in files:
+            try:
+                listed = json.loads(read(index))["weight_map"]
+                need, named = sorted(set(listed.values())), set(listed)
+            except (KeyError, ValueError, TypeError, AttributeError):
+                return f"its {index} lists no weights"
+        if need:
+            break
+    if not need:
+        for name in sorted(files):
+            if m := re.fullmatch(r"((?:model|pytorch_model)\b.*)-(\d+)-of-(\d+)(\.(?:safetensors|bin))", name):
+                stem, digits, total, ext = m.groups()
+                need = [f"{stem}-{i:0{len(digits)}d}-of-{total}{ext}" for i in range(1, int(total) + 1)]
+                break
+    if not need:
+        return "it has no model.safetensors or pytorch_model.bin, nor numbered parts of one"
+    if gone := [n for n in need if not files.get(n)]:
+        return f"{len(gone)} of its {len(need)} weight files missing or empty ({', '.join(gone[:3])})"
+    if folder is None or not need[0].endswith(".safetensors"):
+        return None
+    found: set[str] = set()
+    for n in need:
+        raw = _header(folder / n)
+        try:
+            head = {k: t["data_offsets"][1] for k, t in json.loads(raw).items() if k != "__metadata__"}
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+            return f"{n} is not a readable safetensors file"
+        if not head:
+            return f"{n} holds no tensors"
+        if 8 + len(raw) + max(head.values()) > files[n]:
+            return f"{n} is cut short"
+        found |= set(head)
+    if lost := sorted(named - found):
+        return f"{len(lost)} tensors its index lists are in none of its files ({', '.join(lost[:3])})"
+    return None
 
 
 def _modal_volume():
@@ -209,15 +276,14 @@ def _modal_volume():
     return modal.Volume.from_name(MODAL_VOLUME, **sdk())
 
 
-def _from_modal(job_id: str, dest: Path) -> list[str]:
-    """Download ``adapters/<job_id>`` from the Modal volume into ``dest``, leaving its saves behind."""
+def _from_modal(prefix: str, dest: Path) -> list[str]:
+    """Download the folder ``prefix`` from the Modal volume into ``dest``, leaving its resumable saves behind."""
     vol = _modal_volume()
-    prefix = f"adapters/{job_id}"
     files = []
     for entry in vol.listdir(prefix, recursive=True):
         path = str(entry.path).lstrip("/")
         rel = path[len(prefix) + 1:] if path.startswith(prefix + "/") else path
-        if rel.startswith("checkpoints") or "DIRECTORY" in str(getattr(entry, "type", "")).upper():
+        if rel.startswith("checkpoints") or getattr(entry.type, "name", "") == "DIRECTORY":
             continue
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -226,12 +292,12 @@ def _from_modal(job_id: str, dest: Path) -> list[str]:
                 fh.write(chunk)
         files.append(rel)
     if not files:
-        raise ValueError(f"nothing at {prefix} on the Modal volume {MODAL_VOLUME!r}: the job saved no adapter")
+        raise ValueError(f"nothing at {prefix} on the Modal volume {MODAL_VOLUME!r}: the job saved no weights there")
     return sorted(files)
 
 
 def push_weights(folder: Path, repo: str, private: bool = True) -> str:
-    """Upload an exported adapter folder to the Hugging Face model repo ``repo`` (created if missing, private
+    """Upload an exported weights folder to the Hugging Face model repo ``repo`` (created if missing, private
     unless ``private`` is False). Needs ``huggingface_hub`` and a token (/connect huggingface). Returns its URL."""
     try:
         from huggingface_hub import HfApi
@@ -240,5 +306,5 @@ def push_weights(folder: Path, repo: str, private: bool = True) -> str:
     api = HfApi()
     api.create_repo(repo, private=private, exist_ok=True, repo_type="model")
     api.upload_folder(folder_path=str(folder), repo_id=repo, repo_type="model",
-                      commit_message="LoRA adapter exported by OpenTrain")
+                      commit_message="weights exported by OpenTrain")
     return f"https://huggingface.co/{repo}"

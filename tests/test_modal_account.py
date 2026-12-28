@@ -404,4 +404,4 @@ def test_an_adapter_is_exported_from_the_account_it_was_trained_in(profiles, tmp
                         or ["adapter_config.json"])
     profiles("new")
     export.export_weights(state, v.version, tmp_path / "out")
-    assert asked == [("j9", "old")]
+    assert asked == [("adapters/j9", "old")]

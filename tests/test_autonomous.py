@@ -260,6 +260,33 @@ def test_a_timed_run_keeps_working_past_finished_work_and_rests_when_replies_car
     assert "you get no countdown" in said and "You have until" not in said and "date -u" not in said
 
 
+def test_the_final_report_is_given_the_ledgers_spend_not_the_chat_models_tokens(live):
+    """rageprompt, Dec 26: the chat ran on a plan, so its tokens cost $0.00, and the final report was told "$0.00 in this
+    chat" with $19.80 of jobs on the ledger. A cut job was still open, at its estimate."""
+    import asyncio
+    import time
+
+    from opentrain.kernel.spend import ACCRUED, BILLED, Ledger
+
+    c, s = _session(live, "t2b", [["Final report."], ["unused"]],
+                    metadata={"autonomous": True, "auto_minutes": 60, "auto_until": time.time() + 3600, "run_id": "r1"})
+    p = live.hub.project(live.proj)
+    led = Ledger(p.state)
+    led.settle(led.reserve(20.0, "trained", "r1"), 18.70, BILLED)
+    led.settle(led.reserve(3.0, "just ended", "r1"), 1.10, ACCRUED)
+    led.reserve(3.50, "cut off", "r1")
+    led.settle(led.reserve(40.0, "another chat's", "r2"), 40.0, BILLED)
+    p.store.update("session", s["id"], {"metadata": {"auto_until": time.time() - 1}})
+    asyncio.run_coroutine_threadsafe(p.services["runner"].sweep_deadlines(), p.services["runner"].loop).result(20)
+    c.post(f"/api/session/{s['id']}/wait", {"timeout": 20})
+    texts = _synthetic(c, s["id"]) + [m["parts"][0]["text"] for m in c.get(f"/api/session/{s['id']}/message")
+                                      if m["role"] == "user"]
+    spent = next(ln for t in texts for ln in t.splitlines() if ln.startswith("**Spent:**"))
+    assert spent == ("**Spent:** $19.80 on finished work (GPU $19.80, API $0.00): billed $18.70, measured $0.00, accrued "
+                     "(not yet billed) $1.10; $3.50 more is the estimate of work not settled yet. That is what "
+                     "the spend record has for this chat; its chat model's own tokens are not in it")
+
+
 def test_when_the_time_is_up_the_work_is_cut_off_and_reported(live, monkeypatch):
     import asyncio
     import time
@@ -324,6 +351,32 @@ def test_the_time_limit_is_set_and_cleared_from_the_switch(live):
     kept = c.post(f"/api/session/{s['id']}/autonomous", {"on": True, "minutes": 60})
     again = c.post(f"/api/session/{s['id']}/autonomous", {"on": True})["session"]["metadata"]
     assert again["auto_until"] == kept["session"]["metadata"]["auto_until"]
+
+
+def test_after_an_extension_the_agent_is_told_the_runs_length_from_its_start(tmp_path, monkeypatch):
+    """Four hours, then two more an hour before the end, was told as "2 hours, counted from its start"."""
+    import time
+
+    from opentrain.kernel import autonomy
+    from opentrain.kernel.project import Project
+
+    p, now = Project(tmp_path), [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    sid = p.create_session()["id"]
+    said = lambda: autonomy.system(p, sid).split("The person gave this run ")[1].split(" to reach")[0]  # noqa: E731
+    autonomy.set_mode(p, sid, True, 240)  # before the first message: the clock starts with the first step
+    now[0] += 600
+    assert said() == "4 hours, counted from its start,"
+    p.store.create("message", {"session_id": sid, "role": "user"})
+    now[0] += 3 * 3600
+    until = autonomy.set_mode(p, sid, True, 120)["session"]["metadata"]["auto_until"]
+    assert said() == "5 hours, counted from its start," and until == now[0] + 2 * 3600
+    now[0] += 1800
+    autonomy.set_mode(p, sid, True, 120)  # and once more
+    assert said() == "330 minutes, counted from its start,"
+    autonomy.set_mode(p, sid, False)
+    autonomy.set_mode(p, sid, True, 60)  # turned off and on: a run of its own
+    assert said() == "1 hour, counted from its start,"
 
 
 def test_without_a_time_limit_finished_work_is_still_left_alone(live):

@@ -252,6 +252,9 @@ def test_job_evidence_passes_release_through_and_never_invents_a_cost():
     assert j["release"] == rel and j["cost_status"]["settlement"] == "pending" and j["cost_status"]["final_cost_pending"]
     assert api.job_evidence({"state": "running", "cost_usd": 0.3, "cost_source": "estimate"})["cost_status"][
         "settlement"] == "estimate"
+    for source in ("accrued", "metered", "quote"):  # OpenTrain's own figure, which the bill still replaces
+        assert api.job_evidence({"state": "failed", "cost_usd": 0.79, "cost_source": source})["cost_status"][
+            "settlement"] == "pending"
     assert api.job_evidence({"state": "succeeded", "cost_usd": 1.4, "cost_source": "modal"})["cost_status"] == \
         {"usd": 1.4, "source": "modal", "settlement": "billed", "final_cost_pending": False}
 

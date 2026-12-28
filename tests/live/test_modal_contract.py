@@ -225,3 +225,74 @@ def test_a_job_whose_log_client_dies_twice_misses_no_line_and_repeats_none(tmp_p
             jobs.cancel(jid)
             time.sleep(20)
         jobs.close()
+
+
+SAVES = textwrap.dedent('''
+    import os, time
+
+    out = os.environ["OT_OUT"]
+    os.makedirs(f"{out}/tiny-model", exist_ok=True)
+    open(f"{out}/tiny-model/config.json", "w").write("{}")
+    open(f"{out}/tiny-model/model.safetensors", "wb").write(b"x" * 9000)
+    print("saved", flush=True)
+    for i in range(900):
+        time.sleep(1)
+''')
+
+
+@pytest.mark.parametrize("how", ["cancelled", "time limit"])
+def test_what_a_stopped_job_saved_is_on_its_record(tmp_path, monkeypatch, how):
+    """A job that saved its model and was then stopped, by the agent or by its time limit: the files are named, and its
+    app is stopped."""
+    from types import SimpleNamespace
+
+    from opentrain.kernel import managed_job as mj
+    from opentrain.kernel import plan
+    from opentrain.kernel.jobs import Jobs
+    from opentrain.kernel.project import Project
+    from opentrain.kernel.tools import command, train
+
+    monkeypatch.setattr(gpus, "_modal_apps", REAL_APPS)
+    project = Project(tmp_path, state=tmp_path / "state")
+    sid = project.create_session()["id"]
+    project.services["runner"] = SimpleNamespace(prompt=lambda *a, **k: None)
+    jobs = project.services["jobs"] = Jobs(project)
+    plan.set_plan(project, sid, "x", [{"kind": "command", "label": "s", "estimate_usd": 1.0}])
+    plan.approve(project, sid)
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / "saves.py").write_text(SAVES)
+    ctx = SimpleNamespace(project=project, session_id=sid, agent=SimpleNamespace(name="train"))
+    jid = command.job_command(ctx, "saves", command="python3 saves.py", workdir="work", pip=["packaging"],
+                              cost_usd=0.05, expected_minutes=2,
+                              timeout_minutes=3 if how == "time limit" else 15).metadata["job_id"]
+
+    def until(ok, timeout):
+        end = time.time() + timeout
+        while not ok():
+            assert time.time() < end, "\n".join(jobs.logs(jid, 40))
+            time.sleep(1)
+
+    def running():
+        return jobs.get(jid)["state"] in ("queued", "running")
+
+    try:
+        if how == "cancelled":
+            until(lambda: "saved" in jobs.logs(jid, 5000), 400)
+            jobs.cancel(jid)
+        until(lambda: not running(), 500)
+        job = jobs.get(jid)
+        print(json.dumps({k: job.get(k) for k in ("state", "error", "detail", "left_on_volume", "cost_usd")}, default=str))
+        time.sleep(20)  # Modal may still be stopping it when the end is recorded
+        seen = train.job_status(ctx, jid)
+        left = jobs.get(jid)["left_on_volume"]
+        print(json.dumps({"left": left, "wrote": seen["wrote"]}, default=str), "\n".join(jobs.logs(jid, 8)), sep="\n")
+        assert job["state"] != "succeeded" and job.get("detail") != "cancelling"
+        assert not left.get("error") and left["app"] == "stopped", left
+        assert {f["path"] for p in seen["wrote"]["places"] for f in p["files"]} >= {
+            "tiny-model/config.json", "tiny-model/model.safetensors"}
+        assert mj.app_end(job["run_key"], (job.get("provider_ref") or {}).get("app_id")) == "stopped"
+    finally:
+        if running():
+            jobs.cancel(jid)
+            time.sleep(20)
+        jobs.close()

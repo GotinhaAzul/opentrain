@@ -75,7 +75,7 @@ class ClaudeCodeProvider:
             "command": sys.executable, "args": ["-m", "opentrain.kernel.bridge"],
             "env": {"OPENTRAIN_SERVER": hub.url, "OPENTRAIN_SERVER_PASSWORD": hub.password,
                     "OPENTRAIN_SESSION": sid, "OPENTRAIN_DIRECTORY": str(runner.project.directory),
-                    "OPENTRAIN_AGENT": agent.name, "PYTHONPATH": os.pathsep.join(sys.path)}}}}
+                    "OPENTRAIN_AGENT": agent.name, "OPENTRAIN_ENGINE": self.id, "PYTHONPATH": os.pathsep.join(sys.path)}}}}
         d = runner.project.state / "tmp"
         d.mkdir(parents=True, exist_ok=True)
         path = d / f"mcp-{sid}.json"

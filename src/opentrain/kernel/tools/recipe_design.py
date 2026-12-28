@@ -1141,7 +1141,7 @@ def against_quotes(ctx, r: D.Recipe, chat: str) -> list[str]:
     if not r.asked_for:
         return []
     hit = REQ.built(ctx.project, chat, r.id, r.asked_for, r.meant, ids=r.asked_for.get("quotes") or [])
-    return [f"\u201c{e['quote']}\u201d: {REQ.built_words(e)}." for e in hit]
+    return [f"{REQ.words(e)}: {REQ.built_words(e)}." for e in hit]
 
 
 def request_lock(ctx, quote: str = "", reading: str = "", source: str = "", ambiguous: Any = None,
@@ -1372,15 +1372,29 @@ def person_messages(ctx, chat: str) -> list[str]:
     """What the person typed in this chat, oldest first: the only words `said:` may quote. Never the agent's
     replies, a job's or subagent's report delivered into the chat (role ``synthetic``), a compaction summary or a
     tool's output; of a message the app wrote around their words (a decision clicked, a plan approved, a command,
-    autonomy turned on), only what they typed (``said``, ``Runner.prompt``)."""
-    out = []
+    autonomy turned on), only what they typed (``said``, ``Runner.prompt``). What they typed on a question card is
+    theirs too, in its place among the messages; an option they picked is not: the agent wrote it."""
+    return [text for _, text in person_said(ctx, chat)]
+
+
+def message_said(m: dict[str, Any]) -> str:
+    """A message's words; of one the app wrote around the person's, only what they typed."""
+    return (m["said"] if "said" in m else "\n".join(p.get("text") or "" for p in m["parts"] if p["type"] == "text")).strip()
+
+
+def person_said(ctx, chat: str) -> list[tuple[float, str]]:
+    """``person_messages``, each with when it was written."""
+    from opentrain.kernel.questions import answers
+
+    out, at = [], 0.0
     for m in ctx.project.messages(chat):
         if m["role"] != "user":
             continue
-        text = m["said"] if "said" in m else "\n".join(p.get("text") or "" for p in m["parts"] if p["type"] == "text")
-        if text := text.strip():
-            out.append(text)
-    return out
+        at = float((m.get("time") or {}).get("created") or at)
+        if text := message_said(m):
+            out.append((at, text))
+    out += [(a["at"], a["quote"]) for a in answers(ctx.project, chat) if "quote" in a]
+    return sorted(out, key=lambda x: x[0])
 
 
 def person_words(ctx) -> list[str]:

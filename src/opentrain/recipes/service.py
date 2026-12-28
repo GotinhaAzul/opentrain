@@ -140,6 +140,23 @@ def _freeze_training_data(state: Path, data: Path, manifest: Path, run_id: str) 
     return frozen, snap
 
 
+def _base_facts(v: Any, given: str | None) -> dict[str, str]:
+    """What is said about a whole model's base beside the one recorded: by its config, and by this call."""
+    from opentrain.evals.registry import UNKNOWN_BASE
+
+    said = []
+    if v.loaded_from:
+        said.append(f"the config.json in these weights says they were loaded from {v.loaded_from}")
+    if v.is_whole and given and given.lower() != v.base_model.lower():
+        said.append(f"base_model={given} was given now; what was recorded first stays")
+    if v.base_model == UNKNOWN_BASE:
+        said.append("which model they come from is not known, so their thinking setting is not set: registering them "
+                    "again with base_model records it")
+    elif said:
+        said.append(f"the base recorded is {v.base_model}")
+    return {"base": "; ".join(said)} if said else {}
+
+
 def _freeze_declared(state: Path, files: list[str]) -> dict[str, Any]:
     """The training data outside weights were made from, as their registration declared it (``data``): every row
     of each file read the way a dataset import reads it, frozen as one JSONL of messages under the state, so the
@@ -971,7 +988,7 @@ class RunService:
         ``scored_as``: the names evals of these weights were recorded under before they were a version (a frozen
         final or practice eval scored by a command under a label): those evals become this version's. Weights
         already registered (the same checkpoint) keep their version, with the names added."""
-        from opentrain.evals.registry import RegistryError, resolve_outside
+        from opentrain.evals.registry import UNKNOWN_BASE, RegistryError, resolve_outside
 
         if dataset:
             from opentrain.data.datasets import DatasetError, Datasets
@@ -999,7 +1016,10 @@ class RunService:
                 raise ToolError(f"scored_as: {exc}") from None
             if declared and not had:
                 v = reg.update(v.version, origin={**(v.origin or {}), "data": declared})
+            if v.base_model == UNKNOWN_BASE != found["base_model"]:
+                v = reg.update(v.version, base_model=found["base_model"])
             return {"version": v.version, "base_model": v.base_model, "checkpoint": v.checkpoint, "names": v.names,
+                    **_base_facts(v, base_model),
                     "next": f"these weights were already registered as {v.version}; the names given are its own now, "
                             "so evals recorded under them count as its"}
         if declared:
@@ -1014,7 +1034,7 @@ class RunService:
 
         bound = [r["id"] for r in _records(self.state) if r.get("target") in set(v.names or [])]
         return {"version": v.version, "base_model": v.base_model, "checkpoint": v.checkpoint, "origin": v.origin,
-                "names": v.names, **({"evals_bound": bound} if bound else {}),
+                "names": v.names, **({"evals_bound": bound} if bound else {}), **_base_facts(v, base_model),
                 "next": f"{what} registered as {v.version}"
                         + (f"; {len(bound)} eval(s) recorded under {', '.join(scored_as or [source])} are its own now"
                            if bound else "")

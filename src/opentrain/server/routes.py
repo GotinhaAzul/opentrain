@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -110,8 +111,11 @@ async def prompt(request: web.Request):
     if not text:
         raise ApiError(400, "text is required")
     sid = request.match_info["sid"]
-    approved = b.get("approved")  # the plan steps an approval kept, as labelled
-    approved = [s for s in approved if isinstance(s, str)] if isinstance(approved, list) else None
+    if b.get("decided") and "approved" in b:  # an app page opened before an update hands over its approval by itself
+        from opentrain.kernel.plan import tell_approval
+
+        tell_approval(project_of(request), sid)
+        return ok({"told": True}, 202)
     if not b.get("decided"):  # typed in the chat: it answers any decision this chat's pages are waiting on
         from opentrain.app import artifacts
 
@@ -122,7 +126,7 @@ async def prompt(request: web.Request):
     runner = _runner(request)
     await runner.make_way(sid, how)
     item = runner.prompt(sid, text, delivery=b.get("delivery", "steer"), files=files or None,
-                                   agent=b.get("agent"), model=b.get("model"), said=said, approved=approved)
+                                   agent=b.get("agent"), model=b.get("model"), said=said)
     return ok(item, 202)
 
 
@@ -168,21 +172,34 @@ def _repeat_id(b: dict) -> str | None:
 
 @routes.post("/api/session/{sid}/tool-call")
 async def tool_call(request: web.Request):
-    """An agent provider's tool call, arriving through the MCP bridge."""
-    b = await body_of(request)
-    r = _runner(request)
-    try:
-        res = await r.external_tool_call(request.match_info["sid"], b.get("name", ""), b.get("input") or {},
-                                         b.get("call_id") or "", _repeat_id(b))
-    except Exception as exc:  # noqa: BLE001 - a slash command's failure is shown to the person, not raised
-        return ok({"output": str(exc), "is_error": True})
-    if request.transport is None or request.transport.is_closing():  # nobody is there to read it
-        r.news_lost(request.match_info["sid"], res)
+    """An agent provider's tool call, arriving through the MCP bridge. The answer's headers go out as soon as the call
+    has its place among the turn's calls, so the bridge can send the reply's next one (``Bridge.serve``); the result
+    follows when the call ends."""
     from opentrain.kernel import images
+    from opentrain.kernel.tool import ToolResult
 
+    b = await body_of(request)
+    r, sid = _runner(request), request.match_info["sid"]
+    call = asyncio.ensure_future(r.external_tool_call(sid, b.get("name", ""), b.get("input") or {},
+                                                      b.get("call_id") or "", _repeat_id(b)))
+    await asyncio.sleep(0)  # the call runs up to its first wait: it has its place
+    answer = web.StreamResponse(headers={"Content-Type": "application/json; charset=utf-8"})
+    try:
+        await answer.prepare(request)
+    except ConnectionError:  # the caller is gone already; the call goes on, as it does when that happens later
+        pass
+    try:
+        res = await call
+    except Exception as exc:  # noqa: BLE001 - a slash command's failure is shown to the person, not raised
+        res = ToolResult(str(exc), metadata={"error": True})
+    if request.transport is None or request.transport.is_closing():  # nobody is there to read it
+        r.news_lost(sid, res)
+        return answer
     img = images.payload(res.metadata)
-    return ok({"output": res.output, "is_error": bool(res.metadata.get("error")),
-               **({"image": {"mime": img[0], "data": img[1]}} if img else {})})
+    await answer.write_eof(json.dumps({"output": res.output, "is_error": bool(res.metadata.get("error")),
+                                       **({"image": {"mime": img[0], "data": img[1]}} if img else {})},
+                                      default=str).encode())
+    return answer
 
 
 @routes.get("/api/outside/tools")
@@ -618,17 +635,25 @@ async def plan_get(request: web.Request):
 
 @routes.post("/api/session/{sid}/plan/approve")
 async def plan_approve(request: web.Request):
-    """The person's one go-ahead for the chat's plan, minus any steps they dropped."""
-    from opentrain.kernel.plan import PlanError, approve
+    """The person's one go-ahead for the chat's plan, minus any steps they dropped (``skip``), and the message that
+    sets the agent to work on it: one action, so an approval never waits for a second request. ``revision``: the plan
+    on their screen. An approval the agent was told of sends no second message (``plan.tell_approval``)."""
+    from opentrain.kernel.plan import PlanError, approve, tell_approval
 
     approver_only(request)
     b = await body_of(request)
-    p = project_of(request)
-    p.session(request.match_info["sid"])
+    p, sid = project_of(request), request.match_info["sid"]
+    p.session(sid)
+    revision = b.get("revision")
+    if revision is not None and (isinstance(revision, bool) or not isinstance(revision, int)):
+        raise ApiError(400, "revision is the plan revision on screen (an integer)")
+    await _runner(request).make_way(sid, None)  # a Stop under way ends first; nothing is awaited from here on
     try:
-        return ok(approve(p, request.match_info["sid"], [str(x) for x in b.get("skip") or []]))
+        out = approve(p, sid, [str(x) for x in b.get("skip") or []], revision=revision)
     except PlanError as exc:
         raise ApiError(409, str(exc)) from None
+    tell_approval(p, sid)
+    return ok(out)
 
 
 @routes.post("/api/session/{sid}/autonomous")

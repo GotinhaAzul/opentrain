@@ -1060,13 +1060,18 @@ class Datasets:
     """The mix name for the person's agent sessions, already turned into chat examples (``traces import``): a dataset
     run can mix them in as rows. A dataset named ``traces`` is read as itself."""
 
+    SESSIONS = {"traces": "(the person's own agent sessions)"}
+    """Where those rows came from, as a row's ``provenance``."""
+
     def traces(self) -> list[dict[str, Any]]:
-        """The person's agent sessions as rows ``{id, messages, tools}``: the examples ``traces import`` made."""
+        """The person's agent sessions as rows ``{id, messages, tools}``: the examples ``traces import`` made, each with
+        the session it is a piece of in its ``meta``."""
         rows = []
         for i, ex in enumerate(_read(self.state / "traces" / "examples.jsonl")):
             if isinstance(ex.get("messages"), list) and ex["messages"]:
                 rows.append({"id": str(ex.get("id") or f"trace-{i}"), "messages": ex["messages"],
-                             **({"tools": ex["tools"]} if ex.get("tools") else {})})
+                             **({"tools": ex["tools"]} if ex.get("tools") else {}),
+                             **({"meta": {"session": s}} if (s := (ex.get("meta") or {}).get("trace")) else {})})
         return rows
 
     def exists(self, name: str) -> bool:
@@ -1379,10 +1384,23 @@ class Datasets:
                 f.write(json.dumps({"messages": r["messages"], **({"tools": r["tools"]} if r.get("tools") else {})},
                                    ensure_ascii=False) + "\n")
         ids = [r["id"] if s == name else f"{s}/{r['id']}" for s, r in kept]
+        # which session a piece is from is kept here: the next ``traces import`` numbers the pieces anew
+        sessions = {} if self.TRACES == name or self.exists(self.TRACES) else {
+            i: r["meta"]["session"] for i, (s, r) in zip(ids, kept, strict=True) if s == self.TRACES and r.get("meta")}
         return {"dataset": name, "rows": ids, "examples": len(kept), "tasks": [],
                 "sha256": hashlib.sha256(out.read_bytes()).hexdigest(), "recipe": report["recipe"],
                 "recipe_hash": report["recipe_hash"], "recipe_steps": report["steps"], "sources": report["out"],
-                "file": str(out), **manifest_fields(report)}
+                "file": str(out), **({"sessions": sessions} if sessions else {}), **manifest_fields(report)}
+
+
+def made_of(manifest: dict[str, Any]) -> str:
+    """Which rows a built training set holds: how many, and from which source when it is not one dataset's alone."""
+    name, src = manifest["dataset"], manifest.get("sources") or {}
+    if set(src) <= {name}:
+        return f"{manifest['examples']} examples from {name}"
+    return f"{manifest['examples']} examples (" + ", ".join(
+        f"{n} from {s}" + (f" {Datasets.SESSIONS[s]}" if s in Datasets.SESSIONS and manifest.get("sessions") else "")
+        for s, n in sorted(src.items(), key=lambda kv: (kv[0] != name, -kv[1]))) + ")"
 
 
 def clean_fields(fields: Iterable[str] | str | None) -> list[str]:
