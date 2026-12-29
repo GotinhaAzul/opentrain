@@ -294,11 +294,11 @@ def test_an_app_that_outlives_its_command_job_is_billed_to_the_job_until_it_stop
 
     assert billing.reconcile(project, now=h13 + 600, report=report, apps=up) == 1  # hour 12 is billed
     got = project.store.get("job", j["id"])
-    assert got["cost_usd"] == 1.0 and got["cost_source"] == "estimate" and spent() == 0.5  # still open
+    assert got["cost_usd"] == 1.0 and got["cost_source"] == "estimate" and spent() == 1.0  # still open
     rows.append({**rows[0], "interval_start": "2026-12-01T13:00:00"})  # the app is still up: hour 13 bills too
     assert billing.reconcile(project, now=h13 + 3000, report=report, apps=up) == 1
     got = project.store.get("job", j["id"])
-    assert got["cost_usd"] == 2.0 and got["cost_source"] == "estimate" and spent() == 1.5  # the spend sees it
+    assert got["cost_usd"] == 2.0 and got["cost_source"] == "estimate" and spent() == 2.0  # the spend sees it
 
     stopped = [{"app_id": "ap-agent", "state": "stopped", "stopped_at": "2026-12-01 14:00:00+00:00"}]
     assert billing.reconcile(project, now=h13 + 3600 + 600, report=report, apps=stopped) == 0  # not settled yet
@@ -306,7 +306,7 @@ def test_an_app_that_outlives_its_command_job_is_billed_to_the_job_until_it_stop
     assert billing.reconcile(project, now=h13 + 3600 + 1800, report=report, apps=[]) == 1  # no longer listed
     got = project.store.get("job", j["id"])
     assert got["cost_usd"] == 2.0 and got["cost_source"] == "modal" and got["estimate_usd_was"] == 0.5
-    assert spent() == 1.5  # the estimate's 0.5 was never in this ledger: the corrections add the other 1.5
+    assert spent() == 2.0  # it held no reservation, so its estimate was never booked: the whole bill is
     assert billing.reconcile(project, now=h13 + 7200, report=report, apps=[]) == 0  # final: never again
 
 
@@ -318,9 +318,9 @@ def _open_app_job(tmp_path):
 
     project, sid = _project(tmp_path)
     led = Ledger(project.state)
-    led.charge(0.25, "launch (estimate)")
+    led.settle(rid := led.reserve(0.25, "launch"), 0.25)
     j = project.store.create("job", {"session_id": sid, "kind": "command", "title": "launch", "state": "succeeded",
-                                     "cost_usd": 0.25, "cost_source": "estimate", "modal_apps": ["ap-agent"],
+                                     "cost_usd": 0.25, "cost_source": "estimate", "modal_apps": ["ap-agent"], "reservation": rid,
                                      "time": {"started": h13 - 2700, "ended": h13 - 900}})
     return project, j, led, h13
 

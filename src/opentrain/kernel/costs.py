@@ -206,7 +206,7 @@ def buys_line(project: Any, sid: str) -> str:
     runs counted only from runs of the chat's base model on the same GPU, each GPU on its own ("not measured"
     when there are none). With no spend limit, what the next run costs. Then a sweep whose best is at the edge of
     what was tried, when there is one. Empty when nothing finished has a measured cost."""
-    from opentrain.kernel.spend import chat_run_id, chat_summary, limit
+    from opentrain.kernel.spend import chat_run_id, limit, room
 
     rates = measured(project)
     runs = sorted(u for u in rates if u.startswith("run" + SEP))
@@ -215,7 +215,6 @@ def buys_line(project: Any, sid: str) -> str:
         return ""
     parts = [MARK + "; ".join(_rate_text(u, rates[u]) for u in shown)]
     cap = limit(project.state, chat_run_id(project, sid))
-    spent = chat_summary(project, sid)["total_usd"]
     model = _chat_model(project, sid)
     mine = [u for u in runs if model and u.split(SEP)[2] == model]
     if cap is None:
@@ -225,7 +224,7 @@ def buys_line(project: Any, sid: str) -> str:
         else:
             parts.append("No spend limit")
     else:
-        left = max(0.0, cap - spent)
+        left = room(project.state, chat_run_id(project, sid)) or 0.0  # what the limit itself holds to
         more = [f"{int(left // rates[u]['usd'])} more ({u.split(SEP)[1]}) on {_gpu_of(u)}" for u in mine
                 if rates[u]["usd"] > 0]
         parts.append(f"${left:.2f} left" + (f" ≈ {', '.join(more)} (runs of {model})" if more else
