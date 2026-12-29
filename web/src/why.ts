@@ -16,10 +16,12 @@ const SAID: Record<string, string> = {
 /** Kinds the server also gives to ordinary mistakes in a script (a wrong name, a missing key): the sentence is said only when
  *  the line really is about that. */
 const NEEDS: Record<string, RegExp> = {
-  import: /ModuleNotFoundError|ImportError|cannot import name|No matching distribution|version|requires /i,
+  import: /ModuleNotFoundError|ImportError|cannot import name|No matching distribution|version (conflict|mismatch)|requires [\w.-]+\s*[<>=]=/i,
   data: /JSONDecodeError|no training|empty (dataset|training)|could not render|missing (field|messages)/i,
   auth: /\b40[13]\b|unauthori[sz]ed|forbidden|denied|invalid (api )?key|gated|restricted|AuthenticationError:/i,
 };
+/** An exception that is a mistake in the code, whatever words are in it. */
+const MISTAKE = /^(Attribute|Type|Name|UnboundLocal|Key|Index|Syntax|Indentation|ZeroDivision|Assertion|Recursion)Error\b/;
 /** What OpenTrain itself adds under a job's output (what it billed, saved and wrote): never why it failed. */
 const REPORT = /^(\[opentrain\]|Wrote \(|Kernels: |Saved weights: |Read from its output: |Training read from its output: |a Modal app named |the job ended, but |Modal app .* was started by this job|OPENTRAIN_METRIC )/;
 /** Lines a person looks for when something broke. A count of zero ("0 errors") is not one. */
@@ -32,7 +34,7 @@ export function whyFailed(j: Pick<Job, "error"> & { failure?: { kind?: string; e
   const kind = j.failure?.kind ?? "", lines = (j.error ?? "").split("\n").map((x) => x.trim()).filter((x) => x && !REPORT.test(x) && !/^exit code|Last log lines:$/.test(x) && !/^\w+: exit code -?\d+\./.test(x));
   const read = j.failure?.evidence?.trim() ?? "";
   const line = (read && !REPORT.test(read) ? read : [...lines].reverse().find((x) => THROWN.test(x)) ?? "").replace(/^(?:\w+\.)+(?=\w+(?:Error|Exception))/, "");
-  if (SAID[kind] && (!NEEDS[kind] || NEEDS[kind].test(line))) return { text: SAID[kind], line: line.slice(0, 220) };
+  if (SAID[kind] && (!NEEDS[kind] || (NEEDS[kind].test(line) && !MISTAKE.test(line)))) return { text: SAID[kind], line: line.slice(0, 220) };
   // a message written for people is the sentence itself; a program's own words go under one
   if (!line && lines.length === 1 && !/^File /.test(lines[0])) return { text: lines[0][0].toUpperCase() + lines[0].slice(1, 220), line: "" };
   if (THROWN.test(line)) return { text: "Its code stopped with an error.", line: line.slice(0, 220) };

@@ -5,6 +5,8 @@ from __future__ import annotations
 import datetime as dt
 from types import SimpleNamespace
 
+import pytest
+
 from opentrain.kernel import billing
 from opentrain.kernel.store import Store
 
@@ -167,3 +169,80 @@ def test_the_bill_of_a_job_nobody_priced_is_its_chats_spend(tmp_path):
                                  "time": {"started": H13, "ended": H13 + 600}})
     billing.reconcile(project, now=H13 + 7200, report=_report([_row("ap-1", "0.30", "2026-12-01T13:00:00")]), apps=[])
     assert chat_summary(project, sid)["billed_usd"] == 0.3
+
+
+def test_a_bill_for_a_script_nobody_priced_is_its_chats_spend(tmp_path):
+    """The chat's first cost was a bill: with no run yet it was booked under no chat, and the chat said $0."""
+    from opentrain.kernel.spend import Ledger, chat_run_id, chat_summary, summary
+
+    state = tmp_path / ".opentrain"
+    store = Store(state)
+    p = SimpleNamespace(store=store, state=state, directory=tmp_path, session=lambda s: store.get("session", s))
+    sid, other = (store.create("session", {"title": t})["id"] for t in ("Mine", "Other"))
+    kid = store.create("session", {"parent_id": sid})["id"]
+    j = store.create("job", {"session_id": kid, "kind": "command", "state": "succeeded", "cost_usd": 3.0, "cost_source": "metered"})
+    assert chat_summary(p, sid)["total_usd"] == chat_summary(p, sid)["measured_usd"] == 3.0  # on the job, not booked yet
+    Ledger(state).correct(f"bill:{j['id']}", 5.0, "an old bill, under no chat")
+    store.update("job", j["id"], {"cost_usd": 5.0, "cost_source": "modal"})
+    assert chat_summary(p, sid)["total_usd"] == 5.0
+    k = store.create("job", {"session_id": sid, "kind": "command", "state": "succeeded", "cost_usd": 1.0, "cost_source": "metered"})
+    billing._correct(p, k, 4.0, "modal")
+    assert summary(state, chat_run_id(p, sid))["total_usd"] == 4.0, "in the ledger in full, so a limit counts it"
+    Ledger(state).charge(2.0, "a grade", chat_run_id(p, sid), kind="api")
+    assert chat_summary(p, sid)["total_usd"] == 11.0 and chat_summary(p, other)["total_usd"] == 0.0
+    billing._correct(p, store.get("job", k["id"]), 4.5, "modal")
+    assert chat_summary(p, sid)["total_usd"] == 11.5
+    billing._correct(p, store.get("job", j["id"]), 5.0, "modal")  # the old bill, read again: it moves to its chat
+    assert chat_summary(p, sid)["total_usd"] == 11.5 == summary(state, chat_run_id(p, sid))["total_usd"]
+
+
+def test_a_script_nobody_priced_is_booked_when_it_is_metered_so_a_limit_counts_it(tmp_path):
+    from opentrain.kernel import cost
+    from opentrain.kernel.spend import Ledger, LimitReached, chat_run_id, chat_summary, room, set_limit
+
+    state = tmp_path / ".opentrain"
+    store = Store(state)
+    p = SimpleNamespace(store=store, state=state, directory=tmp_path, session=lambda s: store.get("session", s))
+    sid = store.create("session", {"title": "Mine"})["id"]
+    j = store.create("job", {"session_id": sid, "kind": "command", "state": "succeeded"})
+    cost.book(p, j["id"], metered={"usd": 4.0, "complete": True, "how": "its containers"})
+    run = chat_run_id(p, sid)
+    set_limit(state, run, 5.0)
+    assert room(state, run) == 1.0 and chat_summary(p, sid)["measured_usd"] == 4.0
+    with pytest.raises(LimitReached):
+        Ledger(state).reserve(2.0, "more", run)
+    billing._correct(p, store.get("job", j["id"]), 4.0, "modal")  # the same figure, now from the bill
+    s = chat_summary(p, sid)
+    assert (s["total_usd"], s["billed_usd"], s["measured_usd"]) == (4.0, 4.0, 0.0)
+
+
+def test_a_chat_never_says_less_than_its_jobs_were_billed(tmp_path):
+    from opentrain.kernel.spend import API, Ledger, chat_summary, open_chat_run
+
+    state = tmp_path / ".opentrain"
+    store = Store(state)
+    p = SimpleNamespace(store=store, state=state, directory=tmp_path, session=lambda s: store.get("session", s))
+    sid = store.create("session", {"title": "Mine"})["id"]
+    Ledger(state).charge(6.5, "an eval's servers", open_chat_run(p, sid))
+    store.create("job", {"session_id": sid, "kind": "eval", "state": "succeeded", "cost_usd": 7.8, "cost_source": "modal"})
+    assert chat_summary(p, sid)["total_usd"] == 7.8
+    Ledger(state).charge(2.0, "a judge", open_chat_run(p, sid), kind=API)  # another cost never hides what is missing
+    s = chat_summary(p, sid)
+    assert (s["gpu_usd"], s["api_usd"], s["total_usd"]) == (7.8, 2.0, 9.8)
+    ladder = store.create("job", {"session_id": sid, "kind": "ladder", "state": "succeeded", "cost_usd": 10.0})
+    store.create("job", {"session_id": sid, "kind": "train", "under": ladder["id"], "state": "succeeded", "cost_usd": 0.0, "cost_source": "modal"})
+    assert chat_summary(p, sid)["total_usd"] == 9.8  # the ladder's old estimate is not money of its own
+
+
+def test_two_first_costs_at_once_open_one_run(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from opentrain.kernel.spend import open_chat_run
+
+    state = tmp_path / ".opentrain"
+    store = Store(state)
+    p = SimpleNamespace(store=store, state=state)
+    sid = store.create("session", {"title": "Mine"})["id"]
+    kid = store.create("session", {"parent_id": sid})["id"]
+    with ThreadPoolExecutor(8) as pool:
+        assert len(set(pool.map(lambda i: open_chat_run(p, (sid, kid)[i % 2]), range(16)))) == 1

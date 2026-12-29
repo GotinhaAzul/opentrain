@@ -228,7 +228,7 @@ def test_a_full_run_joins_the_smoke_run_with_its_own_settings_and_scripts_that_s
     assert shape(project) == [[s1["id"], f1["id"]], [s2["id"], f2["id"]], [a["id"]], [b["id"]]]
 
 
-def test_a_chats_evaluations_are_its_own_and_the_base_it_is_measured_against(project):
+def test_a_chats_evaluations_are_its_own(project):
     from opentrain.server.training_routes import _evaluations
 
     job(project, declared={"model": "mine"})
@@ -236,7 +236,7 @@ def test_a_chats_evaluations_are_its_own_and_the_base_it_is_measured_against(pro
     score(project, "eval_2", "mine", 30, session_id="ses_here")
     score(project, "eval_3", "theirs", 36, session_id="ses_elsewhere")
     score(project, "eval_4", "theirs", 36, session_id="ses_elsewhere", heldout_sha="other rows")
-    assert [[m["name"] for m in t["models"]] for t in _evaluations(project, "ses_here")] == [["mine", "org/base"]]
+    assert [[m["name"] for m in t["models"]] for t in _evaluations(project, "ses_here")] == [["mine"]]
     assert len(_evaluations(project)) == 2
 
 
@@ -327,3 +327,56 @@ def test_stopped_before_any_step_was_reported_names_no_step(project):
     j = job(project)
     trainers_file(project, j, partial={"step": None, "of": None, "why": None})
     assert "stopped early ·" in tr.said(tr.runs(project)["runs"][0])
+
+
+def test_another_chats_score_of_the_same_model_is_not_this_chats_unless_its_job_names_it(project):
+    other, sub = project.store.create("session", {"title": "Other"})["id"], project.store.create("session", {"parent_id": project.sid})["id"]
+    job(project, declared={"model": "mine"})
+    score(project, "eval_1", "org/base", 10, session_id=other)
+    score(project, "eval_2", "mine", 36, session_id=other)
+    assert tr.runs(project)["runs"][0]["score"] is None
+    score(project, "eval_3", "mine", 36, session_id=sub)  # its subagent's is its own
+    assert tr.runs(project)["runs"][0]["score"]["verdict"] == "no_base"
+    ladder = job(project, "ladder", result={"heldout": {"baseline_eval": "eval_1"}})  # a ladder held its winner to it
+    assert tr.chats_own(project, ladder["session_id"])({"id": "eval_1", "session_id": "ses_other"})
+    project.store.delete("job", ladder["id"])
+    job(project, "eval", result={"final": {"org/base": {"eval": "eval_1"}}})  # this chat's own job reused that score
+    s = tr.runs(project)["runs"][0]["score"]
+    assert s["verdict"] == "better" and s["base_borrowed"] and "borrowed" not in s
+
+
+def rows(p, name, target, passed, session=None):
+    """An eval with these rows graded: ``{row: passed}``."""
+    score(p, name, target, sum(passed.values()), len(passed), rows=[{"id": str(i), "score": float(x)} for i, x in passed.items()], session_id=session)
+
+
+def test_better_is_read_on_the_rows_both_graded(project):
+    job(project, declared={"model": "mine"})
+    rows(project, "eval_1", "org/base", {i: i < 30 for i in range(50)})
+    rows(project, "eval_2", "mine", {i: i < 20 or i >= 50 for i in range(100)})  # 70% against 60%, yet 20 against 30 on those 50
+    s = tr.runs(project)["runs"][0]["score"]
+    assert s["verdict"] == "unclear" and s["both"] == {"rows": 50, "of": 100}
+    # nearly every row is graded in both: those rows decide
+    rows(project, "eval_1", "org/base", {i: i >= 92 or i < 40 for i in range(100)})
+    rows(project, "eval_2", "mine", {i: i < 31 for i in range(92)})
+    s = tr.runs(project)["runs"][0]["score"]
+    assert s["verdict"] == "worse" and "both" not in s
+
+
+def test_scoring_a_merged_model_stays_on_its_run_after_the_merge_is_recorded(project):
+    a = job(project)
+    m = job(project, "command", command=f"merge {a['backend_job']}", declared={"model": "merged-v2"})
+    tr.stamp(project, m["id"])
+    s = job(project, "command", command="score merged-v2")
+    assert shape(project) == [[a["id"], m["id"], s["id"]]]
+
+
+def test_a_framework_nobody_recorded_is_said_as_asked_for(project):
+    j = job(project, framework="unsloth")
+    by = lambda: tr.runs(project)["runs"][0]["framework"]["by"]  # noqa: E731
+    assert by() == "asked"
+    assert "Unsloth asked for" in tr.said(tr.runs(project)["runs"][0])
+    trainers_file(project, j, backend="tinker")  # these backends keep no framework: the backend is it
+    assert by() == "opentrain"
+    trainers_file(project, j, framework="unsloth")
+    assert by() == "opentrain" and "with Unsloth" in tr.said(tr.runs(project)["runs"][0])

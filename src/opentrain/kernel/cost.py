@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from opentrain.kernel.spend import ACCRUED, BILLED, METERED, QUOTE, Ledger
+from opentrain.kernel.spend import ACCRUED, BILLED, METERED, QUOTE, Ledger, open_chat_run
 
 __all__ = ["ACCRUED", "BILLED", "METERED", "NOT_IN_BILL", "QUOTE", "accrued", "book", "booked", "rate", "record"]
 
@@ -112,6 +112,9 @@ def book(project: Any, job_id: str, **parts: Any) -> tuple[float, str, str]:
                                          else kind})
     if rid := j.get("reservation"):
         Ledger(project.state).settle(rid, usd, kind)
+    elif usd and j.get("kind") == "command":  # nobody priced it, so nothing was reserved: booked now, and a limit counts it
+        Ledger(project.state).correct(f"bill:{job_id}", usd, str(j.get("title") or job_id),
+                                      j.get("run_id") or open_chat_run(project, j.get("session_id")), how=kind)
     return usd, kind, how(rec, kind)
 
 

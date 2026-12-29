@@ -549,19 +549,39 @@ test("the recipe page says what is trained now and how it got there, not the rec
   const run = (id, base_model, method, started, more) => ({ id, chat: s.id, title: `Run ${id}`, parent: null, state: "trained", method, base_model, script: false, started, ended: started + 60,
     cost_usd: 1, cost_estimated: false, models: [], data: [], score: null, scores: [], own_scores: [], settings: { epochs: 3 }, jobs: [], ...more });
   await p.route("**/api/job", r => r.fulfill({ json: [{ id: "t", session_id: s.id, title: "Run c", kind: "train", state: "succeeded", time: { started: 3000, ended: 3060 } }] }));
-  await p.route(/\/api\/training\?/, r => r.fulfill({ json: { at: 1, other: [], runs: [run("c", "g/Gemma-12B", "dpo", 3000), run("b", "g/Gemma-12B", "sft", 2000), run("a", "q/Qwen-4B", "sft", 1000)] } }));
+  await p.route(/\/api\/training\?/, r => r.fulfill({ json: { at: 1, other: [], runs: [run("d", "x/Other", "sft", 4000, { state: "stopped" }), run("c", "g/Gemma-12B", "dpo", 3000), run("b", "g/Gemma-12B", "sft", 2000), run("a", "q/Qwen-4B", "sft", 1000)] } }));
   await p.route("**/api/session/*/recipes", r => r.fulfill({ json: { data: {}, history: [], training: { base_model: "q/Qwen-4B", method: "sft" } } }));
   await p.route("**/api/session/*/plan", r => r.fulfill({ json: { id: "m", session_id: s.id, approved: true, estimate_usd: 0, spent_usd: 0, steps: [],
-    approvals: [{ revision: 1, at: 1900, goal: "", steps: [], differs: { why: "The person chose Gemma after Qwen moved little." } }] } }));
+    approvals: [{ revision: 1, at: 1900, goal: "", steps: [], differs: { items: [{ part: "base model", design: "q/Qwen-4B", plan: "g/Gemma-12B" }], why: "The person chose Gemma after Qwen moved little." } }] } }));
   await p.route("**/api/artifacts", r => r.fulfill({ json: [{ id: "recipe", session_id: s.id, tab: "live", title: "Train Qwen", version: 1, kind: "recipe_design", links: [], summary: "", created: new Date().toISOString() }] }));
   await p.goto(page(A, `#/c/${s.id}/recipe`));
   const live = p.locator(".live-panel");
   await live.locator(".kt-now").getByText("Gemma-12B").waitFor({ timeout: 8000 });
   assert.deepEqual(await live.locator(".kt-stages strong:visible").allInnerTexts(), ["Changed to DPO", "Changed to Gemma-12B", "Started with Qwen-4B, SFT"]);
   assert.equal(await live.getByText("You chose Gemma after Qwen moved little.").count(), 1);
+  await live.getByText(/Tried since, with no model from it: Run d \(stopped\)/).waitFor();
   assert.equal(await live.locator(".doc-title").isVisible(), false, "the old recipe is folded");
   await live.getByText("The recipe this chat started from").click();
   await live.locator(".doc-title").getByText("Train Qwen").waitFor();
+  await p.close();
+});
+
+test("another chat's log, score or page never opens in this chat, and says where it is", async () => {
+  const [s, o] = [await api(A, "POST", "/api/session", { title: "Mine" }), await api(A, "POST", "/api/session", { title: "Theirs" })];
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 900 } });
+  await p.route("**/api/job", r => r.fulfill({ json: [{ id: "theirs", session_id: o.id, chat_id: o.id, title: "Secret work", kind: "command", state: "running", time: { started: 1 } }] }));
+  await p.route("**/api/artifacts", r => r.fulfill({ json: [{ id: "pg", session_id: o.id, chat_id: o.id, tab: "notes", title: "Secret page", version: 1, kind: "note", links: [], summary: "", created: new Date().toISOString() }] }));
+  // the server names the chat and sends nothing of the record (tests/test_chat_records.py), and only when it is told who asks
+  for (const what of ["job/theirs", "eval/e1", "artifacts/pg", "artifacts/unlisted"]) await p.route(new RegExp(`/api/${what}`), r =>
+    r.fulfill({ json: r.request().url().includes(`session=${s.id}`) ? { elsewhere: { chat: o.id, title: "Theirs" } } : { title: "Secret" } }));
+  const live = p.locator(".live-panel");
+  for (const [at, what] of [["logs/theirs", "work"], ["evaluations/e1", "score"], ["notes/pg", "page"], ["notes/unlisted", "page"]]) {
+    await p.goto(page(A, `#/c/${s.id}/${at}`));
+    await live.getByText(`This ${what} is another chat's`).waitFor({ timeout: 8000 });
+    await live.getByText("It belongs to “Theirs”.").waitFor();
+    assert.ok((await live.getByRole("link", { name: "Open it there" }).getAttribute("href")).startsWith(`#/c/${o.id}/`));
+    assert.equal(await live.getByText(/Secret|do it/).count() + await live.getByRole("button", { name: "Cancel" }).count(), 0);
+  }
   await p.close();
 });
 
@@ -589,7 +609,8 @@ test("a step says what it waits for, why its last try failed in a sentence, and 
   await board.getByText(/1 training or scoring run since this plan is not on it/).waitFor();
   await board.getByRole("button", { name: /Score, then train/ }).click();
   await board.getByText("A package it needs is missing or the wrong version.").waitFor();
-  await board.getByText("ImportError: Unsloth needs a newer transformers").waitFor();
+  await board.locator(".plan-in").getByText("ImportError: Unsloth needs a newer transformers").waitFor();
+  await two.getByText("ImportError: Unsloth needs a newer transformers").waitFor(); // the last try's reason is on its row
   assert.equal(await live.getByText(/Last log lines|v2s296|Wrote \(/).count(), 0, "no raw log on the page");
   // it ends, and nothing is trying again: the failure stands on its own step, said once
   jobs = [jobs[0], job("b", "Resume from step 106", "failed", { error: "x", failure: { kind: "timeout", evidence: "" } }), jobs[2]];

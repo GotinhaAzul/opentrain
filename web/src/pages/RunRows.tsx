@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import type { Job } from "../api";
 import type { Artifact } from "./Artifacts";
 import { useApp } from "../App";
-import { apart, isLive, metricName, modelOf, runHref, scoreText, TrainingRun, verdictOf } from "../training";
+import { apart, frameworkHow, isLive, metricName, modelOf, runHref, scoreText, TrainingRun, verdictOf } from "../training";
 import { ago, dur, money, pct, Progress } from "../ui";
 import { whyFailed, whyInShort } from "../why";
 import { METHOD } from "./Climb";
@@ -27,8 +27,11 @@ export function ScoreLine({ run }: { run: TrainingRun }) {
   return <span className="tr-score is-none">{isLive(run) && run.progress != null ? pct(run.progress) : ""}</span>;
 }
 
-/** Method and framework, as a person says it: "SFT with TRL". */
-export const how = (r: TrainingRun) => [METHOD[r.method || ""] || r.method || "Training", r.framework && `with ${r.framework.name}`].filter(Boolean).join(" ");
+/** Method and framework, as a person says it: "SFT with TRL", or "SFT, its script imports TRL" when that is all that is known. */
+export const how = (r: TrainingRun) => [METHOD[r.method || ""] || r.method || "Training", r.framework && frameworkHow(r.framework)].filter(Boolean).join(r.framework?.by === "opentrain" || r.framework?.by === "service" ? " " : ", ");
+
+/** What the word on the right cannot say when it is about the score: that the training did not get to its end. */
+const cutShort = (r: TrainingRun) => (!r.score && !r.own_scores.length) || isLive(r) ? "" : r.stopped_early ? "stopped early" : r.state === "failed" ? "training failed" : r.state === "stopped" ? "training was stopped" : "";
 
 export function RunRow({ run, among = [] }: { run: TrainingRun; among?: TrainingRun[] }) {
   const model = modelOf(run), differs = apart(run, among), t = run.trend;
@@ -36,7 +39,7 @@ export function RunRow({ run, among = [] }: { run: TrainingRun; among?: Training
     <a className="tr-row is-run" href={runHref(run)}>
       <span className="tr-what">
         <strong title={run.title}>{run.title}</strong>
-        <small>{[how(run), differs, model && `made ${model}`, isLive(run) ? "running now" : ago(run.ended || run.started)].filter(Boolean).join(" · ")}</small>
+        <small>{[how(run), cutShort(run), differs, model && `made ${model}`, isLive(run) ? "running now" : ago(run.ended || run.started)].filter(Boolean).join(" · ")}</small>
         {isLive(run) && run.progress != null && <Progress value={run.progress} />}
         <ScoreLine run={run} />
       </span>
@@ -70,8 +73,8 @@ export const workKind = (j: Pick<Job, "kind">) => KINDS[j.kind] ?? j.kind[0].toU
 
 /** The pages the agent wrote about one thing: a training run, a version or a dataset. */
 export function Notes({ about, also = [] }: { about: { kind: "run" | "model" | "dataset"; id: string }[]; also?: Artifact[] }) {
-  const { artifacts } = useApp();
-  const mine = (artifacts || []).filter((a) => about.some((x) => a.about?.kind === x.kind && a.about.id === x.id));
+  const { artifacts, sid } = useApp();
+  const mine = (artifacts || []).filter((a) => (!sid || !a.chat_id || a.chat_id === sid) && about.some((x) => a.about?.kind === x.kind && a.about.id === x.id));
   const all = [...mine, ...also.filter((a) => !mine.some((m) => m.id === a.id))];
   if (!all.length) return null;
   return <section><h2>Notes</h2><NoteRows notes={all} /></section>;

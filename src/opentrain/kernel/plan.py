@@ -142,6 +142,14 @@ def _same_work(step: dict[str, Any], row: dict[str, Any]) -> bool:
             and (not row.get("about") or not step.get("about") or row["about"] == step["about"]))
 
 
+def _own_run(step: dict[str, Any], row: dict[str, Any], job: dict[str, Any]) -> bool:
+    """The job did the step's own work: a run of the step itself, or a script that trained for a training step."""
+    from opentrain.kernel.training_runs import trains
+
+    return _same_work(step, row) or (step["kind"] == "train" and row["kind"] == "command" and trains(job)
+                                     and _is_smoke(row) == _is_smoke(step))
+
+
 def standing(step: dict[str, Any], runs: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, Any] | None:
     """The job that says where a step stands, or None when nothing says so yet: one running for it now (a smoke run
     or a check counts while it runs), else the latest time the step itself ran. Stopping a run that repeated a good
@@ -151,25 +159,22 @@ def standing(step: dict[str, Any], runs: list[tuple[dict[str, Any], dict[str, An
     going = [j for _, j in runs if j["state"] not in ENDED]
     if going:
         return going[-1]
-    own = [j for r, j in runs if _same_work(step, r)]
+    own = [j for r, j in runs if _own_run(step, r, j)]
     good = [j for j in own if j["state"] == "succeeded"]
     if own and own[-1]["state"] == "cancelled" and good:
         return good[-1]
     return own[-1] if own else None
 
 
-def _repeats(step: dict[str, Any], row: dict[str, Any], job: dict[str, Any]) -> bool:
-    """A run that does the step's work again: a run of the step itself, or a script that trained for a training step."""
-    from opentrain.kernel.training_runs import trains
-
-    return _same_work(step, row) or (step["kind"] in TRAINS and trains(job) and _is_smoke(row) == _is_smoke(step))
+def _ended(job: dict[str, Any]) -> float:
+    return float((job.get("time") or {}).get("ended") or 0)
 
 
 def _to_redo(planned: list[dict[str, Any]]) -> set[str]:
-    """The steps whose last run failed and is out of date: it leaned on work that has been run again since it started. That
-    is a step before it whose own run had come to nothing too (a final test that died with the training it waited for),
-    or a training before a step that measures what was trained. Such a step is to do, not failed. A failure after a
-    step that worked is its own, whatever is run again; so is a run somebody stopped."""
+    """The steps whose last run failed because it was waiting on work that died, where that work has been run again since:
+    a final test started early, that died with the training it waited for. The records show it when the run of the step
+    before came to nothing while this one ran. Such a step is to do, not failed. Any other failure is the step's own and
+    stays, whatever is run again (``_behind`` says that it was); so does a run somebody stopped."""
     out: set[str] = set()
     before: list[dict[str, Any]] = []
     for g in planned:
@@ -181,32 +186,34 @@ def _to_redo(planned: list[dict[str, Any]]) -> set[str]:
             for e in before:
                 if side and side == e["step"].get("parallel_group"):
                     continue
-                ran = [j for r, j in e["runs"] if _repeats(e["step"], r, j)]
+                ran = [j for r, j in e["runs"] if _own_run(e["step"], r, j)]
                 old = [j for j in ran if _began(j) <= _began(now)]
-                leaned = bool(old) and old[-1]["state"] in ENDED_BADLY or e["step"]["kind"] in TRAINS and step.get("about") == "version"
-                if leaned and len(old) < len(ran):
+                if old and len(old) < len(ran) and old[-1]["state"] in ENDED_BADLY and _began(now) < _ended(old[-1]) <= _ended(now):
                     out.add(step["id"])
         before.append(g)
     return out
 
 
 def _behind(planned: list[dict[str, Any]]) -> dict[str, str]:
-    """For each step done, the nearest step before it that worked again since: a score taken before the last training is
-    still a score, of the model before."""
+    """For each step that is done or failed, the nearest step before it that was run again since, and worked: a score taken
+    before the last training is still a score, of the model before."""
     out: dict[str, str] = {}
-    before: list[tuple[dict[str, Any], list[float]]] = []  # each kept step before this one, and when its good runs began
+    before: list[tuple[dict[str, Any], float, float]] = []  # each kept step before this one, its first run and its last good one
     for g in planned:
         step, now = g["step"], standing(g["step"], g["runs"])
         if step.get("skipped"):
             continue
         side = step.get("parallel_group")
-        good = [_began(j) for r, j in g["runs"] if j["state"] == "succeeded" and _repeats(step, r, j)]
-        if good and now is not None and now["state"] == "succeeded":
-            newer = next((s for s, at in reversed(before) if at and at[0] <= good[-1] < at[-1]
+        own = [j for r, j in g["runs"] if _own_run(step, r, j)]
+        good = [_began(j) for j in own if j["state"] == "succeeded"]
+        if now is not None and now["state"] in ("succeeded", "failed"):
+            at = _began(now)
+            newer = next((s for s, first, last in reversed(before) if first <= at < last
                           and not (side and side == s.get("parallel_group"))), None)
             if newer is not None:
                 out[step["id"]] = newer["id"]
-        before.append((step, good))
+        if own:
+            before.append((step, _began(own[0]), good[-1] if good else 0.0))
     return out
 
 
@@ -341,7 +348,7 @@ def set_plan(project: Any, sid: str, recipe: str, steps: list[dict[str, Any]], g
             if g["runs"] and g["step"].get("about") and step["id"] not in said_about:
                 step["about"] = g["step"]["about"]  # what it scored does not change with the steps around it
             # its own run that worked, whatever ran or failed after it, else the one going now
-            own = [] if g["step"].get("skipped") else [j for r, j in g["runs"] if _same_work(step, r) and j["state"] not in ENDED_BADLY]
+            own = [] if g["step"].get("skipped") else [j for r, j in g["runs"] if _own_run(step, r, j) and j["state"] not in ENDED_BADLY]
             if own:
                 step["job_id"] = ([j for j in own if j["state"] == "succeeded"] or own)[-1]["id"]
             # what else still runs for the step stays on it, whatever changed around it
@@ -756,7 +763,7 @@ def reopen_if_autonomous(project: Any, sid: str) -> bool:
     rec = _record(project, sid)
     if rec is None or not rec.get("approved") or rec.get("approved_by") != "autonomous":
         return False
-    if not any(not g["step"].get("skipped") and not any(_same_work(g["step"], r) for r, _ in g["runs"])
+    if not any(not g["step"].get("skipped") and not any(_own_run(g["step"], r, j) for r, j in g["runs"])
                for g in groups(project, rec)[0]):  # a smoke run or a check of a step is not the step's own run
         return False
     project.store.update("plan", rec["id"], {"approved": False, "approved_by": None,
@@ -1306,7 +1313,7 @@ def beside(project: Any, sid: str, job_id: str) -> str:
     steps = (_record(project, sid) or {}).get("steps") or []
     row = next((s for s in steps if s.get("job_id") == job_id), None)
     step = row and next((s for s in steps if s["id"] == _root(steps, row["id"])), None)
-    if not row or not step or _same_work(step, row):
+    if not row or not step or _own_run(step, row, _job(project, row) or {}):
         return ""
     if row["kind"] != step["kind"]:
         return f"the job is {row['kind']}, the step is {step['kind']}"

@@ -782,6 +782,7 @@ def _cancelled(rec: dict[str, Any]) -> bool:
 def list_evals(state: Path, dataset: str | None = None, target: str | None = None) -> list[dict[str, Any]]:
     """Each eval's summary, newest first; ``cancelled`` marks one that is not a result."""
     return [{k: r[k] for k in ("id", "dataset", "target", "split", "time", "summary")}
+            | ({"session_id": r["session_id"]} if r.get("session_id") else {})
             | ({"cancelled": True} if _cancelled(r) else {}) for r in _records(state, dataset, target)]
 
 

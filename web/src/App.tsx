@@ -494,9 +494,7 @@ function spendOf(sid: string, jobs: Job[], sessions: Session[], ledger?: number)
   const mine = new Set([sid, ...sessions.filter((s) => s.parent_id === sid).map((s) => s.id)]);
   const js = jobs.filter((j) => j.session_id && mine.has(j.session_id) && (j.cost_usd || j.state === "running"));
   if (!js.length) return null;
-  // the ledger holds GPU and API; work quoted at $0 is billed on its job only, so the larger of the two is what was spent
-  const usd = Math.max(ledger ?? 0, js.reduce((a, j) => a + (j.cost_usd || 0), 0)
-    - js.filter((j) => js.some((l) => l.kind === "ladder" && l.id === j.under)).reduce((a, j) => a + (j.cost_usd || 0), 0));  // a ladder's cost holds its jobs'
+  const usd = ledger ?? js.filter((j) => j.kind !== "ladder").reduce((a, j) => a + (j.cost_usd || 0), 0);  // the server's one total: GPU and API, and bills for work nobody priced
   const running = js.filter((j) => j.state === "running").length;
   const estimated = js.filter((j) => (j.cost_usd || 0) > 0 && (!j.cost_source || j.cost_source === "estimate"));
   return {

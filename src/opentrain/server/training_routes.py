@@ -28,23 +28,22 @@ async def evaluations(request: web.Request):
 def _evaluations(p: Any, sid: str | None = None) -> list[dict[str, Any]]:
     """Every recorded eval, grouped by the test it ran: the same dataset, slice, grader, settings and rows, so only
     scores that can be compared share a table. Newest test first; each model's newest score on it. For one chat (``sid``):
-    the tests it ran, with what it scored and the base each is measured against."""
+    its own scores only (``training_runs.chats_own``)."""
     from opentrain.evals.candidates import shown_name
     from opentrain.evals.datasets import _cancelled, _records
     from opentrain.kernel import metric
     from opentrain.kernel.autonomy import _alike
-    from opentrain.kernel.training_runs import runs, untrained_base
+    from opentrain.kernel.training_runs import _chats_evals, _roots, runs, untrained_base
 
-    found = runs(p)["runs"]
+    found, recs = runs(p, sid)["runs"], _records(p.state)
+    recs = _chats_evals(p, sid, recs, _roots(p)) if sid else recs
     of_eval = {s["eval"]: (r["id"], s["verdict"]) for r in found for s in r["scores"] if s["eval"]}
     bases = {r["base_model"] for r in found} | {None}
     tests: list[dict[str, Any]] = []
-    for rec in _records(p.state):
+    for rec in recs:
         if _cancelled(rec):
             continue
         base = any(untrained_base(rec, b) for b in bases)
-        if sid and rec.get("session_id") != sid and not base:
-            continue
         t = next((t for t in tests if t["slice"] == rec.get("slice") and _alike(t["rec"], rec)), None)
         if t is None:
             s = rec.get("summary") or {}
@@ -52,12 +51,12 @@ def _evaluations(p: Any, sid: str | None = None) -> list[dict[str, Any]]:
                  "slice": rec.get("slice"), "metric": s.get("metric") or "average score",
                  "higher_is_better": metric.higher_better(rec), "graded": s.get("graded"), "at": rec.get("time"), "models": [], "mine": False}
             tests.append(t)
-        t["mine"] = t["mine"] or rec.get("session_id") == sid
+        t["mine"] = t["mine"] or bool(rec.get("session_id"))
         name = str(rec.get("version") or rec.get("target") or "")
         if any(m["name"] == name for m in t["models"]):
             continue
         run, verdict = of_eval.get(rec["id"], (None, None))
         t["models"].append({"name": name, "shown": shown_name(name) or name.rstrip("/").split("/")[-1], "eval": rec["id"],
                             "value": metric.value(rec), "at": rec.get("time"), "graded": (rec.get("summary") or {}).get("graded"),
-                            "untrained": base, "run": run, "verdict": verdict})
+                            "untrained": base, **({"borrowed": True} if rec.get("borrowed") else {}), "run": run, "verdict": verdict})
     return [{k: v for k, v in t.items() if k not in ("rec", "mine")} for t in tests if t["mine"] or not sid]

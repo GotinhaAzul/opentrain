@@ -31,7 +31,7 @@ function Ring({ fraction }: { fraction: number }) {
 /** This chat's spend (and context, once measured) as a small pill at the end of the tab row; a click opens the
  *  detail. Near the context limit (80%) it turns amber, since running out should never hide behind a click. */
 export function UsageStrip({ sid }: { sid: string }) {
-  const { sessions, board, spent } = useApp();
+  const { sessions, board } = useApp();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -48,9 +48,8 @@ export function UsageStrip({ sid }: { sid: string }) {
   const full = used && ctx?.window ? used / ctx.window : null;
   const hot = full != null && full >= 0.8;
   const ctxText = full == null ? (used ? tokens(used) : "—") : full < 0.01 ? "<1%" : `${Math.round(full * 100)}%`;
-  const spentText = b ? `${money(Math.max(spent, b.total_usd))} spent` : "";
+  const spentText = b ? `${money(b.total_usd)} spent` : "";
   const parts = b ? [`${money(b.gpu_usd)} GPU`, `${money(b.api_usd)} model APIs`,
-    ...(spent - b.total_usd >= 0.01 ? [`${money(spent - b.total_usd)} billed on work quoted lower`] : []),
     ...(b.running_usd ? [`${money(b.running_usd)} of it running work at its estimate`] : [])].join(" · ") : "";
   if (!b && full == null) return null;
   return (
@@ -64,7 +63,7 @@ export function UsageStrip({ sid }: { sid: string }) {
         <div className="usage-pop chat-usage" role="group" aria-label="Context and spend">
           <div className="usage-c">
             <div title="GPU time for training, serving and scoring, and the API calls jobs make. The agent's own model is not counted here. Never capped: only you stop paid work.">
-              This chat spent <b>{b ? money(Math.max(spent, b.total_usd)) : "—"}</b></div>
+              This chat spent <b>{b ? money(b.total_usd) : "—"}</b></div>
             <span>{b ? parts : "Unavailable"}</span>
           </div>
           <div className="usage-c">

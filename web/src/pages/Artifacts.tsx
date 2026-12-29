@@ -1,3 +1,4 @@
+import { Elsewhere, type Other } from "./Elsewhere";
 import { PlanView } from "./Plan";
 import { JobDetail } from "./Jobs";
 import { MouseEvent, Ref, useEffect, useRef, useState } from "react";
@@ -23,6 +24,8 @@ const optionLabel = (d: Decision, o: string, i: number) =>
   i === 0 && d.approves?.cost_usd ? `${o} (about ${money(d.approves.cost_usd)})` : o === "Not yet: keep improving" ? "Not yet" : o;
 
 export type Artifact = {
+  /** The chat it shows in: the one a subagent worked for. */
+  chat_id?: string | null;
   id: string; kind: string; title: string; summary: string; version: number; created: string;
   source: string; links: string[]; decision: Decision | null; blocks?: unknown[]; session_id?: string;
   /** The chat tab the page lives in (live, data, metrics, runs); none: a tab of its own. */
@@ -170,10 +173,13 @@ export function ArtifactInline({ id }: { id: string }) {
 
 /** One artifact, from the app's list of them (the one poll for pages); fetched on its own only while the list
  *  does not have it yet (just made) or to say it does not exist. */
-function useArtifact(id: string): { artifact: Artifact | null; error: string | null } {
-  const { artifacts } = useApp();
+function useArtifact(id: string): { artifact: Artifact | null; error: string | null; other?: Other["elsewhere"] } {
+  const { artifacts, sid } = useApp();
   const listed = artifacts?.find((a) => a.id === id) ?? null;
-  const single = useResource<Artifact>(listed || artifacts === null ? null : `/api/artifacts/${encodeURIComponent(id)}`);
+  // in a chat, one that is not listed as its own is asked for by name: the server says whose it is
+  const foreign = !!sid && !!listed?.chat_id && listed.chat_id !== sid;
+  const single = useResource<Artifact & Other>((listed && !foreign) || artifacts === null ? null : `/api/artifacts/${encodeURIComponent(id)}${sid ? `?session=${encodeURIComponent(sid)}` : ""}`);
+  if (foreign || single.data?.elsewhere) return { artifact: null, error: null, other: single.data?.elsewhere };
   return {
     artifact: listed ?? single.data ?? null,
     error: listed ? null : single.error ? String(single.error.message || single.error) : null,
@@ -279,12 +285,13 @@ function ArtifactList() {
 
 function ArtifactView({ id, at }: { id: string; at?: number }) {
   const { sid } = useApp();
-  const { artifact: a, error: err } = useArtifact(id);
+  const { artifact: a, error: err, other } = useArtifact(id);
   const [note, setNote] = useState("");
   const { decide: send, pending, stale } = useDecide(a);
   // an older version, as it was saved: its own title, version and date for the header
   const then = useResource<Artifact>(at ? `/api/artifacts/${encodeURIComponent(id)}?version=${at}` : null).data;
 
+  if (other) return <Elsewhere what="page" of={other} page="notes" id={id} />;
   if (err) return <div className="card"><Empty title="Not found">{err}</Empty></div>;
   if (!a) return <div className="faint">Loading…</div>;
 

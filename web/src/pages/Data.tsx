@@ -176,7 +176,8 @@ export function DatasetView({ name, onNew }: { name: string; onNew?: () => void 
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const PAGE = 50;
-  const { data, error, reload } = useAsync(() => api.get<Detail>(`/api/dataset/${name}?offset=${offset}&limit=${PAGE}&q=${encodeURIComponent(q)}`), [name, offset, q]);
+  const { sid } = useApp();
+  const { data, error, reload } = useAsync(() => api.get<Detail>(`/api/dataset/${name}?offset=${offset}&limit=${PAGE}&q=${encodeURIComponent(q)}${sid ? `&session=${encodeURIComponent(sid)}` : ""}`), [name, offset, q, sid]);
   const [open, setOpen] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [grading, setGrading] = useState(false);

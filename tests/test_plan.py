@@ -605,3 +605,32 @@ def test_a_run_filed_as_for_no_step_or_started_by_a_ladder_is_not_named_as_off_t
     assert [j["job_id"] for j in plan.show(p, "ses_a")["beyond"]] == ["job_t"]
     plan.refile(p, "ses_a", "job_t", "none")
     assert plan.show(p, "ses_a")["beyond"] == []
+
+
+def test_a_script_that_trained_finishes_its_training_step(tmp_path):
+    p = _project(tmp_path)
+    plan.set_plan(p, "ses_a", "r", [{"kind": "train", "label": "Train", "estimate_usd": 1}])
+    plan.approve(p, "ses_a")
+    for job, more in (("prepare", {}), ("train", {"method": "sft"})):
+        row = plan.require(p, "ses_a", "command", prefer="s1", named=True)
+        p.store.create("job", {"id": job, "session_id": "ses_a", "kind": "command", "state": "succeeded", "title": job, "time": {"started": time.time()}, **more})
+        plan.link(p, "ses_a", row, job)
+        assert _states(p)["s1"] == ("succeeded" if more else "ready"), job
+    assert plan.beside(p, "ses_a", "train") == "" and plan.beside(p, "ses_a", "prepare")
+    assert plan.finished_at(p, plan._record(p, "ses_a")) is not None
+
+
+@pytest.mark.parametrize("retrain", ["failed", "succeeded"])
+def test_a_broken_eval_stays_failed_when_the_training_before_it_runs_again(tmp_path, retrain):
+    p = _project(tmp_path)
+    plan.set_plan(p, "ses_a", "r", [{"kind": "train", "label": "Train", "estimate_usd": 1},
+                                    {"kind": "eval", "label": "Score it", "estimate_usd": 1, "about": "version"}])
+    plan.approve(p, "ses_a")
+    for job, kind, step, state, at, more in (("t1", "train", "s1", "succeeded", 100, {}), ("e1", "eval", "s2", "failed", 110, {"error": "the grader broke"}),
+                                             ("t2", "train", "s1", retrain, 120, {})):
+        row = plan.require(p, "ses_a", kind, prefer=step, named=True)
+        p.store.create("job", {"id": job, "session_id": "ses_a", "kind": kind, "state": state, "title": job, "time": {"started": at, "ended": at + 5}, **more})
+        plan.link(p, "ses_a", row, job)
+    s2 = next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == "s2")
+    assert (s2["state"], s2["error"]) == ("failed", "the grader broke")
+    assert s2.get("behind") == ("s1" if retrain == "succeeded" else None)

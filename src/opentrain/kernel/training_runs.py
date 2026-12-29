@@ -146,6 +146,11 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
             names.update(dict.fromkeys(names_of(j, versions), run))
             wrote.update(dict.fromkeys(_wrote(j), run))
 
+    def made(j: dict[str, Any], of: list[str]) -> None:
+        """A merge or an export of one run: the model it says it made is that run's."""
+        if len(of) == 1 and not trains(j) and (m := _dict(j.get("declared")).get("model")):
+            names.setdefault(str(m), of[0])
+
     def last(run: str) -> dict[str, Any] | None:
         mine = [by_job[x["id"]] for x in runs[run]["jobs"] if x["trains"] and x["id"] in by_job]
         return mine[-1] if mine else None
@@ -212,14 +217,13 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
         if kept:
             for x in kept:
                 add(x["run"], j, x.get("why") or "", x.get("parent"))
+            made(j, [x["run"] for x in kept])
         elif trains(j):
             add(*((p := place(j))[0], j, p[1], p[2]))
         elif links := uses(j):
             for run, why in links:
                 add(run, j, why)
-            if len(links) == 1:  # a merge or an export: the model it says it made is this run's
-                if m := _dict(j.get("declared")).get("model"):
-                    names.setdefault(str(m), links[0][0])
+            made(j, [run for run, _ in links])
         else:
             other.append(j["id"])
     return list(runs.values()), other
@@ -374,6 +378,24 @@ def _scores(project: Any) -> dict[str, Any]:
     return {"evals": recs, "own": _self_scored(project)}
 
 
+def chats_own(project: Any, sid: str, roots: dict[str, str] | None = None) -> Any:
+    """Whether an eval record belongs to a chat, as a test of the record: scored in it or by its subagents, named by one of
+    its jobs as what it scored, or scored in no chat at all (from the command line). A score another chat took of the same
+    model or base is that chat's. One a job here reused is ``borrowed`` where it is shown."""
+    roots = _roots(project) if roots is None else roots
+    chat = roots.get(sid, sid)
+    done = [_dict(j.get("result")) for j in _chat_jobs(project, chat, roots)]
+    named = {str(e) for r in done for x in (r, *_dict(r.get("final")).values()) if (e := _dict(x).get("eval"))}
+    named |= {str(e) for r in done if (e := _dict(r.get("heldout")).get("baseline_eval"))}  # what a ladder's winner was held to
+    return lambda rec: not (s := rec.get("session_id")) or roots.get(s, s) == chat or rec.get("id") in named
+
+
+def _chats_evals(project: Any, sid: str, evals: list[dict[str, Any]], roots: dict[str, str]) -> list[dict[str, Any]]:
+    """The records that are a chat's (``chats_own``), each one its job took from another chat marked ``borrowed``."""
+    own, chat = chats_own(project, sid, roots), roots.get(sid, sid)
+    return [{**e, "borrowed": True} if (s := e.get("session_id")) and roots.get(s, s) != chat else e for e in evals if own(e)]
+
+
 def _self_scored(project: Any) -> dict[str, list[dict[str, Any]]]:
     from opentrain.evals.frozen import self_scored
 
@@ -397,10 +419,13 @@ def untrained_base(rec: dict[str, Any], base: str | None) -> bool:
 
 def _against_base(project: Any, rec: dict[str, Any], evals: list[dict[str, Any]], base: str | None) -> dict[str, Any]:
     """One recorded score of a run's model beside the untrained model's score on the same test: ``verdict`` is
-    better, worse, unclear (the difference could be chance), or no_base (nothing to compare with)."""
+    better, worse, unclear, or no_base (nothing to compare with). It is read on the rows both graded: unclear when the
+    difference could be chance, when those rows are only part of the test (``both``), or when they and the two whole
+    scores point different ways."""
+    from opentrain.evals.datasets import COVERAGE, NOISE_P
     from opentrain.kernel import metric
     from opentrain.kernel.autonomy import _alike
-    from opentrain.kernel.worklist import within_noise
+    from opentrain.kernel.worklist import paired
 
     s = rec.get("summary") or {}
     same = [e for e in evals if e.get("slice") == rec.get("slice") and _alike(e, rec)]
@@ -409,15 +434,18 @@ def _against_base(project: Any, rec: dict[str, Any], evals: list[dict[str, Any]]
            "on": rec.get("dataset"), "metric": s.get("metric"), "value": metric.value(rec),
            "final": rec.get("slice") == "final", "at": rec.get("time"), "graded": s.get("graded"), "base": None,
            "higher_is_better": metric.higher_better(rec), "verdict": "no_base"}
+    if rec.get("borrowed"):
+        out["borrowed"] = True
     against = next((b for b in same if b["id"] != rec["id"] and untrained_base(b, base)), None)
     if against is None or metric.value(against) is None or out["value"] is None:
         return out
-    out.update(base=metric.value(against), base_eval=against["id"])
-    noise, higher = within_noise(project, rec["id"], against["id"]), out["higher_is_better"]
-    if noise is None or noise or higher is None or out["value"] == out["base"]:
-        out["verdict"] = "unclear"
-    else:
-        out["verdict"] = "better" if (out["value"] > out["base"]) == higher else "worse"
+    out.update(base=metric.value(against), base_eval=against["id"], **({"base_borrowed": True} if against.get("borrowed") else {}))
+    pair, higher, up = paired(project, rec["id"], against["id"]), out["higher_is_better"], out["value"] - out["base"]
+    out["verdict"] = "unclear"
+    if pair and pair["rows"] < COVERAGE * pair["of"]:
+        out["both"] = {"rows": pair["rows"], "of": pair["of"]}
+    elif pair and pair["p"] <= NOISE_P and higher is not None and pair["gain"] * up > 0:
+        out["verdict"] = "better" if (up > 0) == higher else "worse"
     return out
 
 
@@ -625,11 +653,13 @@ def said(r: dict[str, Any]) -> str:
         score = ", ".join(f"{x['metric']} {x['value']:.4g}" for x in own[:3]) + ", not checked by OpenTrain"
     else:
         score = "not scored"
-    how = (r.get("framework") or {}).get("name")
+    f = r.get("framework") or {}
+    how = {"opentrain": "with {}", "asked": "{} asked for", "script": "its script imports {}", "service": "on {}"}.get(
+        f.get("by"), "with {}").format(f["name"]) if f.get("name") else ""
     steps = r.get("steps") or {}
     at = f" at step {steps['done']} of {steps['of']}" if steps.get("done") and steps.get("of") else ""
     state = f"stopped early{at}" if r.get("stopped_early") else r["state"]
-    return (f"{r['id']} · {r['title']} · {state}{f' · with {how}' if how else ''} · {score} · model: "
+    return (f"{r['id']} · {r['title']} · {state}{f' · {how}' if how else ''} · {score} · model: "
             f"{', '.join(m['name'] for m in r['models']) or 'none recorded'} · ${r['cost_usd']:.2f} · jobs: "
             f"{', '.join(j['id'] for j in r['jobs'])}")
 
@@ -655,6 +685,7 @@ def runs(project: Any, sid: str | None = None) -> dict[str, Any]:
     out, other = [], []
     for chat, jobs in chats.items():
         found, rest = group(jobs, versions, _root_of(project, chat))
+        own = {**scores, "evals": _chats_evals(project, chat, scores["evals"], roots)}
         by_job = {j["id"]: j for j in jobs}
         shares: dict[str, int] = {}
         for r in found:
@@ -663,7 +694,7 @@ def runs(project: Any, sid: str | None = None) -> dict[str, Any]:
         bases: dict[str, str | None] = {}
         for r in found:  # oldest first, so the run one continues is known before it
             try:
-                out.append(shown(project, chat, r, by_job, shares, scores, versions, candidates, bases.get(r["parent"] or "")))
+                out.append(shown(project, chat, r, by_job, shares, own, versions, candidates, bases.get(r["parent"] or "")))
                 bases[r["id"]] = out[-1]["base_model"]
             except Exception:  # noqa: BLE001 - one odd record never hides the others
                 log.exception("training run %s could not be shown", r["id"])

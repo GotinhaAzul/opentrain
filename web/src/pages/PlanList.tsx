@@ -45,15 +45,15 @@ export function PlanList({ sid, plan, jobs, full, setFull }: { sid: string; plan
         {steps.map((s, i) => {
           const state = stationOf(s), runs = runsOf(s), job = s.job_id ? byId.get(s.job_id) : undefined;
           const beside = s.parallel_group ? steps.filter((x) => x.id !== s.id && x.parallel_group === s.parallel_group).map((x) => number(x.id)) : [];
-          const why = state === "failed" ? whyFailed({ error: s.error ?? job?.error, failure: job?.state === "failed" ? job.failure : null }) : null;
+          const why = state === "failed" || s.last_try === "failed" ? whyFailed({ error: s.error ?? job?.error, failure: job?.state === "failed" ? job.failure : null }) : null;
           const under = [state === "running" && job && job.title !== s.label && `now: ${job.title}`, tries(runs), s.last_try && `last try ${s.last_try === "failed" ? "failed" : "was stopped"}`, s.behind && `step ${number(s.behind)} has run again since`,
             beside.length > 0 && `side by side with step ${beside.join(" and ")}`].filter(Boolean).join(" · ");
           return <li key={s.id} className={`plan-row st-${state}`}>
             <button aria-expanded={open === s.id} onClick={() => setOpen(open === s.id ? null : s.id)}>
               <span className="plan-mark" aria-hidden="true">{MARK[state]}</span>
               <span className="plan-what"><strong title={s.label}>{i + 1}. {s.label}</strong>{under && <small>{under}</small>}
-                {why && <small className="err">{why.text}{why.line && <code>{why.line}</code>}</small>}
-                {why && running < 0 && <small>Nothing has tried it again yet.</small>}</span>
+                {why && <small className={state === "failed" ? "err" : ""}>{why.text}{why.line && <code>{why.line}</code>}</small>}
+                {state === "failed" && running < 0 && <small>Nothing has tried it again yet.</small>}</span>
               <span className="plan-at">{standsAt(s, state, number, job)}</span>
             </button>
             {open === s.id && <div className="plan-in">

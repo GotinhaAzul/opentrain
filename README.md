@@ -7,10 +7,12 @@
   </picture>
 </h1>
 
-### The agent that post-trains open models
+### Your own post-training lab, run by an agent
 
-Tell it what to get better at. It finds the data, picks the method, trains the model and ships it.<br>
-**Works with the Claude, ChatGPT or Cursor subscription you already pay for. Trains on your laptop or your own GPU account.**
+Give it a goal. OpenTrain reads the research, finds or makes the data, builds the test, picks the model and the method,<br>
+trains it, and serves the version that wins. You watch it all live, and change its mind whenever you want.
+
+**Runs on the Claude, ChatGPT or Cursor subscription you already pay for. Trains on your laptop or your own GPU account.**
 
 On OpenTrain Bench Lite it beat Claude Code on all five tasks in our [write-up](https://bandr.ai/write-up/opentrain/), with the same agent and the same base model.
 
@@ -24,16 +26,17 @@ On OpenTrain Bench Lite it beat Claude Code on all five tasks in our [write-up](
 
 ![OpenTrain planning, training and testing a small model on a Mac: 16 of 68 support emails right before, 68 of 68 after](https://raw.githubusercontent.com/bandr-ai/opentrain/main/docs/assets/demo.gif)
 
-Post-training is the work that turns an open model into *your* model: finding the data, building a check,
-choosing between a better prompt, SFT, distillation and RL, tuning the run, and proving the new version
-is better. OpenTrain's agent does all of it.
+Post-training turns an open model into *your* model. It normally takes a team: someone to read the papers, someone
+to build the data, someone to run the GPUs, someone to say whether it really got better. OpenTrain does all of it.
 
-- **Your subscription.** The agent runs on your Claude, ChatGPT or Cursor plan. Sign in once: no API key to
-  set up, no per-token bill.
-- **Your machine.** Post-train and run small models right on your laptop, with SFT, rejection sampling,
-  distillation and RL. No GPU account needed; reach for a cloud GPU only when the model outgrows your machine.
-- **Your model.** It scores every version and ships the one that wins, as an OpenAI-compatible endpoint. The
-  weights are yours.
+| | |
+| --- | --- |
+| **Research** | Research agents read papers, code and what practitioners report, and cite a source for each choice in your recipe. |
+| **Data** | Uses your files, your repos and your coding agents' sessions, finds public datasets, or generates what is missing. |
+| **Tests** | Builds a grader for your task, or uses your repo's own tests, and checks that it works before training on it. |
+| **Training** | A better prompt, SFT, rejection sampling, distillation or RL, on Unsloth, TRL, ART, SkyRL or your own script. |
+| **Live** | Every chat is its own platform: the plan, training runs, curves, scores, data, recipe, logs and cost, beside the conversation. |
+| **Your model** | Scores every version and serves the winner as an OpenAI-compatible endpoint, on your GPU account or your laptop. The weights are yours. |
 
 **Run the agent on**
 <a href="https://claude.com/claude-code"><kbd>Claude Code</kbd></a>

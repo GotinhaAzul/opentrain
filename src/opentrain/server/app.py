@@ -606,6 +606,26 @@ async def create_session(request: web.Request):
     return ok(s, 201)
 
 
+def chat_of(p: Any, sid: Any) -> Any:
+    """The chat a session's work shows in: itself, or the chat that started this subagent."""
+    from opentrain.kernel.plan import root_session
+
+    try:
+        return root_session(p, sid) if sid else sid
+    except KeyError:
+        return sid
+
+
+def elsewhere(p: Any, request: web.Request, owner: Any, own: bool | None = None) -> web.Response | None:
+    """The answer when a chat (``?session=``) opens a record of another one: whose it is, and nothing of it. None when it is
+    this chat's, its subagent's, or made in no chat. ``title``: None once that chat is deleted."""
+    sid = request.query.get("session")
+    if not sid or not owner or own or (own is None and chat_of(p, owner) == chat_of(p, sid)):
+        return None
+    chat = chat_of(p, owner)
+    return ok({"elsewhere": {"chat": chat, "title": (p.store.get("session", chat) or {}).get("title")}})
+
+
 @routes.get("/api/session/{sid}")
 async def get_session(request: web.Request):
     """The chat, with what its jobs' work has spent (``spend``: GPU and API, by how each figure is known) beside
@@ -613,7 +633,7 @@ async def get_session(request: web.Request):
     from opentrain.kernel.spend import chat_summary
 
     p, sid = project_of(request), request.match_info["sid"]
-    return ok({**p.session(sid), "spend": chat_summary(p, sid)})
+    return ok({**p.session(sid), "spend": await asyncio.to_thread(chat_summary, p, sid)})
 
 
 def _effort(b: dict[str, Any]) -> str:

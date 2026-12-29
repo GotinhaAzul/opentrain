@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Job } from "../api";
 import { useApp } from "../App";
 import { chatHref } from "../place";
-import { changes, frameworkText, gpuText, isLive, metricName, plural, RunJob, runHref, scoreText, settingName, settingText, type Training, TrainingRun } from "../training";
+import { changes, frameworkFact, frameworkText, gpuText, isLive, metricName, plural, RunJob, runHref, scoreText, settingName, settingText, type Training, TrainingRun } from "../training";
 import { dur, money, shortDate } from "../ui";
 import { useResource } from "../useResource";
 import { METHOD } from "./Climb";
@@ -31,7 +31,7 @@ export default function TrainingPage({ sid, id, data }: { sid: string; id?: stri
       : <Page title="No such training run" back={{ label: "Training", href: chatHref(sid, "training") }}><p className="rv-muted">It may have been removed.</p></Page>;
   }
   const unscored = runs.filter((r) => r.state === "trained" && !r.own_scores.length && !r.stopped_early).length;
-  const with_ = [...new Set(runs.map((r) => r.framework?.name).filter(Boolean))];
+  const with_ = [...new Set(runs.filter((r) => r.framework?.by === "opentrain").map((r) => r.framework!.name))];
   const cost = runs.reduce((a, r) => a + r.cost_usd, 0);
   return (
     <Page title="Training" sub={runs.length ? [plural(runs.length, "run"), money(cost), with_.length && `trained with ${list(with_ as string[])}`].filter(Boolean).join(" · ") : undefined}>
@@ -81,7 +81,7 @@ function RunPage({ run: r, all, tab }: { run: TrainingRun; all: TrainingRun[]; t
         <Facts facts={[
           { icon: "model", label: "Model", value: r.base_model?.split("/").pop(), title: r.base_model || "" },
           { icon: "data", label: "Data", value: r.data.length > 0 && <Data run={r} /> },
-          { icon: "framework", label: "Framework", value: frameworkText(f), title: f?.by === "script" ? "What the agent's script imports" : "What OpenTrain trained it with" },
+          { icon: "framework", label: "Framework", value: frameworkFact(f), title: f?.by === "opentrain" ? "What OpenTrain trained it with" : "Nothing recorded what really trained it" },
           { icon: "run", label: "Method", value: METHOD[r.method || ""] || r.method },
           { icon: "gpu", label: "GPU", value: gpuText(r) && [gpuText(r), placeOf(r)].filter(Boolean).join(" on ") },
           { icon: "when", label: "Started", value: r.started && shortDate(r.started * 1000) },
@@ -125,7 +125,7 @@ function Overview({ run: r, all, job, charts }: { run: TrainingRun; all: Trainin
     {(r.scores.length > 0 || r.own_scores.length > 0) && <section><h2>Scores</h2>
       <div className="rv-card tr-list">
         {r.scores.map((x, i) => { const body = <>
-          <span className="tr-what"><strong>{x.on}{x.final ? " · final test" : ""}</strong><small>{SIDE[x.verdict]}{x.graded ? ` · ${x.graded} graded` : ""}</small></span>
+          <span className="tr-what"><strong>{x.on}{x.final ? " · final test" : ""}</strong><small>{x.both ? `Only ${x.both.rows} of ${x.both.of} rows were graded for both, too few to compare` : SIDE[x.verdict]}{x.graded ? ` · ${x.graded} graded` : ""}{x.borrowed ? " · scored in another chat" : x.base_borrowed ? " · the base was scored in another chat" : ""}</small></span>
           <Bars value={x.value} base={x.base} metric={x.metric} /></>;
           return x.eval ? <a key={x.eval} className="tr-row is-score" href={`#/evals/${encodeURIComponent(x.eval)}`}>{body}</a> : <div key={i} className="tr-row is-score">{body}</div>; })}
         {r.own_scores.map((x, i) => <div key={`own${i}`} className="tr-row is-score">
@@ -163,9 +163,9 @@ function Config({ run: r, job }: { run: TrainingRun; job?: Ran }) {
   const pair = ([k, v]: [string, unknown]): [string, string] => { const n = settingName(k); return [n[0].toUpperCase() + n.slice(1), settingText(v)]; };
   return <>
     {!!job?.differs_from_design?.length && <Tell>Not as the recipe says: {job.differs_from_design.join("; ")}.</Tell>}
-    <Pairs title="Framework" of={[["Trained with", f ? frameworkText(f) : "Not known: no record says, and the script does not either"],
-      ["Set up by", f && (f.by === "script" ? "The agent's own script" : "OpenTrain")], ["Asked for", f?.instead_of?.name],
-      ["With", f && [...Object.entries(f.libs).map(([k, v]) => `${k} ${v}`), ...(f.also ?? [])].join(", ")]]} />
+    <Pairs title="Framework" of={[[f?.by === "opentrain" || !f ? "Trained with" : f.by === "asked" ? "Asked for" : f.by === "service" ? "Runs on" : "Its script imports", f ? frameworkText(f) : "Not known: no record says, and the script does not either"],
+      ["Set up by", f && (f.by === "script" || f.by === "service" ? "The agent's own script" : "OpenTrain")], ["Asked for", f?.instead_of?.name],
+      ["With", f && [...Object.entries(f.libs ?? {}).map(([k, v]) => `${k} ${v}`), ...(f.also ?? [])].join(", ")]]} />
     <Pairs title="Training" of={[["Method", METHOD[r.method || ""] || r.method], ["Started from", r.base_model], ...rest.map(pair)]} />
     <Pairs title="LoRA" of={lora.map(pair)} />
     <Pairs title="Machine" of={[["GPU", gpuText(r)], ["Where", placeOf(r) || r.where]]} />

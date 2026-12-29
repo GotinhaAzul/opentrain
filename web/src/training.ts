@@ -10,6 +10,8 @@ export type Verdict = "better" | "worse" | "unclear" | "no_base";
 export type Score = {
   eval: string | null; model: string; test: string; on: string; metric: string | null; value: number | null; base: number | null; base_eval?: string;
   final: boolean; at: number | null; graded: number | null; higher_is_better: boolean | null; verdict: Verdict;
+  borrowed?: boolean; base_borrowed?: boolean;  // scored in another chat, and used again by a job here
+  both?: { rows: number; of: number };  // too few rows were graded for both models to compare them
 };
 export type OwnScore = { metric: string; value: number; base?: number | null; higher_is_better?: boolean | null; rows?: number | null; model?: string; job: string };
 export type RunModel = { name: string; kind: "version" | "script"; decision?: string | null; partial?: unknown; weights?: string; said?: boolean };
@@ -26,7 +28,7 @@ export type TrainingRun = {
   framework?: Framework | null; steps?: { done: number | null; of: number | null } | null; stopped_early?: boolean; examples?: number | null;
 };
 /** What really trained it (kernel/trained_with.py). `instead_of`: the framework asked for, when it failed before training. */
-export type Framework = { name: string; version?: string | null; by: "opentrain" | "script"; libs: Record<string, string>; also?: string[];
+export type Framework = { name: string; version?: string | null; by: "opentrain" | "asked" | "script" | "service"; libs: Record<string, string>; also?: string[];
   instead_of?: { name: string; why: string } };
 export type OtherWork = { id: string; title: string; kind: string; state: Job["state"]; chat: string; time?: Job["time"]; cost_usd?: number | null };
 export type Training = { runs: TrainingRun[]; other: OtherWork[]; at: number };
@@ -86,6 +88,10 @@ export function bestRun(runs: TrainingRun[]): TrainingRun | null {
 export const modelOf = (r: TrainingRun) => (r.score?.model || r.models[r.models.length - 1]?.name)?.replace(/\/+$/, "").split("/").pop() || null;
 export const runHref = (r: { chat: string; id: string }, tab?: string) => chatHref(r.chat, "training", r.id) + (tab ? `/${tab}` : "");
 export const frameworkText = (f?: Framework | null) => (f ? [f.name, f.version].filter(Boolean).join(" ") : "");
+/** How sure that is, in the words it is said with: only a trainer's own record says what a run trained with. */
+export const frameworkHow = (f: Framework) => ({ opentrain: `with ${f.name}`, asked: `${f.name} asked for`, script: `its script imports ${f.name}`, service: `on ${f.name}` })[f.by];
+const HOW_KNOWN: Record<Framework["by"], string> = { opentrain: "", asked: "asked for", script: "imported by its script", service: "" };
+export const frameworkFact = (f?: Framework | null) => (f ? [frameworkText(f), HOW_KNOWN[f.by] && `(${HOW_KNOWN[f.by]})`].filter(Boolean).join(" ") : "");
 export const gpuText = (r: TrainingRun) => (Array.isArray(r.gpu) ? r.gpu.join(" or ") : r.gpu || "").replace(/^NVIDIA /, "");
 const NAMED: Record<string, string> = { learning_rate: "learning rate", lora_rank: "LoRA rank", lora_alpha: "LoRA alpha", lora_target: "LoRA layers", lr_scheduler: "rate schedule",
   batch_size: "batch size", max_tokens: "answer limit, tokens", max_length: "example limit, tokens", optim: "optimizer", warmup: "warm-up" };

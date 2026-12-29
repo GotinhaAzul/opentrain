@@ -6,7 +6,7 @@ of starts, stops, failures, reruns, side-by-side jobs, moved jobs, dropped steps
 1. work that runs is on the board exactly once: on one step, or beside the steps;
 2. a step says running exactly when something runs for it, and otherwise what its own latest run came to;
 3. a job whose call named its step is on that step, and one that could be for several is on none until it is put there;
-4. a failure that leaned on work since run again leaves its step to do, not failed;
+4. a run that failed while waiting on work that died, and was run again, leaves its step to do; any other failure stays;
 5. everything that reads the plan (the counts, the agent's state line, whether the plan is finished) agrees with it.
 """
 
@@ -76,6 +76,7 @@ class World:
         named = self.rng.random() < 0.6
         kind = step["kind"] if self.rng.random() < 0.9 else self.rng.choice(KINDS)
         smoke = self.rng.random() < 0.15
+        script = kind == "command" and self.rng.random() < 0.5  # a script that trains
         call = plan.Call("t", {"n": len(self.log)})  # two arms differ in something
         token = plan.CALL.set(call)
         sid = self.rng.choice(("ses", "ses", "sub"))
@@ -97,13 +98,13 @@ class World:
         self.clock += 1
         job = f"j{self.n}"
         self.p.store.create("job", {"id": job, "session_id": sid, "kind": kind, "state": "running", "title": job,
-                                    "time": {"created": self.clock, "started": self.clock}})
+                                    "time": {"created": self.clock, "started": self.clock}, **({"method": "sft"} if script else {})})
         if row:
             plan.link(self.p, sid, row, job)
         on = self.where(job)
         if named and row:  # free work before the approval is beside the plan, named or not
             assert on == step["id"], f"{job} named {step['id']} but is on {on}"
-        self.jobs[job] = {"state": "running", "at": self.clock, "step": on, "kind": kind, "smoke": smoke}
+        self.jobs[job] = {"state": "running", "at": self.clock, "step": on, "kind": kind, "smoke": smoke, "trains": script}
         if not named and on is None and row:
             could = job in [j["job_id"] for j in plan.unfiled(self.p, "ses")]  # asked only when a step could be meant
             assert ("plan file" in plan.filed(self.p, "ses", job, False)) == could
@@ -125,7 +126,7 @@ class World:
             job, state = self.rng.choice(going), self.rng.choice(ENDED)
             self.clock += 1
             self.p.store.update("job", job, {"state": state, "time": {"ended": self.clock}})
-            self.jobs[job]["state"] = state
+            self.jobs[job].update(state=state, ended=self.clock)
             self.log.append(f"{job} {state}")
 
     def move(self):
@@ -151,7 +152,7 @@ class World:
         """The run a revised plan keeps for a step: the latest that worked, whatever failed after it."""
         s = self.steps[step]
         good = [(j["at"], i) for i, j in self.jobs.items() if j["step"] == step and j["state"] == "succeeded"
-                and j["kind"] == s["kind"] and j["smoke"] == s["smoke"]]
+                and self.does(j, s)]
         return max(good)[1] if good and not s["skipped"] else None
 
     def expected(self, step):
@@ -163,23 +164,25 @@ class World:
         for _, i, j in reversed(on):
             if j["state"] == "running":
                 return "running", i
-        own = [(i, j) for _, i, j in on if j["kind"] == s["kind"] and j["smoke"] == s["smoke"]]
+        own = [(i, j) for _, i, j in on if self.does(j, s)]
         while own and own[-1][1]["state"] == "cancelled" and any(j["state"] == "succeeded" for _, j in own):
             own.pop()
             if own[-1][1]["state"] != "cancelled":
                 own = [x for x in own if x[1]["state"] == "succeeded"]
-        if own and own[-1][1]["state"] == "failed" and self.redone(step, own[-1][1]["at"]):
+        if own and own[-1][1]["state"] == "failed" and self.redone(step, own[-1][1]):
             return "ready" if self.approved else "planned", None  # what it leaned on was run again since: to do, not failed
         return (own[-1][1]["state"], own[-1][0]) if own else ("ready" if self.approved else "planned", None)
 
-    def redone(self, step, at):
-        """A step kept before this one ran again after ``at``, and its run before that came to nothing or was a training this
-        step measures."""
+    def does(self, j, s):
+        """The job did the step's own work: its kind, or a script that trained for a training step."""
+        return (j["kind"] == s["kind"] or s["kind"] == "train" and j["kind"] == "command" and j.get("trains", False)) and j["smoke"] == s["smoke"]
+
+    def redone(self, step, now):
+        """A step kept before this one ran again after ``now`` began, and its run before that died while ``now`` ran."""
         for s in [s for s in list(self.steps.values())[:list(self.steps).index(step)] if not s["skipped"]]:
-            ran = sorted((j["at"], j["state"]) for j in self.jobs.values() if j["step"] == s["id"] and j["smoke"] == s["smoke"]
-                         and j["kind"] == s["kind"])
-            old = [state for t, state in ran if t <= at]
-            if len(old) < len(ran) and (old and old[-1] in ENDED[1:] or s["kind"] == "train" and self.steps[step]["about"] == "version"):
+            ran = sorted((j for j in self.jobs.values() if j["step"] == s["id"] and self.does(j, s)), key=lambda j: j["at"])
+            old = [j for j in ran if j["at"] <= now["at"]]
+            if old and len(old) < len(ran) and old[-1]["state"] in ENDED[1:] and now["at"] < old[-1]["ended"] <= now["ended"]:
                 return True
         return False
 

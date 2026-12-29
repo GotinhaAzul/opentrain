@@ -5,6 +5,7 @@ import { useResource } from "../useResource";
 import { useApp } from "../App";
 import { go } from "../place";
 import { ago, dur, Empty, money, toastError } from "../ui";
+import { Elsewhere, type Other } from "./Elsewhere";
 import { whyFailed, whyInShort } from "../why";
 import { JobCard } from "./Transcript";
 import { JobLog } from "./JobLog";
@@ -62,9 +63,10 @@ const ENDS: Record<Job["state"], [State, string]> = { running: ["busy", "Running
 /** One piece of work: how it ended, what it was for, what came out of it, and its log. */
 export function JobDetail({ id, job }: { id: string; job?: Job }) {
   const { sid } = useApp();
-  const fetched = useResource<Job & { command?: string }>(`/api/job/${encodeURIComponent(id)}`, { events: (e) => ofJob(e, id) });
+  const fetched = useResource<Job & Other & { command?: string }>(`/api/job/${encodeURIComponent(id)}${sid ? `?session=${encodeURIComponent(sid)}` : ""}`, { events: (e) => ofJob(e, id) });
   const chat = job?.chat_id ?? fetched.data?.chat_id ?? fetched.data?.session_id;
   const run = useTraining(chat, !!chat).data?.runs.find((r) => r.jobs.some((x) => x.id === id));
+  if (fetched.data?.elsewhere) return <Elsewhere what="work" of={fetched.data.elsewhere} page="logs" id={id} />;
   const j = fetched.data ?? job;
   if (!j && fetched.error) return <Empty title="Could not open this work">{fetched.error.message}</Empty>;
   if (!j) return <div className="page"><div className="page-inner row muted"><span className="spinner" /> Loading…</div></div>;

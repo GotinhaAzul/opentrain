@@ -494,6 +494,7 @@ class _Climb:
             return {"error": str(exc)[:400]}
         d = decide(state, self.name, version, self.pm, rule=D._tf(self.ctx).gate)
         return {"candidate_score": d.get("candidate_score"), "baseline_score": d.get("baseline_score"),
+                "baseline_eval": (latest(state, self.name, self.pm) or {}).get("id"),  # may be another chat's, reused
                 "gate_would_pass": bool(d.get("promote")), "reasons": d.get("reasons") or []}
 
     def practice(self, version: str) -> dict[str, Any]:
@@ -514,7 +515,7 @@ class _Climb:
             return {"error": str(exc)[:400], "practice": True}
         c, b = newest(version), newest(self.pm)
         return {"practice": True, "candidate_score": c and c["summary"]["mean_score"],
-                "baseline_score": b and b["summary"]["mean_score"]}
+                "baseline_score": b and b["summary"]["mean_score"], "baseline_eval": b and b["id"]}
 
     def summary(self, res: dict[str, Any]) -> str:
         from opentrain.recipes.ladder import table

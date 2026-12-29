@@ -26,22 +26,13 @@ from opentrain.recipes.data.recipe import PRESETS
 def _server(ctx: ToolContext, role: str = "trainer"):
     """The enforcement server for this session's run (opened on first use)."""
     from opentrain.kernel import trainfile
+    from opentrain.kernel.spend import open_chat_run
     from opentrain.recipes.service import RunService as Server
 
-    s = ctx.project.session(ctx.session_id)
-    root = s
-    if s.get("parent_id"):
-        try:
-            root = ctx.project.session(s["parent_id"])  # subagents share the parent's run
-        except KeyError:
-            root = s  # parent session was deleted; continue under this chat
-    run_id = (root.get("metadata") or {}).get("run_id")
     tf = trainfile.for_chat(ctx.project, ctx.session_id)
     ctx.project.state.mkdir(parents=True, exist_ok=True)
-    srv = Server(ctx.project.state, role, run_id, tf)
-    if not run_id:
-        ctx.project.store.update("session", root["id"], {"metadata": {"run_id": srv.run.run_id}})
-    return srv
+    ctx.project.session(ctx.session_id)  # raises when there is no such chat
+    return Server(ctx.project.state, role, open_chat_run(ctx.project, ctx.session_id, f"mcp:{role}", {"goal": tf.goal}), tf)
 
 
 def need_model(ctx: ToolContext) -> Any:

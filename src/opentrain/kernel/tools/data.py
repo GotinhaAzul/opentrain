@@ -175,13 +175,14 @@ def _ask_now(ctx: ToolContext, action: str, resources: list[str], metadata: dict
     asyncio.run_coroutine_threadsafe(ctx.ask(action, resources, metadata=metadata), loop).result()
 
 
-def summarize(state: Path, name: str) -> dict[str, Any]:
+def summarize(state: Path, name: str, own: Any = None) -> dict[str, Any]:
+    """``own``: which eval records count (one chat's, ``training_runs.chats_own``)."""
     from opentrain.data.datasets import Datasets
     from opentrain.evals.datasets import list_evals
     from opentrain.evals.graders import describe
 
     m = Datasets(state).meta(name)
-    evs = [e for e in list_evals(state, name) if e["split"] == "heldout"]
+    evs = [e for e in list_evals(state, name) if e["split"] == "heldout" and (not own or own(e))]
     best: dict[str, Any] = {}
     for e in evs:  # newest first: keep the latest per target
         sm = e["summary"]

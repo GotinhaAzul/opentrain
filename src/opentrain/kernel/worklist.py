@@ -419,11 +419,20 @@ def within_noise(project: Any, a: str, b: str, p_bar: float | None = None) -> bo
     """Whether eval ``a`` and eval ``b`` cannot be told apart on the rows both graded (the two-sided paired test
     eval comparisons use, at ``p_bar``: ``evals.datasets.NOISE_P`` unless given); None when they did not measure the same thing (``autonomy._alike``), share no
     graded rows, or cannot be read. Read from the numbers, never from a comparison's words."""
+    from opentrain.evals.datasets import NOISE_P
+
+    pair = paired(project, a, b)
+    return None if pair is None else pair["p"] > (NOISE_P if p_bar is None else p_bar)
+
+
+def paired(project: Any, a: str, b: str) -> dict[str, Any] | None:
+    """Eval ``a`` beside eval ``b`` on the rows both graded: ``gain`` (``a``'s mean less ``b``'s on those rows), ``p`` (two-sided),
+    ``rows`` (how many both graded) and ``of`` (how many either tried). None as ``within_noise`` says."""
     ra, rb = score_exists(project, a), score_exists(project, b)
     if not ra or not rb:
         return None
     try:
-        from opentrain.evals.datasets import NOISE_P, _graded
+        from opentrain.evals.datasets import _graded
         from opentrain.evals.harness.decisions.stats import paired_test
         from opentrain.kernel.autonomy import _alike
 
@@ -435,9 +444,10 @@ def within_noise(project: Any, a: str, b: str, p_bar: float | None = None) -> bo
             return None
         ca, cb = [ga[i]["score"] for i in common], [gb[i]["score"] for i in common]
         p = min(1.0, 2 * min(paired_test(ca, cb)["p"], paired_test(cb, ca)["p"]))
+        tried = {r["id"] for rec in (ra, rb) for r in rec.get("rows") or []}
     except Exception:  # noqa: BLE001 - unreadable records: no claim either way
         return None
-    return p > (NOISE_P if p_bar is None else p_bar)
+    return {"rows": len(common), "of": len(tried), "gain": (sum(ca) - sum(cb)) / len(common), "p": p}
 
 
 def _worse(project: Any, sid: str, a: str, b: str) -> bool:

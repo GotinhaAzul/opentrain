@@ -59,7 +59,7 @@ def by_trainer(record: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | 
     trl = "trl" in versions or (record.get("backend") == "local" and job.get("method") == "sft" and "gpu_train" not in str(record.get("trained_with")))
     name = ("TRL" if trl else "OpenTrain trainer") if used == "own" else name_of(used)
     key = "trl" if name == "TRL" else used
-    out: dict[str, Any] = {"name": name, "version": versions.get(key), "by": "opentrain",
+    out: dict[str, Any] = {"name": name, "version": versions.get(key), "by": "opentrain" if record.get("framework") or versions or record.get("backend") in ("tinker", "fireworks", "river") else "asked",
                            "libs": {k: versions[k] for k in LIBS if k in versions and k != key}}
     fell = record.get("framework_fallback") or {}
     if fell.get("from") and fell["from"] != used:
@@ -70,14 +70,14 @@ def by_trainer(record: dict[str, Any], job: dict[str, Any]) -> dict[str, Any] | 
 def by_script(job: dict[str, Any]) -> dict[str, Any] | None:
     """From what the job's script imports, else from the service it says it runs on."""
     found = _imports(job)
-    ranked = [m for m in NAMES if m in found]
+    ranked, by = [m for m in NAMES if m in found], "script"
     if not ranked:
         said = str(job.get("provider") or "").lower().split()
-        ranked = said[:1] if said and said[0] in ("tinker", "fireworks", "river") else []
+        ranked, by = said[:1] if said and said[0] in ("tinker", "fireworks", "river") else [], "service"
     if not ranked:
         return None
     first = NAMES[ranked[0]]
-    return {"name": first, "version": None, "by": "script", "libs": {}, "also": list(dict.fromkeys(
+    return {"name": first, "version": None, "by": by, "libs": {}, "also": list(dict.fromkeys(
         NAMES[m] for m in ranked[1:] if NAMES[m] != first))}
 
 

@@ -299,7 +299,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   ];
   // one page is reached from the list it is in, so that is what the menu marks and where Back goes
   const opened = page === "notes" && arg ? (artifacts || []).find((a) => a.id === arg.split("?")[0]) : undefined;
-  const marked = opened?.tab === "data" ? "data" : opened?.tab === "metrics" ? "evaluations" : opened && opened.id === recipe?.id ? "recipe" : page;
+  const marked = opened && opened.chat_id && opened.chat_id !== sid ? "notes" : opened?.tab === "data" ? "data" : opened?.tab === "metrics" ? "evaluations" : opened && opened.id === recipe?.id ? "recipe" : page;
   const here = items.find((x) => x.page === marked) ?? items[0];
   const back = { label: here.label, href: chatHref(sid, here.page) };
   const one = (what: ReactNode) => <Page back={back}>{what}</Page>;
@@ -307,7 +307,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const shown = here.page === "" ? overview
     : opened || (page === "notes" && arg) ? here.page === "recipe" ? recipePage(<Artifacts id={arg} />) : one(<Artifacts id={arg} />)
     : here.page === "training" ? <TrainingPage sid={sid} id={arg} data={training} />
-    : here.page === "evaluations" ? arg?.startsWith("rows/") ? one(<GridPage dataset={arg.slice(5)} />) : arg ? one(<EvalDetail id={arg} />) : <Evaluations sid={sid} tests={tests} pages={scorePages} work={scored} runs={runs} />
+    : here.page === "evaluations" ? arg?.startsWith("rows/") ? one(<GridPage dataset={arg.slice(5)} session={sid} />) : arg ? one(<EvalDetail id={arg} />) : <Evaluations sid={sid} tests={tests} pages={scorePages} work={scored} runs={runs} />
     : here.page === "data" ? arg ? one(<DatasetView name={arg} />) : <ChatData sid={sid} pages={dataPages} runs={runs} />
     : here.page === "recipe" ? recipePage(recipe && <Artifacts id={recipe.id} />)
     : here.page === "notes" ? <NotesPage notes={noted} />

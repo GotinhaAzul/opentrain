@@ -373,7 +373,7 @@ export type Plan = {
   beyond?: { job_id: string; title: string }[];
   artifact_id?: string | null;
   revision?: number;
-  approvals?: { revision: number; at: number; goal: string; steps: PlanStep[]; differs?: { why: string } | null }[];
+  approvals?: { revision: number; at: number; goal: string; steps: PlanStep[]; differs?: { items?: { part: string; design: string; plan: string }[]; why: string } | null }[];
   id: string;
   session_id: string;
   recipe?: string | null;
