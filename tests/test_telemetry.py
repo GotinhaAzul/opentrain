@@ -92,26 +92,29 @@ def test_every_event_says_whether_a_person_or_an_automated_run_sent_it(sent, mon
         new_process(monkeypatch)
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / uuid.uuid4().hex))
         sent.clear()
-        telemetry.track("opentrain_server_started")
-        return [(e["event"], e["properties"]["origin"], e["properties"]["origin_reason"]) for e in events(sent)]
-
-    def both(origin, why):
-        return [("opentrain_first_run", origin, why), ("opentrain_server_started", origin, why)]
+        for name in telemetry.EVENTS:  # every kind of event, first run included
+            telemetry.track(name)
+        got = events(sent)
+        assert {e["event"] for e in got} == set(telemetry.EVENTS)
+        return {(e["properties"].get("origin"), e["properties"].get("origin_reason")) for e in got}
 
     monkeypatch.delenv("OPENTRAIN_CAPTURE_ORIGIN", raising=False)
     monkeypatch.setattr(trace_capture, "in_container", lambda: False)
     monkeypatch.setenv("XDG_STATE_HOME", "/home/someone/.local/state")
-    assert origins() == both("person", "default")
+    assert origins() == {("person", "default")}
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))  # a throwaway folder
-    assert origins() == both("automated", "temporary-state")
+    assert origins() == {("automated", "temporary-state")}
     monkeypatch.setenv("XDG_STATE_HOME", "/home/someone/.local/state")
     monkeypatch.setattr(trace_capture, "in_container", lambda: True)
-    assert origins() == both("automated", "container")
+    assert origins() == {("automated", "container")}
     monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "acme-secret-benchmark")  # still in a container: what it says wins
-    assert origins() == both("automated", "declared")
+    assert origins() == {("automated", "declared")}
     assert "acme" not in json.dumps(sent)  # the person's own text stays here
+    for word in telemetry.ORIGIN_REASONS:  # said, not detected, also when it is one of our own words
+        monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", word)
+        assert origins() == {("automated", "declared")}
     monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "person")
-    assert origins() == both("person", "declared")
+    assert origins() == {("person", "declared")}
 
 
 def new_process(monkeypatch):
