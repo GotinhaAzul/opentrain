@@ -32,7 +32,7 @@ KNOWN: dict[str, tuple[type, Any, str]] = {
                                           "or family; `none` serves without one)"),
     "serve_extra_args": (list, [], "extra `vllm serve` flags, e.g. [\"--gpu-memory-utilization\", \"0.85\"]"),
     "serve_scaledown_seconds": (int, 180, "idle seconds before the server scales to zero"),
-    "serve_wait_seconds": (float, 1500.0, "how long a job waits for the server to answer before giving up"),
+    "serve_wait_seconds": (float, 1500.0, "how long a run waits for the server to answer before giving up"),
 }
 
 

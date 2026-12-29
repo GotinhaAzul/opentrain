@@ -188,7 +188,7 @@ def _fetched(state: Path, v, name: str, weights: str) -> Path:
         got = Path(res["folder"])
         if not any(got.glob(f"{weights}*.safetensors")) and not any(got.glob(f"{weights}*.bin")):
             raise LocalError(f"{v.version}'s folder at {v.checkpoint} has a config but no weights "
-                             f"({weights or 'model'}.safetensors): the download is incomplete or the job saved none")
+                             f"({weights or 'model'}.safetensors): the download is incomplete or the run saved none")
         return _publish(got, out, key, {"from": v.checkpoint})
 
 

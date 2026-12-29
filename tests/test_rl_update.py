@@ -123,7 +123,7 @@ def test_a_batch_with_no_signal_or_the_wrong_source_is_refused(world):
     world.sampled("claude", "frontier", [("a", True), ("a", False)])
     with pytest.raises(ToolError, match="data_build, then train with sft"):
         train.rl_update(world.ctx, sample="claude")
-    with pytest.raises(ToolError, match="not a sampling job"):
+    with pytest.raises(ToolError, match="not a sampling run"):
         train.rl_update(world.ctx, sample="nope")
     world.jobs["run"] = {"id": "run", "kind": "sample", "state": "running", "target": "base"}
     with pytest.raises(ToolError, match="learns from a finished batch"):

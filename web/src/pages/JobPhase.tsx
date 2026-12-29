@@ -40,7 +40,7 @@ export function useJobTail(job: Pick<Job, "id" | "state"> | undefined, enabled =
     events: (e) => e.type.startsWith("job.") && e.data?.id === id,
     poll: running ? every : false,
   });
-  return { lines: logs.data?.lines ?? NO_LINES, loading: logs.loading };
+  return { lines: logs.data?.lines ?? NO_LINES, loading: logs.loading, error: logs.error };
 }
 
 /** The time left of the phase a job named, at that phase's own pace, and how old its last step is. */

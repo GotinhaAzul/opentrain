@@ -364,12 +364,13 @@ def version_scores(state: Path, name: str, versions: list[Version] | None = None
     """Held-out scores for a version (or ``base``): the evaluator's score file first, then its newest held-out
     dataset eval (recorded under any of its names), then the registry entry, then the eval events of the run that
     made it."""
+    from opentrain import scope
     from opentrain.evals.scores import ALIASES, path
 
     if not (SCORE_NAME.match(name or "") or name in ALIASES):
         return {}
     got = normalize_scores(_read_json(path(state, name)))  # "base" is saved as base:<model>
-    if not got and name not in ALIASES:
+    if not got and name not in ALIASES and scope.current() is None:
         got = normalize_scores(_read_json(state / "heldout" / "scores" / f"{name}.json"))
     if got:
         return got

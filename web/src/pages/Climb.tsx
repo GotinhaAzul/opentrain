@@ -85,7 +85,7 @@ export function useRecipes() {
 }
 
 export const METHOD: Record<string, string> = {
-  prompt: "Prompt tuning", sft: "SFT", rejection: "RFT", opd: "On-policy distillation", rl: "RL",
+  prompt: "Prompt tuning", sft: "SFT", dpo: "DPO", rejection: "RFT", opd: "On-policy distillation", rl: "RL",
 };
 const SOURCE: Record<string, string> = { attempts: "verified passes", traces: "your sessions", public: "public runs" };
 

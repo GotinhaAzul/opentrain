@@ -1,3 +1,4 @@
+import { workKind } from "../kinds";
 import { displayTitle } from "./names";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, apiAt, ApiError, events, Job, Message, Session } from "../api";
@@ -249,7 +250,7 @@ function StopNote({ subagents, running }: { subagents: number; running: Job[] })
     <div className="msg-synth" role="status">
       <span>Stopped the agent{subagents ? ` and ${subagents} subagent${subagents === 1 ? "" : "s"}` : ""}.
         {running.length > 0 && " Still running: "}
-        {running.map((j, i) => <span key={j.id}>{i > 0 && "; "}{j.kind} job {j.title}{j.detail ? ` (${j.detail})` : ""} · <button type="button" className="btn sm ghost"
+        {running.map((j, i) => <span key={j.id}>{i > 0 && "; "}{workKind(j)}: {j.title}{j.detail ? ` (${j.detail})` : ""} · <button type="button" className="btn sm ghost"
           onClick={() => api.post(`/api/job/${j.id}/cancel?keep=1`).catch(toastError)}>stop it</button></span>)}
       </span>
     </div>

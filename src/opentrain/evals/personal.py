@@ -37,6 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from opentrain import scope
 from opentrain.kernel.state import read_json, write_json
 
 DIR = "personal_eval"
@@ -45,6 +46,22 @@ READY = 50
 95% interval on a pass rate near 50% is about +/-14 points; at 15 it is +/-25."""
 ROUGH = 15
 DATASETS = {"files": "personal-files", "command": "personal-command", "custom": "personal-custom"}
+
+
+def datasets(state: Path) -> dict[str, str]:
+    """This chat's own copy of each track: the plain name when it made that one or nobody has, else one with its id. Two chats
+    may aim the eval at different work; only the seal (which sessions are never trained on) is one for the project."""
+    from opentrain.data.datasets import Datasets
+
+    if (chat := scope.current()) is None:
+        return dict(DATASETS)
+    ds = Datasets(state)
+    ds.mine()  # settles whose the ones from before this was recorded are
+    out = {}
+    for k, n in DATASETS.items():
+        own = f"{n}-{chat[-8:].lower()}"
+        out[k] = n if not ds.exists(own) and (not ds.exists(n) or ds.meta(n).get("session_id") == chat) else own
+    return out
 
 
 def _path(state: Path, name: str) -> Path:
@@ -137,7 +154,26 @@ BALANCES = ("pooled", "equal")
 
 
 def spec(state: Path) -> dict[str, Any]:
-    return _load(state, "spec.json", {"about": "", "repos": [], "folders": [], "rules": []})
+    empty: dict[str, Any] = {"about": "", "repos": [], "folders": [], "rules": []}
+    if (chat := scope.current()) is None:
+        return _load(state, "spec.json", empty)
+    if own := _load(state, _spec_file(), None):
+        return own
+    # the one file from before each chat had its own: the chat's that wrote it, or everyone's when none did
+    shared = _load(state, "spec.json", None)
+    if not shared:
+        return empty
+    try:
+        written = datetime.fromisoformat(shared["updated"]).timestamp() + 1  # it is stamped to the second
+    except (KeyError, ValueError, TypeError):
+        written = float("inf")
+    return shared if scope.last_to("personal_eval", written, step="focus") in (None, chat) else empty
+
+
+def _spec_file() -> str:
+    from opentrain.evals.scores import file_stem
+
+    return f"by-chat/{file_stem(chat)}.json" if (chat := scope.current()) else "spec.json"
 
 
 def set_focus(state: Path, *, about: str | None = None, repos: list[str] | None = None,
@@ -162,12 +198,12 @@ def set_focus(state: Path, *, about: str | None = None, repos: list[str] | None 
     if rules is not None:
         s["rules"] = [r.strip() for r in rules if r.strip()]
     s["updated"] = datetime.now(UTC).isoformat(timespec="seconds")
-    _save(state, "spec.json", s)
+    _save(state, _spec_file(), s)
     if rules is not None:  # the person's own items are judged by their current rules
         from opentrain.data.datasets import DatasetError, Datasets
 
         try:
-            Datasets(state).update_meta(DATASETS["custom"], grader=custom_grader(state))
+            Datasets(state).update_meta(datasets(state)["custom"], grader=custom_grader(state))
         except DatasetError:
             pass
     return s
@@ -226,7 +262,7 @@ def build(state: Path, traces: list[Any], fraction: float) -> dict[str, Any]:
         for split in built["tracks"].values():
             for side in split:
                 split[side] = [r for r in split[side] if r["request"] in kept]
-    saved = eval_tracks.save(state, built, {k: DATASETS[k] for k in ("files", "command")})
+    saved = eval_tracks.save(state, built, {k: n for k, n in datasets(state).items() if k != "custom"})
     _save(state, "sealed_sessions.json", sorted(sealed_sessions(state) | set(built["sealed_sessions"])))
     return {"sessions": built["sessions"], "sealed_sessions": len(built["sealed_sessions"]),
             "opentrain_own_skipped": built["opentrain_own_skipped"], "tracks": saved}
@@ -244,7 +280,7 @@ def add_items(state: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"item {i + 1} has no prompt")
         rows.append({"prompt": prompt, "answer": str(it.get("reference") or "")})
     ds = Datasets(state)
-    name = DATASETS["custom"]
+    name = datasets(state)["custom"]
     out = ds.add(name, rows, input_key="prompt", output_key="answer", heldout=1.0,
                  description="Items the person wrote for their own eval", source={"from": "the person"})
     ds.update_meta(name, grader=custom_grader(state))
@@ -288,7 +324,7 @@ def report(state: Path) -> dict[str, Any]:
                        "by_source": dict(Counter(task_source(t) for t in held)),
                        "balance": s.get("balance") or "pooled", "scored_with": "eval_request"}
     ds = Datasets(state)
-    for track, name in DATASETS.items():
+    for track, name in datasets(state).items():
         try:
             counts = ds.meta(name).get("counts") or {}
         except DatasetError:

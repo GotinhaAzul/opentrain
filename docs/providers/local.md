@@ -55,7 +55,7 @@ tools, then register the folder (the agent's `version register`) to run it here.
   model loads, which can take minutes) nobody would look at the flag, so the worker's process group
   is stopped at once: SIGTERM, then SIGKILL after 10 s.
 - **`opentrain gpus --stop`:** stops every local worker and local server it lists, the same way.
-- **The server restarting:** workers keep running, because they are detached. Their job files say
+- **The server restarting:** workers keep running, because they are detached. Their run files say
   how they ended.
 
 ## Saves and resuming
@@ -63,7 +63,7 @@ tools, then register the folder (the agent's `version register`) to run it here.
 Saves go next to the adapter, in `.opentrain/models/<job>/checkpoints/checkpoint-<n>`, every 50 steps or
 15 minutes (newest 2 kept; `extra.checkpoint_*` changes it). A cancelled run keeps its newest save, and
 training again in the same chat with the same data and recipe goes on from it (`extra.resume_from=<job>`
-names a job). This machine has no time limit to stop before.
+names a run). This machine has no time limit to stop before.
 
 ## Check that nothing is running
 

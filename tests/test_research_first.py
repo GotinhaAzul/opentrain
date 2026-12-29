@@ -76,11 +76,11 @@ def test_while_research_runs_the_hold_says_how_far_it_is_and_to_wait(tmp_path):
     with pytest.raises(ToolError) as held:
         plan_set(ctx, "r", STEPS)
     said = str(held.value)
-    assert f"running as job {job['id']}" in said and "3 researchers are reading, 2 of 3 questions answered" in said
+    assert f"running as run {job['id']}" in said and "3 researchers are reading, 2 of 3 questions answered" in said
     assert "4 min so far" in said and "end your turn" in said and "`recipe skip`" in said
 
 
-@pytest.mark.parametrize("state,error,said", [("failed", "the server restarted during the job", "failed: the server restarted"),
+@pytest.mark.parametrize("state,error,said", [("failed", "the server restarted during the run", "failed: the server restarted"),
                                               ("cancelled", "cancelled by the person", "was stopped (cancelled by the person)"),
                                               ("succeeded", None, "filed no recipe")])
 def test_a_design_that_ended_without_a_recipe_holds_and_says_what_happened(tmp_path, state, error, said):
@@ -89,7 +89,7 @@ def test_a_design_that_ended_without_a_recipe_holds_and_says_what_happened(tmp_p
     ctx = _chat(tmp_path, agent="train")
     job = _design(ctx, state=state, error=error)
     why = research_hold(ctx.project, ctx.session_id, "a plan that trains")
-    assert f"(job {job['id']}) {said}" in why and "Start `recipe design` again" in why
+    assert f"(run {job['id']}) {said}" in why and "Start `recipe design` again" in why
     assert "ask the person whether to go without it" in why
 
 
@@ -108,7 +108,7 @@ def test_a_plan_approved_before_its_research_waits_at_its_training_step(tmp_path
     assert research_hold(skip.project, skip.session_id, "x")
     assert _plan_step(ctx, "eval") == "s1"
     for kind in ("train", "command"):
-        with pytest.raises(ToolError, match=f"this {kind} job comes after OpenTrain's research"):
+        with pytest.raises(ToolError, match=f"this {kind} run comes after OpenTrain's research"):
             _plan_step(ctx, kind)
 
 
@@ -635,7 +635,7 @@ def test_a_running_design_is_stated_and_a_model_can_be_picked_meanwhile(tmp_path
     p, sid = ctx.project, ctx.session_id
     job = _design(ctx)
     assert not has_recipe(p, sid)
-    assert recipe_state(ctx) == f"no recipe is filed for this chat yet; `recipe design` is running as job {job['id']}"
+    assert recipe_state(ctx) == f"no recipe is filed for this chat yet; `recipe design` is running as run {job['id']}"
     _pick(ctx)
     assert need_model(ctx).base_model == "Qwen/Qwen3.5-4B"
 
@@ -669,7 +669,7 @@ def test_recipe_design_returns_at_once_and_its_result_wakes_the_chat(live):
         [["one", "two", "three"]], child_delay=1.0)
     job = _until(lambda: next((j for j in jobs.list(s["id"]) if j.get("recipe_design")), None))
     call = _until(lambda: next((t for t in _calls(c, s["id"]) if t["state"] == "completed"), None))
-    assert f"OpenTrain's research started as job {job['id']}" in call["output"]
+    assert f"OpenTrain's research started as run {job['id']}" in call["output"]
     assert "Plans and training are held until it is filed" in call["output"] and "end your turn" in call["output"]
     assert "stays open meanwhile" not in call["output"]
     assert jobs.get(job["id"])["state"] == "running"  # it returned while the recipe agent works
@@ -698,7 +698,7 @@ def test_a_map_runs_beside_the_chat_and_a_second_call_returns_the_running_one(li
     job = _until(lambda: next((j for j in jobs.list(s["id"]) if j.get("field_map")), None))
     done = lambda: [t for t in _calls(c, s["id"], "field_map") if t["state"] == "completed"]  # noqa: E731
     first, second = _until(lambda: done() if len(done()) == 2 else None)
-    assert f"The map started as job {job['id']}" in first["output"] and f"already running for this chat as job {job['id']}" in second["output"]
+    assert f"The map started as run {job['id']}" in first["output"] and f"already running for this chat as run {job['id']}" in second["output"]
     assert _until(lambda: jobs.get(job["id"])["state"] == "succeeded")
     told = _until(lambda: [pt["text"] for m in c.get(f"/api/session/{s['id']}/message") if m["role"] == "synthetic"
                            for pt in m["parts"] if job["id"] in (pt.get("text") or "")])
@@ -759,7 +759,7 @@ def test_a_design_uses_the_map_that_was_still_running(live, monkeypatch, when):
     c, s, sp, p, jobs, runner = _design_chat(
         live, "map" + when[:5], [*calls, design, *[["ok"]] * 4], [["done"]])
     call = _until(lambda: next((t for t in _calls(c, s["id"]) if t["state"] == "completed"), None))
-    assert ("for map job" in call["output"]) == (when in ("running", "stuck"))
+    assert ("for map run" in call["output"]) == (when in ("running", "stuck"))
     assert _until(lambda: briefs)
     assert ("Distil a big model" in briefs[0]) == (when != "stuck")
     for j in jobs.list(s["id"], active=True):

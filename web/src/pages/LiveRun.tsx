@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from "react";
 import { api, events, ExperimentAttempt, Job } from "../api";
 import { dur, money, toastError, useNow } from "../ui";
+import { whyInShort } from "../why";
 import { TrainCharts } from "./trainCharts";
 
 // The job running now, readable in one look: what it is, how far, what each attempt is doing this second,
@@ -123,7 +124,7 @@ export function LiveRun({ job }: { job: Job }) {
           {stale ? "Updates stopped arriving" : busy.length ? busy.map((c) => `${n(c)} ${CELL[c].label}`).join(" · ") : n("queued") ? "waiting for a free slot" : "wrapping up"}
           <span>{stale ? "" : quiet < 5 ? " · updated just now" : ` · last change ${dur(quiet)} ago`}</span>
         </p>}
-        {!running && <p className="lr-pulse">{job.state === "failed" ? job.error?.slice(0, 200) || "Stopped with an error" : job.state === "cancelled" ? "Stopped" : `Finished in ${dur(elapsed)}`}</p>}
+        {!running && <p className="lr-pulse">{job.state === "failed" ? whyInShort(job) : job.state === "cancelled" ? "Stopped" : `Finished in ${dur(elapsed)}`}</p>}
         <Foot job={job} />
       </section>
     );
@@ -150,7 +151,7 @@ export function LiveRun({ job }: { job: Job }) {
         <div className="lr-fig bad"><b>{Object.values(job.counts.dropped).reduce((a, b) => a + b, 0)}</b><span>dropped</span></div>
       </div>}
       <TrainCharts job={job} only="main" />
-      {job.error && <p className="lr-pulse warn">{job.error.slice(0, 240)}</p>}
+      {job.error && <p className="lr-pulse warn">{whyInShort(job)}</p>}
       <Pulse job={job} now={now} connected={connected} />
       <Foot job={job} />
     </section>

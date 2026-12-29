@@ -35,7 +35,7 @@ for answers alike. Rejection sampling and RL are still for single-turn answers.
 
 ## What OpenTrain starts
 
-- **Training:** a local worker process and one serverless training session per job.
+- **Training:** a local worker process and one serverless training session per run.
 - **Answers from a trained snapshot, or from the untrained model:** a local `fireworks_sampler` process that holds one
   serverless session, used by evals. It serves chat completions with tools on 127.0.0.1, behind a token. Coding tasks
   reach it from this machine and from Docker on a Mac, not from a cloud sandbox.
@@ -45,7 +45,7 @@ for answers alike. Rejection sampling and RL are still for single-turn answers.
 ## Getting the weights
 
 - After training, the worker promotes the last snapshot to a model in your Fireworks account, named
-  `opentrain-<job>`. If that fails, the job still succeeds and the export tries again. Do it soon after training:
+  `opentrain-<job>`. If that fails, the run still succeeds and the export tries again. Do it soon after training:
   Fireworks does not keep a closed session's snapshots for ever.
 - `opentrain model export <version> --as adapter` downloads the adapter with Fireworks' own command line,
   [`firectl`](https://docs.fireworks.ai/tools-sdks/firectl/firectl). Run `firectl signin` first: Fireworks gives weights
@@ -64,7 +64,7 @@ for answers alike. Rejection sampling and RL are still for single-turn answers.
   idle minutes.
 - **Sampler:** exits with the process that started it, or after 30 idle minutes, closing its session. `opentrain gpus` lists samplers, and
   `--stop` ends them.
-- **Cancel:** seen between steps; the job records the tokens it spent.
+- **Cancel:** seen between steps; the run records the tokens it spent.
 
 ## Billing
 
@@ -88,5 +88,5 @@ firectl list deployments       # dedicated deployments in your account (none are
 | Small models aren't open to serverless training (qwen3-4b, qwen3-8b) | Refused before launch, with the models that are accepted |
 | Closing the session fails | Logged; the session expires after 10 idle minutes |
 | A sampler is left after the server stops | It exits after 30 idle minutes; `opentrain gpus --stop` ends it sooner |
-| A free run of the same model is already going, or the offer ended | The job fails with Fireworks' reason and the paid price |
+| A free run of the same model is already going, or the offer ended | The run fails with Fireworks' reason and the paid price |
 | Attempts in a cloud sandbox with a Fireworks model | Refused before they start: the sampler answers on this machine only |

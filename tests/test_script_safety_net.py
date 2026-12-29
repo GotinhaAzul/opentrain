@@ -277,7 +277,7 @@ def test_a_failed_script_job_carries_its_report(live):
     r = c.post("/api/outside/call", {"name": "job_command", "input": {"title": "my sft", "command": script,
                                                                           "view": NO_GRAPH}})
     assert not r["is_error"], r["output"]
-    jid = r["output"].split("job ")[1].split(" ")[0]
+    jid = r["output"].split("run ")[1].split(" ")[0]
     job = json.loads(c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})["output"])
     assert job["state"] == "failed"
     assert "reached step 3" not in job["error"] and "3 of 10 planned" in job["error"]
@@ -325,7 +325,7 @@ def test_proving_says_which_asked_tasks_were_not_taken(live, monkeypatch):
         "task_ids": ["a", "b", "c", "zz"], "limit": 2, "where": "local"}})
     assert not r["is_error"], r["output"]
     assert "Taking 2 of 4 tasks: 1 not training tasks here: zz; 1 past limit=2." in r["output"]
-    jid = r["output"].split("job ")[1].split(" ")[0]
+    jid = r["output"].split("run ")[1].split(" ")[0]
     c.post("/api/outside/call", {"name": "job_stop", "input": {"job_id": jid, "keep": False}})
 
 

@@ -56,7 +56,7 @@ def test_train_checks_pick_rows_and_show_answers_and_grade_by_hand(live):
     ScriptedProvider.register("chk-m", [])
     r, _ = _call(c, "dataset_eval", name="chk", model="scripted/chk-m", split="train", ids=ids[5:8])
     assert not r["is_error"], r["output"]
-    jid = r["output"].split("job ")[1].split(" ")[0]
+    jid = r["output"].split("run ")[1].split(" ")[0]
     job = c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})
     eid = json.loads(job["output"])["result"]["eval"]
     _, ev = _call(c, "evals", eval_id=eid)

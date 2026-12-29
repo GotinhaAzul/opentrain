@@ -10,7 +10,7 @@ from typing import Any
 
 from aiohttp import web
 
-from opentrain.server.app import ApiError, approver_only, body_of, ok, project_of
+from opentrain.server.app import ApiError, approver_only, body_of, chat_of, elsewhere, ok, project_of
 
 routes = web.RouteTableDef()
 
@@ -295,16 +295,6 @@ async def proposals(request: web.Request):
     return ok(project_of(request).services["proposals"].pending(request.query.get("session")))
 
 
-def _chat_of(p: Any, sid: Any) -> Any:
-    """The chat a session's work shows in: itself, or the chat that started this subagent."""
-    from opentrain.kernel.plan import root_session
-
-    try:
-        return root_session(p, sid) if sid else sid
-    except KeyError:
-        return sid
-
-
 @routes.get("/api/job")
 async def jobs(request: web.Request):
     from opentrain.kernel.jobs import with_release
@@ -314,7 +304,7 @@ async def jobs(request: web.Request):
     svc = p.services["jobs"]
     found = svc.list(request.query.get("session"), active=request.query.get("active") == "1")
     found = [with_release(p, j) for j in found]  # the backend's own record: a release lands after the job ends
-    chat = {sid: _chat_of(p, sid) for sid in {j.get("session_id") for j in found}}
+    chat = {sid: chat_of(p, sid) for sid in {j.get("session_id") for j in found}}
     return ok([{**j, **job_evidence(j), "active_at": svc.active_at(j),
                 "chat_id": chat[j.get("session_id")]} for j in found])
 
@@ -334,7 +324,8 @@ async def job(request: web.Request):
     p = project_of(request)
     svc = p.services["jobs"]
     j = with_release(p, svc.get(request.match_info["jid"]))
-    return ok({**j, **job_evidence(j), "active_at": svc.active_at(j)})
+    return elsewhere(p, request, j.get("session_id")) or ok(
+        {**j, **job_evidence(j), "active_at": svc.active_at(j), "chat_id": chat_of(p, j.get("session_id"))})
 
 
 @routes.get("/api/job/{jid}/graphs")

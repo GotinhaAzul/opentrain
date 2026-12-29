@@ -3,43 +3,29 @@ import { api, apiAt, ApiError } from "../api";
 import { mostPressing, type SideChat, standing, STANDING_TEXT, standingWord } from "../chatStanding";
 import { go, openProject, placeHref, type Route, stillHere } from "../place";
 import type { SidebarData, SideProject } from "../sidebarData";
+import { offerMenuSlot, useMenuSlot } from "../menuSlot";
 import { ago, toastError } from "../ui";
 import { ProjectMark, StandingMark } from "./Mark";
 import { displayTitle } from "./names";
 
-// The sidebar: what you can start (a chat, a search), the project's pages, and every project with its chats and where
+// The sidebar: what you can start (a chat, a search), and every project with its chats and where
 // each one stands. It stays exactly as it is wherever you go: opening a chat, in any project, moves only the
 // highlight. The order is yours (drag a project, or its menu), and so is what is folded or hidden.
 
-const PAGES = [
+/** The project's own pages: found by Search. The work itself is in its chat. */
+export const PAGES = [
   { page: "", label: "Models", icon: "M9 2 17 6 9 10 1 6Z M1 10l8 4 8-4 M1 14l8 4 8-4" },
   { page: "traces", label: "Datasets", icon: "M3 5a6 2.5 0 1 0 12 0 6 2.5 0 1 0-12 0v9c0 3.4 12 3.4 12 0V5 M3 9.5c0 3.4 12 3.4 12 0" },
-  { page: "experiments", label: "Experiments", icon: "M6 2h6 M7 2v5l-5 8q-.6 1.5 1 1.5h12q1.6 0 1-1.5l-5-8V2 M5 11h8" },
   { page: "tasks", label: "Tasks", icon: "M2 5l1.5 1.5L6 3 M9 5h7 M2 13l1.5 1.5L6 11 M9 13h7" },
   { page: "recipes", label: "Recipes", icon: "M4 2h10v14H4z M2 5h4 M2 9h4 M2 13h4 M9 6h2" },
-  { page: "jobs", label: "Jobs", icon: "M1 10h3.5l2.5-7 4 13 2.5-6H17" },
-  { page: "a", label: "Artifacts", icon: "M4 1.5h7l3.5 3.5v11.5H4z M11 1.5V5h3.5 M6.5 9h5 M6.5 12.5h5" },
+  { page: "experiments", label: "Compare settings", icon: "M6 2h6 M7 2v5l-5 8q-.6 1.5 1 1.5h12q1.6 0 1-1.5l-5-8V2 M5 11h8" },
 ];
-export { PAGES };
-
-const LIBRARY = "library";
 
 export function PageIcon({ d }: { d: string }) {
   return (
     <svg className="side-icon" aria-hidden="true" viewBox="0 0 18 19" width="16" height="17" fill="none"
       stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"><path d={d} /></svg>
   );
-}
-
-const Caret = ({ open }: { open: boolean }) => (
-  <svg className={`side-caret ${open ? "open" : ""}`} viewBox="0 0 10 10" aria-hidden="true">
-    <path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
-);
-
-/** The page the sidebar marks as open: a model's own page is under Models, a chat is under its project. */
-function pageOf(route: Route): string | null {
-  if (route.page === "m" || !route.page) return "";
-  return route.page === "c" ? null : route.page;
 }
 
 /** Put the cursor in the chat box as soon as the page has one. */
@@ -58,11 +44,17 @@ export function visit(side: SidebarData, root: string, hash: string) {
   else openProject(root, hash);
 }
 
-export default function Sidebar({ side, route, onPick, onSearch }: {
-  side: SidebarData; route: Route; onPick: () => void; onSearch: () => void;
+export default function Sidebar({ shown, side, route, onPick, onSearch }: {
+  shown: boolean; side: SidebarData; route: Route; onPick: () => void; onSearch: () => void;
 }) {
-  const { projects = [], here, folded, fold } = side;
-  const page = pageOf(route);
+  const { projects = [], here } = side;
+  const page = route.page;
+  const { filled } = useMenuSlot();
+  const focused = page === "c" && shown && filled;  // in a chat the sidebar is that chat's
+  const [chats, setChats] = useState(false);
+  useEffect(() => { setChats(false); }, [side.open]);
+  const open = here?.recent.find((c) => c.id === side.open);
+  const others = projects.flatMap((p) => p.recent).filter((c) => c.id !== side.open && standing(c, side.seen) === "need").length;
   const [adding, setAdding] = useState(false);
   const [pickNote, setPickNote] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -131,7 +123,6 @@ export default function Sidebar({ side, route, onPick, onSearch }: {
     );
   };
 
-  const pages = folded[LIBRARY] ? PAGES.filter((p) => p.page === page) : PAGES;  // folded, it still says where you are
   return (
     <aside className="side" aria-label="Chats">
       <div className="side-top">
@@ -144,16 +135,13 @@ export default function Sidebar({ side, route, onPick, onSearch }: {
           <kbd>{mac ? "⌘K" : "Ctrl K"}</kbd></button>
       </div>
 
-      <nav aria-label="Library">
-        <button className="side-k" aria-expanded={!folded[LIBRARY]} onClick={() => fold(LIBRARY)}>
-          Library<Caret open={!folded[LIBRARY]} /></button>
-        {pages.map(({ page: to, label, icon }) => (
-          <a key={label} className="side-row" aria-current={page === to ? "page" : undefined} href={"#/" + to} onClick={onPick}>
-            <PageIcon d={icon} />{label}
-          </a>
-        ))}
-      </nav>
-
+      {focused && <>
+        <button className="side-switch" aria-expanded={chats} onClick={() => setChats(!chats)} title="Switch chat">
+          <span>{open ? displayTitle(open.title, "This chat") : "This chat"}</span>{others > 0 && !chats && <i title="Another chat needs you" />}
+          <svg viewBox="0 0 10 14" width="9" height="13" aria-hidden="true"><path d="M2 5 5 2l3 3 M2 9l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg></button>
+        <div className="side-menu" hidden={chats} ref={offerMenuSlot} />
+      </>}
+      {(!focused || chats) && <>
       <div className="side-k">Projects
         <button className="side-act" title="Add a project" aria-label="Add a project" onClick={() => void pick()}>+</button></div>
       {adding && <AddFolder note={pickNote} onClose={() => { setAdding(false); setPickNote(null); }} />}
@@ -163,6 +151,7 @@ export default function Sidebar({ side, route, onPick, onSearch }: {
           {showHidden ? "Hide these again" : `Show ${hidden.length} hidden project${hidden.length > 1 ? "s" : ""}`}</button>
       )}
       {showHidden && <div className="side-hidden">{hidden.map((p) => group(p, hidden))}</div>}
+      </>}
 
       <div className="side-foot">
         <a className="side-row" aria-current={page === "settings" ? "page" : undefined} href="#/settings" onClick={onPick}>

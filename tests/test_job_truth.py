@@ -52,13 +52,13 @@ def _wait(env, jid, timeout=30.0):
         if j["state"] in DONE and any(_end_message(t, jid) for t in env.told):
             return j
         time.sleep(0.05)
-    raise AssertionError(f"job {jid} did not end: {env.jobs.get(jid)}")
+    raise AssertionError(f"run {jid} did not end: {env.jobs.get(jid)}")
 
 
 def _end_message(text, jid):
     """The message that says how job ``jid`` ended: not a warning while it ran, nor that its command finished and
     left an app up."""
-    return f"Job {jid}" in text and "still running" not in text and "): its command finished" not in text
+    return f"Run {jid}" in text and "still running" not in text and "): its command finished" not in text
 
 
 def _ended(env, jid):

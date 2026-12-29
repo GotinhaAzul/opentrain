@@ -74,7 +74,7 @@ def unsloth_here(spec: TrainSpec | None = None, dev: str | None = None) -> tuple
     from opentrain.recipes.frameworks import named
 
     if spec is not None and named(spec) and named(spec) != "unsloth":
-        return False, f"the job names {named(spec)}"
+        return False, f"the run names {named(spec)}"
     kind = gpu_kind(dev)
     if kind == "apple":
         import shutil

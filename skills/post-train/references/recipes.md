@@ -8,7 +8,7 @@ sweep it". Sources are listed at the end and cited inline as [n].
 
 | What | Default | Where |
 | --- | --- | --- |
-| Coding training job (`run train`) | SFT, LoRA rank 32, 2 epochs, lr 1e-4, batch 8, max 16,384 tokens per example | `TrainSpec` in src/opentrain/kernel/plugs.py |
+| Coding training run (`run train`) | SFT, LoRA rank 32, 2 epochs, lr 1e-4, batch 8, max 16,384 tokens per example | `TrainSpec` in src/opentrain/kernel/plugs.py |
 | Dataset recipes (`recipe defaults`) | one plain value per method, the same for every model and dataset size (SFT: rank 32, 2 epochs, lr 1e-4, batch 8); the result lists every setting it defaulted | `DEFAULTS` in src/opentrain/recipes/defaults.py |
 | Training-set filters (`run build`) | dedup, decontaminate, drop_tool_loops, max_turns:80, in_repo, edits_only, ended_well | src/opentrain/recipes/data/recipe.py |
 | GPU (Modal, RunPod) | none by size and no guessed speed table: every GPU that holds the run, priced. Nothing measured: by published peak compute, highest first, each with a range from no speed-up to the peak ratio (held at the safe end). Two or more measured: those first by measured $ x minutes, with the trade-off between them; a measured GPU both slower and dearer than another measured one after those. With no `gpu` the run starts on the first and says why; a measured run shows its utilization (share of the GPU's peak used) | `quote` in src/opentrain/recipes/backends/modal_backend.py |
@@ -135,7 +135,7 @@ goal, so you choose them each round and say why.
    Tasks it now always passes drop out; tasks that turned mixed come in. Every few rounds score it on sealed
    tasks (`eval version`) beside base.
 4. **Another round or not** is your call from what each round reports: the mixed tasks' pass rate, the
-   sealed score when you scored it, how many tasks are still mixed, and the round's cost (a sampling job plus
+   sealed score when you scored it, how many tasks are still mixed, and the round's cost (a sampling run plus
    a short GPU update; say so in the plan step). The person saying stop ends it.
 
 Guards that hold whatever you choose: attempts come from training tasks only; an update learns only from the

@@ -6,6 +6,7 @@ import "./revamp.css";
 import "./sidebar.css";
 import "./surfaces.css";
 import "./conversation.css";
+import "./platform.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

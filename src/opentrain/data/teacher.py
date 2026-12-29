@@ -294,7 +294,7 @@ def estimate(teacher: Teacher, attempts: int, concurrent: int = 8, *, seconds: f
         how = "your own Claude Code on this machine" if teacher.kind == "claude-local" else "Claude Code"
         return {"usd": 0.0, "per_attempt_usd": 0.0, "attempts": attempts,
                 "basis": f"{attempts} attempts through {how}, {CLAUDE_CODE_CONCURRENT} at a time: uses your "
-                         "Claude plan's usage limits, no API charge. If the plan's limit is reached the job stops and "
+                         "Claude plan's usage limits, no API charge. If the plan's limit is reached the run stops and "
                          "says how many were done"}
     if teacher.kind == "anthropic":
         from opentrain.kernel.engines import model_info

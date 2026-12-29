@@ -182,7 +182,7 @@ async def propose_tool(ctx: ToolContext, title: str, why: str = "", cost_usd: fl
     from opentrain.kernel.plan import KINDS
 
     if kind is not None and kind not in KINDS:
-        raise ToolError(f"kind is the plan kind of the job this step runs: one of {', '.join(KINDS)}")
+        raise ToolError(f"kind is the plan kind of the work this step does: one of {', '.join(KINDS)}")
     reply, message = await ps.propose(ctx, {"title": title, "why": why, "cost_usd": cost_usd, "minutes": minutes,
                                             "needs": needs or [], "stage": stage, "dataset": dataset, "kind": kind})
     if reply == "approve":

@@ -77,14 +77,14 @@ class Ledger:
         """Estimates of work still running, not yet settled."""
         return round(sum(s["amount"] for s in self._states(run_id, kind).values() if s["open"]), 6)
 
-    def totals(self, run_id: str | None = None) -> dict[str, dict[str, float]]:
+    def totals(self, run_id: str | None = None, states: dict[str, dict] | None = None) -> dict[str, dict[str, float]]:
         """Per kind (GPU, API): ``committed`` (settled plus open), ``reserved`` (open, at its estimate), and finished
         work by how its figure is known (``cost``): ``billed`` (the provider's bill), ``measured`` (OpenTrain's meter
         of its containers, or the cost the work reported itself), ``accrued`` (its run time at its rate, not yet
-        billed) and ``quote`` (a quote with no rate to measure it by), in one read."""
+        billed) and ``quote`` (a quote with no rate to measure it by), in one read (or of ``states``, read already)."""
         zero = {"committed": 0.0, "reserved": 0.0, "billed": 0.0, "measured": 0.0, "accrued": 0.0, "quote": 0.0}
         out = {k: dict(zero) for k in (GPU, API)}
-        for st in self._states(run_id).values():
+        for st in (self._states(run_id) if states is None else states).values():
             t = out.setdefault(st["kind"], dict(zero))
             t["committed"] += st["amount"]
             if st["open"]:
@@ -103,17 +103,18 @@ class Ledger:
             if e["op"] == "reserve":
                 if kind is not None and e.get("kind", GPU) != kind:
                     continue
-                if run_id is not None and e.get("run_id") != run_id:
-                    continue
-                state[e["id"]] = {"amount": e["usd"], "open": True, "job": e.get("job"), "kind": e.get("kind", GPU)}
+                state[e["id"]] = {"amount": e["usd"], "open": True, "job": e.get("job"), "kind": e.get("kind", GPU),
+                                  "run": e.get("run_id"), "key": e.get("key")}
             elif e["id"] in state:
-                if e["op"] == "settle":  # settled again later: a correction from the provider's bill
+                if e["op"] == "run":  # booked under no chat at first (``correct``)
+                    state[e["id"]]["run"] = e["run_id"]
+                elif e["op"] == "settle":  # settled again later: a correction from the provider's bill
                     state[e["id"]] = {**state[e["id"]], "amount": e["usd"], "open": False, "how": _how(e)}
                 elif e["op"] == "billed":  # the provider's bill for it is in (as a correction)
                     state[e["id"]] = {**state[e["id"]], "how": BILLED}
                 elif e["op"] == "release" and state[e["id"]]["open"]:  # spent money is never given back
                     state[e["id"]] = {**state[e["id"]], "amount": 0.0, "open": False}
-        return state
+        return state if run_id is None else {i: s for i, s in state.items() if s["run"] == run_id}
 
     @contextlib.contextmanager
     def _locked(self):
@@ -197,18 +198,21 @@ class Ledger:
     def correct(self, key: str, usd: float, what: str, run_id: str | None = None, kind: str = GPU,
                 how: str | None = None) -> None:
         """Set the one correction under ``key`` to ``usd`` in all: it stands for the total, not an addition,
-        so asking again with the same amount changes nothing and a new amount replaces the old one."""
+        so asking again with the same amount changes nothing and a new amount replaces the old one. One booked under no
+        chat moves to ``run_id`` when that is known."""
         with self._locked():
             held = next((e for e in self._entries() if e.get("key") == key and e["op"] == "reserve"), None)
             if held is None:
                 if not usd:
                     return
-                held = {"id": uuid.uuid4().hex[:12]}
+                held = {"id": uuid.uuid4().hex[:12], "run_id": run_id}
                 self._append({"op": "reserve", "id": held["id"], "usd": 0.0, "what": what, "run_id": run_id,
                               **({"kind": kind} if kind != GPU else {}),
                               "key": key, "at": datetime.now(UTC).isoformat()})
             last = next((e for e in reversed(self._entries()) if e["op"] == "settle" and e["id"] == held["id"]), None)
-            if last is None or last["usd"] != round(float(usd), 6):
+            if run_id and not held.get("run_id") and not any(e["op"] == "run" and e["id"] == held["id"] for e in self._entries()):
+                self._append({"op": "run", "id": held["id"], "usd": 0, "run_id": run_id, "at": datetime.now(UTC).isoformat()})
+            if last is None or last["usd"] != round(float(usd), 6) or (how and _how(last) != how):
                 self._settle(held["id"], round(float(usd), 6), how)
 
     def settle_job(self, job_id: str) -> float:
@@ -237,6 +241,25 @@ def chat_run_id(project: Any, session_id: str | None) -> str | None:
     except KeyError:
         return None
     return (s.get("metadata") or {}).get("run_id")
+
+
+def open_chat_run(project: Any, session_id: str | None, trigger: str = "bill", policy: dict[str, Any] | None = None) -> str | None:
+    """The run a chat spends under, opened when it has none yet: by its first paid step, or by a bill for work nobody
+    priced. One step for everyone who asks, so two that ask at once get the same run."""
+    from opentrain.kernel.record import RunRecord
+    from opentrain.kernel.store import lock_for
+
+    s = project.store.get("session", session_id) if session_id else None
+    if s and s.get("parent_id"):
+        s = project.store.get("session", s["parent_id"]) or s
+    if not s:
+        return None
+    with lock_for(f"chat-run:{s['id']}"):
+        s = project.store.get("session", s["id"]) or s
+        if not (run_id := (s.get("metadata") or {}).get("run_id")):
+            run_id = RunRecord(project.state).open(trigger, policy or {}).run_id
+            project.store.update("session", s["id"], {"metadata": {"run_id": run_id}})
+        return run_id
 
 
 class LimitReached(ToolError):
@@ -340,7 +363,10 @@ def summary(state: Path, run_id: str | None) -> dict[str, float]:
     """What a chat (``run_id``) or, with None, the whole project has spent: GPU and API dollars and ``total``
     (settled plus running work at its estimate), ``running`` (the estimates of work not yet settled;
     ``running_api``: of it, API), and finished work as ``billed``, ``measured``, ``accrued`` and ``quote`` (``Ledger.totals``)."""
-    t = Ledger(state).totals(run_id)
+    return _figures(Ledger(state).totals(run_id))
+
+
+def _figures(t: dict[str, dict[str, float]]) -> dict[str, float]:
     gpu, api = t[GPU]["committed"], t[API]["committed"]
     return {"gpu_usd": round(gpu, 4), "api_usd": round(api, 4), "total_usd": round(gpu + api, 4),
             "running_usd": round(t[GPU]["reserved"] + t[API]["reserved"], 4),
@@ -349,12 +375,38 @@ def summary(state: Path, run_id: str | None) -> dict[str, float]:
 
 
 def chat_summary(project: Any, session_id: str | None) -> dict[str, float]:
-    """``summary`` for one chat; zeros before its first paid step."""
-    run_id = chat_run_id(project, session_id)
-    if run_id is None:
-        return {k: 0.0 for k in ("gpu_usd", "api_usd", "total_usd", "running_usd", "running_api_usd",
-                                 *(f"{h}_usd" for h in HOW))}
-    return summary(project.state, run_id)
+    """``summary`` for one chat, with what its jobs cost that its entries do not hold; zeros before anything cost. A script
+    started with no price holds no reservation, so its cost is on the job alone until it is booked. And the whole is never
+    less than its jobs' own costs: an eval's entries can be settled below what the provider billed for it."""
+    zero = {k: 0.0 for k in ("gpu_usd", "api_usd", "total_usd", "running_usd", "running_api_usd", *(f"{h}_usd" for h in HOW))}
+    if not session_id:
+        return zero
+    from opentrain.kernel.training_runs import _chat_jobs, _roots, own_cost
+
+    ledger, run_id, roots = Ledger(project.state), chat_run_id(project, session_id), _roots(project)
+    states = ledger._states(run_id) if run_id else {}  # one read: a bill that lands meanwhile is in all of it or in none
+    out = _figures(ledger.totals(states=states)) if run_id else zero
+    held: dict[str, float] = {}
+    for st in states.values():
+        if who := st.get("job") or str(st.get("key") or "").removeprefix("bill:"):
+            held[who] = held.get(who, 0.0) + st["amount"]
+
+    def add(usd: float, said: str) -> None:
+        for k in ("gpu_usd", "total_usd", said):
+            out[k] = round(out[k] + usd, 4)
+
+    jobs = _chat_jobs(project, roots.get(session_id, session_id), roots)
+    for j in jobs:
+        if j.get("kind") == "command" and not j.get("reservation"):
+            usd = float(j.get("cost_usd") or 0) - held.get(j["id"], 0.0)
+            if usd > 0:
+                said = "running" if j.get("state") == "running" else _SAID.get(j.get("cost_source"), "accrued")
+                add(usd, f"{'billed' if j.get('cost_source') in ('modal', 'runpod') else said}_usd")
+    own = [(own_cost(j, jobs), j.get("cost_source") in ("modal", "runpod") or bool(j.get("own_usd"))) for j in jobs]
+    # a GPU provider's bill is held to the GPU entries alone, so what an API cost never hides what is missing
+    if (short := max(sum(c for c, _ in own) - out["total_usd"], sum(c for c, gpu in own if gpu) - out["gpu_usd"])) > 0.00005:
+        add(short, "billed_usd")
+    return out
 
 
 def spend_text(project: Any, session_id: str | None = None) -> str:

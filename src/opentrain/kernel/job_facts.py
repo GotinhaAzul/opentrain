@@ -149,7 +149,7 @@ def wake_text(events: list[dict[str, Any]]) -> str:
     """The news a wake-up carries: the new metric lines, oldest first (the last ten when there are more)."""
     shown = events[-10:]
     more = f" ({len(events) - len(shown)} earlier ones are in job_status metric_events)" if len(events) > len(shown) else ""
-    return ("New metric lines from this running job (wake_on_metrics)" + more + ":\n"
+    return ("New metric lines from this run, which is still going (wake_on_metrics)" + more + ":\n"
             + "\n".join(f"#{ev.get('n')}: {event_text(ev)}" for ev in shown))
 
 
@@ -291,7 +291,7 @@ def saved_line(j: dict[str, Any], state: Path | None = None, now: float | None =
         except (OSError, ValueError, TypeError):
             return out
         out += (f" In its working folder the last file changed since it began is {here['newest']}, "
-                f"{_clock(here['newest_at'], now)} (edits and other jobs change files there too)." if here.get("newest")
+                f"{_clock(here['newest_at'], now)} (edits and other runs change files there too)." if here.get("newest")
                 else " The files looked at in its working folder have not changed since it began"
                      + (f" (the first {FILES_MAX} only)" if here.get("cut") else "")
                      + "; hidden folders and environments were not looked in.")

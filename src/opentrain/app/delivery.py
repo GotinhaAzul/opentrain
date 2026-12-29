@@ -104,7 +104,7 @@ def trained_on(state: Path, v: Any) -> str | None:
         f" built from dataset {m['dataset']}" if m.get("dataset") else "")
     if len(srcs) > 1 or (srcs and m.get("dataset") not in srcs):
         built += " (" + ", ".join(f"{k}: {n}" for k, n in srcs.items()) + ")"
-    return f"{built}; frozen with its job at {data}"
+    return f"{built}; frozen with its run at {data}"
 
 
 def facts(state: Path) -> dict[str, Any]:
@@ -171,8 +171,8 @@ def render(f: dict[str, Any]) -> str:
                                               + " (above)" if v["scores"] else "none yet"))
         lines += ["- Try it:", "", "```sh", *v["try"], "```", ""]
     if f.get("candidates"):
-        lines += ["## Model folders jobs wrote, not versions", "",
-                  "Folders of weights that an OpenTrain job wrote, however it ended (from the job's record of the files it "
+        lines += ["## Model folders runs wrote, not versions", "",
+                  "Folders of weights that an OpenTrain run wrote, however it ended (from the run's record of the files it "
                   "created or changed). They are not registry versions: not gated and not served. A score is listed "
                   "only from an eval that named the folder as its model.", ""]
         for c in f["candidates"]:
@@ -184,8 +184,8 @@ def render(f: dict[str, Any]) -> str:
                                  f"{u.get('split')}: mean score {_num(u.get('mean_score'))} over {u.get('graded')} rows")
                 else:
                     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(u["ended"])) if u.get("ended") else "?"
-                    lines.append(f"- Written by job {u.get('job')} ({u.get('title')}), ended {when}"
-                                 + (f"; the job did not finish cleanly ({u['job_state'].replace('_', ' ')}): the folder may be incomplete"
+                    lines.append(f"- Written by run {u.get('job')} ({u.get('title')}), ended {when}"
+                                 + (f"; the run did not finish cleanly ({u['job_state'].replace('_', ' ')}): the folder may be incomplete"
                                     if u.get("job_state") not in (None, "succeeded") else
                                     f"; its log ends in an error: {u['log_ends_in']}" if u.get("log_ends_in") else ""))
             lines.append("")
@@ -241,5 +241,5 @@ def line(state: Path) -> str:
     return (f"OpenTrain's deliverable (written from the record): {out / 'README.md'}, "
             + (f"live version {live}" if live else "no version promoted by the gate")
             + f", {len(f.get('versions') or [])} version(s) listed with location, try commands and recorded scores"
-            + (f", and {len(f['candidates'])} model folder(s) finished jobs wrote that are not versions"
+            + (f", and {len(f['candidates'])} model folder(s) finished runs wrote that are not versions"
                if f.get("candidates") else "") + ".")

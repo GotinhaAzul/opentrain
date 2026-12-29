@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, Board, events, Job, ModelRow, Permission, Plan, Proposal, Question, ServerEvent, Session, Status } from "./api";
-import { currentDirectory, go, Route, usePlace } from "./place";
+import { currentDirectory, go, Route, usePlace, chatHref, inChat } from "./place";
 import { useResource } from "./useResource";
 import Search from "./pages/Search";
 import Sidebar from "./pages/Sidebar";
@@ -60,6 +60,8 @@ type AppState = {
   /** Chats that wait on the person: a question, a permission request, a proposed step, a plan to approve or a
    *  page decision. */
   needsYou: Set<string>;
+  /** What the open chat has spent, the one number every part of the screen shows. */
+  spent: number;
   sid: string | null;
   setSid: (s: string | null) => void;
   setDataset: (d: string) => void;
@@ -139,7 +141,7 @@ export default function App() {
         </div>
       )}
       <div className={`workspace ${menu ? "menu-open" : ""} ${sideOpen ? "" : "side-closed"}`}>
-        <Boundary resetKey="side"><Sidebar side={side} route={route} onPick={() => setMenu(false)} onSearch={() => setSearching(true)} /></Boundary>
+        <Boundary resetKey="side"><Sidebar shown={sideOpen && !narrow} side={side} route={route} onPick={() => setMenu(false)} onSearch={() => setSearching(true)} /></Boundary>
         <Workspace key={visit} route={route} top={top} name={side.here?.name} sideShown={narrow ? menu : sideOpen}
           toggleSide={toggleSide} onAuthError={() => setAuthError(true)} />
       </div>
@@ -166,7 +168,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   refused.current = onAuthError;
 
   // the open chat is the one in the link
-  const sid = route.page === "c" && route.arg ? route.arg : null;
+  const chat = inChat(route), sid = chat?.sid ?? null;
   const query = new URLSearchParams();
   if (dataset) query.set("dataset", dataset);
   if (sid) query.set("session_id", sid);
@@ -311,6 +313,8 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   }, []);
 
   const open = useMemo(() => openDecisions(artifacts), [artifacts]);
+  const chatSpend = useMemo(() => (sid ? spendOf(sid, jobs, sessions, board?.spend?.total_usd) : null), [sid, jobs, sessions, board]);
+  const spent = chatSpend?.usd ?? board?.spend?.total_usd ?? 0;
   // Everything that waits on the person, in one place: a chat asking something, a page with a decision.
   const needsYou = useMemo(() => new Set([
     ...Object.entries(busy).filter(([, s]) => s === "waiting").map(([id]) => id),
@@ -322,8 +326,8 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
     ...open.map((a) => a.session_id || ""),
   ]), [busy, asks, open, plans, sessions]);
   const state = useMemo(
-    () => ({ status, board, sessions, busy, models, defaultModel, jobs, artifacts, open, asks, reloadAsks, plans, savedPlan, needsYou, sid, setSid, setDataset, reloadStatus, reloadBoard, reloadSessions, reloadModels, reloadArtifacts, savedArtifact }),
-    [status, board, sessions, busy, models, defaultModel, jobs, artifacts, open, asks, reloadAsks, plans, savedPlan, needsYou, sid, setSid, setDataset, reloadStatus, reloadBoard, reloadSessions, reloadModels, reloadArtifacts, savedArtifact],
+    () => ({ status, board, sessions, busy, models, defaultModel, jobs, artifacts, open, asks, reloadAsks, plans, savedPlan, needsYou, spent, sid, setSid, setDataset, reloadStatus, reloadBoard, reloadSessions, reloadModels, reloadArtifacts, savedArtifact }),
+    [status, board, sessions, busy, models, defaultModel, jobs, artifacts, open, asks, reloadAsks, plans, savedPlan, needsYou, spent, sid, setSid, setDataset, reloadStatus, reloadBoard, reloadSessions, reloadModels, reloadArtifacts, savedArtifact],
   );
 
   // the terms, asked once per machine (agree, or carry on without agreeing)
@@ -333,7 +337,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   // Usage counts. Everything goes to this machine's own server, which keeps only names it knows (a page, a stage,
   // a button's own label) and turns a chat's id into a stand-in before anything leaves.
   useEffect(() => {
-    const arg = route.page === "s" || route.page === "c" ? route.arg : route.arg ? "1" : undefined;
+    const arg = sid ? sid : route.page === "s" ? route.arg : route.arg ? "1" : undefined;
     api.post("/api/telemetry", { page: route.page, arg }).catch(() => {});
     const onClick = (e: MouseEvent) => {
       const el = (e.target as Element | null)?.closest?.("button, a, [role=button], [role=tab], input, select, summary, label");
@@ -344,20 +348,19 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
-  }, [route.page, route.arg]);
+  }, [route.page, route.arg, sid]);
   // the tab says which chat it is on
   const chatTitle = sid ? sessions.find((s) => s.id === sid)?.title : null;
   useEffect(() => { document.title = chatTitle || "OpenTrain"; }, [chatTitle]);
 
   const running = jobs.filter((j) => j.state === "running");
-  const chatSpend = sid ? spendOf(sid, jobs, sessions, board?.spend?.total_usd) : null;
   const mac = /Mac|iP(hone|ad)/.test(navigator.platform || navigator.userAgent);
   const needs = [...needsYou];
   const needsHref = needs[0] ? `#/c/${encodeURIComponent(needs[0])}` : open[0] ? `#/a/${encodeURIComponent(open[0].id)}` : "#/";
 
   // What fills the main area. Nothing picked: home.
   let main: React.ReactNode;
-  if (sid) main = <ChatView key={sid} sid={sid} />;
+  if (sid) main = <ChatView key={sid} sid={sid} page={chat!.page} arg={chat!.arg} />;
   else if (route.page === "s") main = <BoardPage stage={route.arg || undefined} />;
   else if (route.page === "a") main = <Artifacts id={route.arg} />;
   else if (route.page === "grid") main = <GridPage dataset={route.arg || board?.dataset || ""} />;
@@ -372,7 +375,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
           <a href="#/traces" aria-current={route.arg !== "sessions" ? "page" : undefined}>Datasets</a>
           <a href="#/traces/sessions" aria-current={route.arg === "sessions" ? "page" : undefined}>Coding traces</a>
         </nav>
-        {route.arg === "sessions" ? <TraceExamples explorer /> : <Splits project={status?.project?.name} />}
+        {route.arg === "sessions" ? <TraceExamples /> : <Splits project={status?.project?.name} />}
       </div></div>
     );
   }
@@ -400,20 +403,15 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
           <ProjectName root={board?.project.directory || status?.project?.directory} folder={status?.project?.folder} fallback={status?.project?.name || name} />
           {board?.dataset && <span className="ds" title="the dataset in focus">{board.dataset}</span>}
           <span className="grow" />
-          {running.length > 0 && <a className="busy-t" href="#/jobs"><span className="dot busy" /> {running.length} running</a>}
+          {running.length > 0 && <a className="busy-t" href={sid ? chatHref(sid) : "#/jobs"}><span className="dot busy" /> {running.length} running</a>}
           {needs.length > 0 && <a className="needs-t" href={needsHref} title={[
             ...Object.values(plans).filter((p) => p && !p.approved && needsYou.has(p.session_id)).map((p) => `a plan to approve (${sessions.find((x) => x.id === p!.session_id)?.title || "a chat"})`),
             ...open.map((a) => a.decision?.question || a.title),
           ].join(" · ")}>{needs.length > 1 ? `${needs.length} pending chats` : "1 pending chat"}</a>}
-          {chatSpend && (
-            <a className="chat-spend" href={`#/c/${encodeURIComponent(sid!)}`} title={chatSpend.title}>
-              {money(chatSpend.usd)} <span className="faint">spent in this chat{chatSpend.running ? `, ${chatSpend.running} running` : ""}</span>
-            </a>
-          )}
           <span className={`conn ${connected ? "" : "off"}`} title={connected ? "connected" : "reconnecting…"}><i /></span>
         </header>
       </>, top)}
-      <main className={`main ${sid ? "is-chat" : ""}`}><Boundary resetKey={`${route.page}/${route.arg || ""}`}>{main}</Boundary></main>
+      <main className={`main ${sid ? "is-chat" : ""}`}><Boundary resetKey={sid ?? `${route.page}/${route.arg || ""}`}>{main}</Boundary></main>
       <DropZone />
       {terms && route.page !== "terms" && <TermsPrompt status={terms} onAnswer={reloadTerms} />}
     </Ctx.Provider>
@@ -496,12 +494,12 @@ function spendOf(sid: string, jobs: Job[], sessions: Session[], ledger?: number)
   const mine = new Set([sid, ...sessions.filter((s) => s.parent_id === sid).map((s) => s.id)]);
   const js = jobs.filter((j) => j.session_id && mine.has(j.session_id) && (j.cost_usd || j.state === "running"));
   if (!js.length) return null;
-  const usd = ledger ?? js.reduce((a, j) => a + (j.cost_usd || 0), 0);  // the ledger: GPU and API, settled
+  const usd = ledger ?? js.filter((j) => j.kind !== "ladder").reduce((a, j) => a + (j.cost_usd || 0), 0);  // the server's one total: GPU and API, and bills for work nobody priced
   const running = js.filter((j) => j.state === "running").length;
   const estimated = js.filter((j) => (j.cost_usd || 0) > 0 && (!j.cost_source || j.cost_source === "estimate"));
   return {
     usd, running,
-    title: `${js.length} job${js.length > 1 ? "s" : ""}: ${js.map((j) => `${j.title} ${money(j.cost_usd)}`).join(", ")}` +
+    title: `${js.length} run${js.length > 1 ? "s" : ""}: ${js.map((j) => `${j.title} ${money(j.cost_usd)}`).join(", ")}` +
       (estimated.length ? `. ${estimated.length === js.length ? "All" : estimated.length} still an estimate until the provider bills it.` : "."),
   };
 }

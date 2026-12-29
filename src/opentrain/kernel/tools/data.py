@@ -202,7 +202,7 @@ def summarize(state: Path, name: str) -> dict[str, Any]:
 
 def datasets_list(ctx: ToolContext) -> Any:
     ds = _ds(ctx)
-    return [summarize(ctx.project.state, n) for n in ds.names()] or "no datasets yet: dataset_import or dataset_add"
+    return [summarize(ctx.project.state, n) for n in ds.mine()] or "no datasets yet: dataset_import or dataset_add"
 
 
 def dataset_show(ctx: ToolContext, name: str, offset: int = 0, limit: int = 10, row_id: str | None = None) -> Any:
@@ -596,7 +596,7 @@ def dataset_label(ctx: ToolContext, name: str, teacher: str | None = None, only_
         summarize=lambda r: f"{r['labelled']} rows labelled by {r['teacher']}, {r['failed']} failed, "
                             f"${r['cost_usd']:.2f}.")
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']} (labelling {len(todo)} rows of {name} with {model}). You will get "
+    return ToolResult(f"Started run {job['id']} (labelling {len(todo)} rows of {name} with {model}). You will get "
                       "a system reminder when it ends.", title=f"label {name}", metadata={"job_id": job["id"]})
 
 
@@ -740,7 +740,7 @@ def dataset_generate(ctx: ToolContext, into: str, instruction: str, mode: str = 
                             f"({r['failed']} failed, {r['unparsed']} gave no rows, {r['duplicates']} duplicates), "
                             f"${r['cost_usd']:.2f}.")
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']} ({len(requests)} {model} calls into {into}). You will get a system "
+    return ToolResult(f"Started run {job['id']} ({len(requests)} {model} calls into {into}). You will get a system "
                       "reminder when it ends.", title=f"generate {into}", metadata={"job_id": job["id"]})
 
 
@@ -797,6 +797,7 @@ def _heldout_slot_free(ctx: ToolContext, name: str, model: str) -> None:
     prompt each eval ran with (a change of settings never buys fresh looks at the sealed rows). Saved results
     count, and so do held-out evals of the same model still running or queued: each would reveal a score when it
     ends. One that fails or is cancelled saves no result and shows no score, so its slot comes back."""
+    from opentrain import scope
     from opentrain.evals.datasets import heldout_eval_cap, latest, list_evals, twins
 
     state = ctx.project.state
@@ -805,7 +806,7 @@ def _heldout_slot_free(ctx: ToolContext, name: str, model: str) -> None:
             if e["split"] == "heldout" and not e.get("cancelled")]
     cap = heldout_eval_cap()
     going = [j for j in ctx.project.services["jobs"].list(active=True)
-             if j.get("kind") == "eval" and j.get("split") == "heldout" and j.get("dataset") == name
+             if j.get("kind") == "eval" and scope.ours(j.get("session_id")) and j.get("split") == "heldout" and j.get("dataset") == name
              and j.get("target") == model]
     if len(made) + len(going) < cap:
         return
@@ -920,7 +921,7 @@ def dataset_eval(ctx: ToolContext, name: str, model: str, limit: int | None = No
                 f"${r['cost_usd']:.2f}. Eval id {r['eval']}." + _not_computed(r)
                 + (f" Per group, {groups_line(r['groups'])}" if r.get("groups") else "")
                 + (f" Before this eval these held-out rows were scored in {before['evals']} held-out evals, under "
-                   + "; ".join(before["graders"]) + "." if before.get("evals") else "")
+                   + ("; ".join(before["graders"]) or "other graders") + "." if before.get("evals") else "")
                 + said(r.get("overlap")) + provenance_said(r.get("provenance"))
                 + (f" {paired_said(r['compared'])}" if r.get("compared") else "")
                 + (" Grader on variants of the reference: " + ", ".join(f"{k} {v}" for k, v in r["scorer_check"].items())
@@ -934,7 +935,7 @@ def dataset_eval(ctx: ToolContext, name: str, model: str, limit: int | None = No
         ctx.project.store.update("job", job["id"], {"dataset": name, "target": model, "split": split,
                                                     "settings": now, "eval_hash": admitted.get("heldout_sha")})
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']} (evaluating {model} on {name}, {split}). You will get a system "
+    return ToolResult(f"Started run {job['id']} (evaluating {model} on {name}, {split}). You will get a system "
                       "reminder with the score when it ends." + (f" {seen_controls}." if seen_controls
                                                                              else ""), title=f"eval {model}",
                       metadata={"job_id": job["id"]})
@@ -1146,7 +1147,7 @@ def _final(ctx: ToolContext, name: str, pick: str, test: dict[str, Any], base: l
         left = (f" Not scored as a base: {', '.join(r['skipped'])} (no command predicts for it; pass "
                 "commands={name: command} next time)." if r.get("skipped") else "")
         if r.get("scored_earlier"):
-            left += (f" Scored by the earlier job that died, and kept: {', '.join(r['scored_earlier'])}; a command given "
+            left += (f" Scored by the earlier run that died, and kept: {', '.join(r['scored_earlier'])}; a command given "
                      "now was not run for them.")
         return f"Final slice of {r['test']} ({r['dataset']}), scored once: {said}. " + " ".join(r["compared"]) + left
 
@@ -1157,7 +1158,7 @@ def _final(ctx: ToolContext, name: str, pick: str, test: dict[str, Any], base: l
                                                 **({"settings": admitted["inference"],
                                                     "eval_hash": admitted.get("heldout_sha")} if admitted else {})})
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']} (the final slice of {name}: {', '.join(bases)} and your "
+    return ToolResult(f"Started run {job['id']} (the final slice of {name}: {', '.join(bases)} and your "
                       f"pick{'s' if len(chosen) > 1 else ''} {', '.join(chosen)}). You will get a system reminder "
                       "with the scores when it ends.", title=f"final {pick}",
                       metadata={"job_id": job["id"]})
@@ -1213,7 +1214,7 @@ def _scored(ctx: ToolContext, name: str, label: str, command: str | None, data: 
     job = ctx.project.services["jobs"].start_local(ctx.session_id, "eval", f"score {label} with {name}", work,
                                                    summarize=summary)
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']} (scoring {label} with {name}'s scoring command, practice). You will "
+    return ToolResult(f"Started run {job['id']} (scoring {label} with {name}'s scoring command, practice). You will "
                       "get a system reminder with the score when it ends.", title=f"eval {label}",
                       metadata={"job_id": job["id"]})
 
@@ -1278,7 +1279,7 @@ def _predicted(ctx: ToolContext, name: str, label: str, split: str, predictions:
     job = ctx.project.services["jobs"].start_local(ctx.session_id, "eval", f"score {label} on {name}", work,
                                                    summarize=summary)
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']} (grading {label}'s predictions on {name}, {split}). You will get a "
+    return ToolResult(f"Started run {job['id']} (grading {label}'s predictions on {name}, {split}). You will get a "
                       "system reminder with the score when it ends.", title=f"eval {label}",
                       metadata={"job_id": job["id"]})
 
@@ -1323,7 +1324,10 @@ def tests_show(ctx: ToolContext, name: str | None = None, offset: int = 0, limit
 
     state = ctx.project.state
     if not name:
-        return {"tests": [frozen.public(t) for t in frozen.tests(state)], "base_screen": frozen.base_screen(state)}
+        from opentrain import scope
+
+        return {"tests": [frozen.public(t) for t in frozen.tests(state) if scope.ours(t.get("session_id"))],
+                "base_screen": frozen.base_screen(state)}
     t = frozen.test_of(state, name)
     if t is None:
         raise ToolError(f"{name} is not frozen (`eval freeze name={name}`)")
@@ -1376,7 +1380,7 @@ def data_check(ctx: ToolContext, name: str | None = None, path: str | None = Non
     job = ctx.project.services["jobs"].start_local(ctx.session_id, "check", f"data check of {name or path}", work,
                                                    summarize=summary)
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']} (checking {n} sampled rows of {name or path}). You will get a system "
+    return ToolResult(f"Started run {job['id']} (checking {n} sampled rows of {name or path}). You will get a system "
                       "reminder with the result.", title="data check", metadata={"job_id": job["id"]})
 
 
@@ -1441,7 +1445,7 @@ def model_try(ctx: ToolContext, model: str, prompt: str, system: str | None = No
         msg = str(exc)
         if "still starting" in msg:
             msg = (f"{model} is still starting: a cold start can take 10 minutes or more, and this look waits 2. "
-                   "Nothing is wrong with it. Start the eval job now (jobs wait as long as it takes), or try again "
+                   "Nothing is wrong with it. Start the eval now (it waits as long as it takes), or try again "
                    "in a few minutes. Server log:\n" + msg.split(": ", 1)[-1][-1500:])
         raise ToolError(msg) from None
     _charge(ctx, c.cost, f"try {model}")
@@ -1647,7 +1651,7 @@ async def dataset_train(ctx: ToolContext, name: str, epochs: int | None = None, 
                               f" and up to {inf['max_tokens']} tokens per answer: the same settings as this run")
     if jid:
         notes += after_launch(ctx, jid, "the data recipe", used, ctx.project, ctx.session_id, "data", data_said)
-        notes += after_launch(ctx, jid, "the job's dataset", ctx.project.store.update, "job", jid, {
+        notes += after_launch(ctx, jid, "the run's dataset", ctx.project.store.update, "job", jid, {
             "dataset": name, "title": f"{r['method']} on {name}", "method": r["method"],
             "recipe_hash": manifest["recipe_hash"],
             "data_recipe": {"recipe": manifest["recipe"], "from": manifest["recipe_from"], "steps": steps},
@@ -2288,9 +2292,10 @@ def recipe_cost(ctx: ToolContext, name: str, r: dict[str, Any]) -> dict[str, Any
 
 
 def prompt_done(state: Path, dataset: str) -> bool:
+    from opentrain import scope
     from opentrain.evals.registry import Registry
 
-    return any(v.is_prompt and v.dataset == dataset for v in Registry(state).versions())
+    return any(v.is_prompt and v.dataset == dataset for v in scope.own_versions(Registry(state).versions()))
 
 
 def gepa_series(scores: list[float]) -> dict[str, list[list[float]]]:
@@ -2371,7 +2376,7 @@ async def prompt_optimize(ctx: ToolContext, name: str, settings: dict[str, Any],
         raise
     ctx.project.store.update("job", job["id"], {"dataset": name, "method": "prompt", "recipe": {**r, "extra": x}})
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']} (GEPA prompt optimization on {name}'s training rows, ~"
+    return ToolResult(f"Started run {job['id']} (GEPA prompt optimization on {name}'s training rows, ~"
                       f"${est['usd']:.2f}). You will get a system reminder when it ends.",
                       title=f"prompt on {name}", metadata={"job_id": job["id"]})
 
@@ -2584,7 +2589,7 @@ def judged_elsewhere(state: Path, v: Any, on: str,
     seen = seen or trained_on(state, v)
     if seen is None:
         return (f"the training set behind {v.version} cannot be found, so {on}'s rows cannot be checked against it. "
-                f"Train it again in this project (its data is then kept with the job), or give {v.dataset} held-out "
+                f"Train it again in this project (its data is then kept with the run), or give {v.dataset} held-out "
                 f"rows of its own and judge it there", "", set())
     out = set(leaked(state, on, seen))
     notes = [f"{len(out)} of {on}'s {len(ds.heldout_ids(on))} held-out rows appear in what {v.version} learned "
@@ -2692,6 +2697,10 @@ def dataset_promote(ctx: ToolContext, version: str, baseline: str | None = None,
         v = reg.get(version)
     except RegistryError as exc:
         raise ToolError(str(exc)) from None
+    from opentrain import scope
+
+    if scope.others_version(v):
+        raise ToolError(f"{version} is another chat's model: only that chat, or the person on its page, decides on it")
     if not v.dataset and not v.origin:
         raise ToolError(f"{version} was not trained on a dataset, so this gate does not apply; a coding "
                         "version ships with version_propose")
@@ -2909,21 +2918,21 @@ def tools() -> list[Tool]:
              "delete": {"type": "boolean"}, "group_by": {"type": "array", "items": {"type": "string"}, "description": GROUP_BY},
              "label": {"type": "object", "additionalProperties": {"type": "string"}}}, ["name"]),
           dataset_edit, permission=lambda a: [], changes_state=True),
-        T("dataset_label", "Job: write reference answers for training rows with a teacher model (distillation). "
+        T("dataset_label", "Background run: write reference answers for training rows with a teacher model (distillation). "
           "Each row keeps the reference it came with and records the teacher and when (dataset_show row_id=); the "
           "data recipe's teacher step keeps a teacher's answer only where the grader passes it. Costs model tokens.",
           S({"name": {"type": "string"}, "teacher": {"type": "string", "description": "provider/model"},
              "only_missing": {"type": "boolean"}, "limit": {"type": "integer"},
              "parallel": {"type": "integer", "description": "teacher calls at once (default 4)"}}, ["name"]),
           dataset_label, permission=lambda a: []),  # paid labelling is a plan step; its spend is checked inside
-        T("dataset_generate", "Job: a teacher model's calls at volume, for data the recipe's data steps say to "
+        T("dataset_generate", "Background run: a teacher model's calls at volume, for data the recipe's data steps say to "
           "generate. You write what it does (`instruction`, `template`): the method is the recipe's, from its sources. "
           "mode rows: one call per seed (any strings or objects, their keys named in `template` as {key}), or `calls` "
           "calls each shown a few training rows of `source` ({examples}); the reply's JSON rows {prompt, answer} or "
           "{messages} are added to `into`. mode answers: the teacher answers every training prompt of `source` into a "
           "new dataset `into`. Only training rows reach the teacher; new rows go to training (heldout 0) unless you "
           "set it; `into` takes the source's system prompt and grader when new. Calls run `parallel` at a time and a "
-          "stopped job keeps what it made. `claude-code/*` is free on the person's login; an API teacher is a paid "
+          "stopped run keeps what it made. `claude-code/*` is free on the person's login; an API teacher is a paid "
           "`teach` step. Generation at volume with an open model on GPUs is a script through `run command`, "
           "then `data import`.",
           S({"into": {"type": "string", "description": "the dataset the rows go into"},
@@ -2943,14 +2952,14 @@ def tools() -> list[Tool]:
              "heldout": {"type": "number", "description": "share sealed for evaluation (default 0: training rows)"},
              "description": {"type": "string"}, "system": {"type": "string"}}, ["into", "instruction"]),
           dataset_generate, permission=lambda a: [], changes_state=True),  # paid teachers are a plan step, checked inside
-        T("dataset_eval", "Job: run a model (provider/model, or a trained version like v3) on a dataset's held-out "
+        T("dataset_eval", "In the background: run a model (provider/model, or a trained version like v3) on a dataset's held-out "
           "rows and grade every answer, at most 3 held-out evals per model and dataset. Held-out results are "
           "aggregate only (no row ids, no content). The gate uses each model's first full held-out eval. split=train is a quick look you may read: limit "
           "samples across the set, ids picks rows (e.g. a batch you just added), and evals eval_id= shows "
           "each answer. Score versions on the same tasks with the same settings, or the comparison means nothing; ungraded attempts (infrastructure) are not the model failing. "
           "An open model on Modal (modal/<id>, a version trained there or registered with ship register) answers "
           "every row in one batch on a Modal GPU (vLLM loaded once); batched=false sends rows to its server one "
-          "request each instead. A server that stops answering fails the job at k/n rows instead of hanging. "
+          "request each instead. A server that stops answering fails the run at k/n rows instead of hanging. "
           "On a frozen test (`eval freeze`): split=practice (the default) returns each row's score and answer; "
           "split=final scores your pick (model, more in picks) and the base once, and that is the reported result. "
           "A model OpenTrain does not answer: predictions= a JSONL of {id, answer} (any JSON answer; a missing row "
@@ -2999,7 +3008,7 @@ def tools() -> list[Tool]:
         T("evals", "Past evals (a dataset's, or one eval's per-row scores and answers on split=train; a held-out "
           "eval shows its summary only).",
           S({"dataset": {"type": "string"}, "eval_id": {"type": "string"}}), evals_list, verbatim=True),
-        T("data_check", "Job: a separate model call samples rows of a training set (a dataset, or a JSONL file "
+        T("data_check", "Background run: a separate model call samples rows of a training set (a dataset, or a JSONL file "
           "of yours) and judges whether each answer or label is correct for its input. The result is recorded "
           "and shown in the report; it decides nothing.",
           S({"name": {"type": "string"}, "path": {"type": "string"},

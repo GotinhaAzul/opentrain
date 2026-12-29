@@ -211,11 +211,11 @@ def _match(goal: str, kind: str, r: dict[str, Any]) -> float:
 def results() -> dict[str, str]:
     """How each designed recipe did when it ran: recipe id -> its latest held-out gain on each model it trained,
     from the ledger rows whose run trained from it. A recipe is not one model's: it says where it was measured."""
-    from opentrain.recipes.ledger import _home_path, read_jsonl
+    from opentrain.recipes.ledger import kept
 
     out: dict[str, dict[str, tuple[float, str]]] = {}
     try:
-        rows = read_jsonl(_home_path(), tolerant=True)
+        rows = kept()
     except Exception:  # noqa: BLE001 - no ledger yet
         return {}
     for r in rows:
@@ -251,8 +251,9 @@ def _brief_run(r: dict[str, Any]) -> dict[str, Any]:
 
 
 def existing(goal: str, kind: str, base_model: str, limit: int = 5) -> dict[str, Any]:
-    """What already exists for this goal: OpenTrain's measured runs, past runs here (same kind, similar size)
-    with their gain, and the closest saved recipes."""
+    """What already exists for this goal: OpenTrain's own measured runs and recipes, and past runs of this chat (same kind,
+    similar size) with their gain. A recipe another chat or project designed is not offered: each chat works out its own."""
+    from opentrain import scope
     from opentrain.recipes.ledger import priors
 
     try:
@@ -260,7 +261,7 @@ def existing(goal: str, kind: str, base_model: str, limit: int = 5) -> dict[str,
     except Exception:  # noqa: BLE001 - no ledger yet: nothing ran here
         runs = []
     done = results()
-    lib = [r for r in saved() if _match(goal, kind, r) > 0.15]
+    lib = [r for r in saved() if (r.get("shipped") or scope.current() is None) and _match(goal, kind, r) > 0.15]
     lib.sort(key=lambda r: _match(goal, kind, r), reverse=True)
     return {"measured": measured(kind, base_model), "past_runs": runs,
             "saved": [_brief_saved(r, done) for r in lib[:limit]]}

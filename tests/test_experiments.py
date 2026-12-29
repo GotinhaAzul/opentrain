@@ -197,7 +197,8 @@ def test_live_job_api_exposes_partial_evidence_and_canonical_artifacts(live):
         assert ex.counts(partial["experiment"])["failed"] == 1
         rows = client.get(f"/api/session/{sid}/runs")
         assert rows[0]["experiment"] == partial["experiment"]
-        assert client.get(f"/api/artifacts/experiment-{job['id'].lower()}")["source"] == f"job:{job['id']}"
+        assert not [a for a in client.get("/api/artifacts") if a["kind"] == "experiment"]  # no empty page per job
+        assert [j["id"] for j in client.get("/api/training", session=sid)["other"]] == [job["id"]]
     finally:
         release.set()
     deadline = time.monotonic() + 5

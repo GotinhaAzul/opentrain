@@ -44,7 +44,7 @@ _LAYER: dict[str, Any] = {
     "agg": {"type": "string", "enum": list(AGGS), "description": "one value per x and colour"},
     "smooth": {"type": "boolean", "description": "the trend, with the readings faint behind it"},
     "jobs": {"type": "array", "items": _STR,
-             "description": "ids of other jobs whose rows join this one's (an earlier or failed run)"},
+             "description": "ids of other runs whose rows join this one's (an earlier or failed run)"},
 }
 SCHEMA: dict[str, Any] = {
     "type": "array",
@@ -91,10 +91,10 @@ def check(views: Any, known: Any = None) -> list[dict[str, Any]]:
     if isinstance(views, dict):
         views = [views]
     if not isinstance(views, list) or not views:
-        raise ToolError("view: at least one graph, or [{\"kind\": \"none\", \"note\": why}] when this job has "
+        raise ToolError("view: at least one graph, or [{\"kind\": \"none\", \"note\": why}] when this run has "
                         "nothing to draw")
     if len(views) > VIEWS_MAX:
-        raise ToolError(f"view: at most {VIEWS_MAX} graphs on one job")
+        raise ToolError(f"view: at most {VIEWS_MAX} graphs on one run")
     return [_check(v, f"view[{i}]", known) for i, v in enumerate(views)]
 
 
@@ -137,7 +137,7 @@ def _check(view: dict[str, Any], at: str, known: Any) -> dict[str, Any]:
     view = {k: v for k, v in view.items() if v is not None}
     if view.get("kind") == "none":
         if not str(view.get("note") or "").strip():
-            raise ToolError(f"{at}: kind none needs `note`, why this job has no graph")
+            raise ToolError(f"{at}: kind none needs `note`, why this run has no graph")
         return view
     if len(view.get("layers") or []) > LAYERS_MAX:
         raise ToolError(f"{at}: at most {LAYERS_MAX} layers")
@@ -156,7 +156,7 @@ def _check(view: dict[str, Any], at: str, known: Any) -> dict[str, Any]:
             raise ToolError(f"{at}: {kind} needs y, the field whose values it spreads out")
         for other in la.get("jobs") or []:
             if known is not None and not known(other):
-                raise ToolError(f"{at}: no job {other}")
+                raise ToolError(f"{at}: no run {other}")
     for k in ("x_range", "y_range"):
         r = view.get(k)
         if r is not None and not (len(r) == 2 and r[0] < r[1]):
@@ -905,8 +905,8 @@ class Looks:
             return  # on Modal the image build is not the work
         self.done.add(start)
         self.job.note(view_looks=sorted(self.done))
-        why = ("No OPENTRAIN_METRIC line has come from this running job yet, so its graphs are empty." if not start
-               else "First rows of this running job." if start == 1
-               else f"First rows after the provider ran this job again (start {start}).")
+        why = ("No OPENTRAIN_METRIC line has come from this run yet, so its graphs are empty." if not start
+               else "First rows of this run." if start == 1
+               else f"First rows after the provider started this again (start {start}).")
         if text := look(self.job.jobs.project, rec, why):
             self.job.jobs.report(self.job.job_id, text)

@@ -46,10 +46,11 @@ def focus_dataset(state: Path, wanted: str | None = None) -> str | None:
     return max(names, key=lambda n: ds.meta(n).get("updated") or ds.meta(n).get("created") or 0)
 
 
-def scoreboard(state: Path, dataset: str, live: str | None) -> list[dict[str, Any]]:
+def scoreboard(state: Path, dataset: str, live: str | None, own: Any = None) -> list[dict[str, Any]]:
+    """Each model's newest held-out score. ``own``: which records count (one chat's, ``training_runs.chats_own``)."""
     seen: dict[str, dict[str, Any]] = {}
     for e in list_evals(state, dataset):  # newest first
-        if e["split"] != "heldout" or e["target"] in seen:
+        if e["split"] != "heldout" or e["target"] in seen or (own and not own(e)):
             continue
         s = e["summary"]
         rows = max(1, s.get("rows") or 0)
@@ -76,8 +77,8 @@ def _coding_counts(state: Path) -> dict[str, int]:
 
 
 def board(state: Path, directory: Path, *, dataset: str | None = None, jobs: list[dict[str, Any]] | None = None,
-          proposals: list[dict[str, Any]] | None = None, run_id: str | None = None) -> dict[str, Any]:
-    """``run_id``: the chat's run (``spend.chat_run_id``), whose spend the board shows."""
+          proposals: list[dict[str, Any]] | None = None, spend: dict[str, float] | None = None) -> dict[str, Any]:
+    """``spend``: what the chat has spent (``spend.chat_summary``), which the board shows."""
     from opentrain.kernel import trainfile
     from opentrain.kernel.spend import summary
     from opentrain.kernel.tools.data import summarize
@@ -94,7 +95,7 @@ def board(state: Path, directory: Path, *, dataset: str | None = None, jobs: lis
     focus = next((s for s in summaries if s["name"] == name), None)
 
     # what this chat's work has spent (zeros before its first paid step), and the whole project beside it
-    chat = summary(state, run_id) if run_id else {"gpu_usd": 0.0, "api_usd": 0.0, "total_usd": 0.0,
+    chat = spend or {"gpu_usd": 0.0, "api_usd": 0.0, "total_usd": 0.0,
                                                    "running_usd": 0.0}
     spend = {**chat, "project_usd": summary(state, None)["total_usd"]}
 
@@ -198,13 +199,15 @@ def board(state: Path, directory: Path, *, dataset: str | None = None, jobs: lis
     }
 
 
-def grid(state: Path, dataset: str, *, reveal: bool = False, targets: list[str] | None = None) -> dict[str, Any]:
-    """Every held-out row against every model's latest held-out eval: pass, score, and (revealed) the text."""
+def grid(state: Path, dataset: str, *, reveal: bool = False, targets: list[str] | None = None,
+         own: Any = None) -> dict[str, Any]:
+    """Every held-out row against every model's latest held-out eval: pass, score, and (revealed) the text. ``own``: as
+    ``scoreboard`` takes it."""
     ds = Datasets(state)
     if dataset not in ds.names():
         raise DatasetError(f"no dataset {dataset}")
     live = Registry(state).current()
-    cols = scoreboard(state, dataset, live.version if live else None)
+    cols = scoreboard(state, dataset, live.version if live else None, own)
     if targets:
         cols = [c for c in cols if c["target"] in targets]
     evals = {c["target"]: get(state, c["eval"]) for c in cols}

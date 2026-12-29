@@ -89,7 +89,7 @@ def test_run_follows_a_job_to_the_end(live):
     ScriptedProvider.register("cli6", [[{"tool": "dataset_eval", "input": {"name": "fj", "model": "scripted/fj-model"}}],
                                        ["started"]])
     r = _run(live, "run", "--yes", "--detach", "--model", "scripted/cli6", "x")
-    assert r.returncode == 0 and "waiting for the job" not in r.stderr
+    assert r.returncode == 0 and "waiting for the run" not in r.stderr
 
 
 def test_run_follows_a_timed_run_through_its_rests_to_the_final_report(live, monkeypatch):
@@ -186,7 +186,7 @@ def test_jobs_stop_keeps_what_a_training_job_trained_unless_told_not_to():
     assert top._stopped_line({"running": [{"kind": "train", "id": "j1", "title": "sft"}]}).endswith(
         "stop it: ot jobs stop job_id=j1")
     asked = []
-    jobs = types.SimpleNamespace(cancel=lambda jid, by, keep: asked.append(keep) or {"id": jid, "state": "running"})
+    jobs = types.SimpleNamespace(get=lambda jid: {"id": jid}, cancel=lambda jid, by, keep: asked.append(keep) or {"id": jid, "state": "running"})
     ctx = types.SimpleNamespace(project=types.SimpleNamespace(services={"jobs": jobs}))
     job_stop(ctx, "j1")
     job_stop(ctx, "j1", keep=False)

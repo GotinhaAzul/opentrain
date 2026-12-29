@@ -1,3 +1,4 @@
+import { workKind } from "../kinds";
 import { displayTitle, sourceName } from "./names";
 import { useState } from "react";
 import { NewDataset } from "./Data";
@@ -142,7 +143,7 @@ type Version = {version:string; run_id?:string; base_model:string; dataset?:stri
 
 function record(r:Run,v?:Version) {
   const fields: Record<string,string|number|undefined> = {
-    "Job":r.id, "Started":r.time?.created ? new Date(r.time.created*1000).toLocaleString() : undefined,
+    "Id":r.id, "Started":r.time?.created ? new Date(r.time.created*1000).toLocaleString() : undefined,
     "Status":r.state, "Type":r.kind, "Model":r.model || v?.base_model, "Version":r.version,
     "Run ID":r.run_id || v?.run_id, "Split":r.split, "Evaluation hash":r.eval_hash, "Dataset":r.dataset || v?.dataset,
     "Task pool hash":r.task_pool_hash, "Training data hash":r.data_hash || v?.trained_on.data_hash,
@@ -190,7 +191,7 @@ export function Experiments() {
         return <label key={r.id} className="run-grid ws-run">
           <input type="checkbox" checked={ids.includes(r.id)} disabled={pair && !ids.includes(r.id)}
             onChange={e=>setIds(e.target.checked ? [...ids,r.id] : ids.filter(id=>id!==r.id))}/>
-          <span className="run-name"><b title={title}>{title}</b><small title={r.id}>{r.kind} · {r.id.slice(-8).replace(/^[-_]+/, "") || r.id}</small></span>
+          <span className="run-name"><b title={title}>{title}</b><small title={r.id}>{workKind(r)} · {r.id.slice(-8).replace(/^[-_]+/, "") || r.id}</small></span>
           <span className="run-model" title={model}>{model}</span>
           <span className="run-date" title={started?.toLocaleString()}>{started?.toLocaleDateString(undefined,{month:"short",day:"numeric"}) || "—"}
             <small>{started?.toLocaleTimeString(undefined,{hour:"2-digit", minute:"2-digit",hour12:false})}</small>

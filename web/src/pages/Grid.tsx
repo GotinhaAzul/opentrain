@@ -8,8 +8,8 @@ import { SEALED_NOTE } from "../useResource";
 // Every held-out row against every model's latest held-out eval. The truth behind the scoreboard. The rows' text
 // and the answers to them are sealed: the server sends them only to the person's own browser (`opentrain web`).
 
-export default function GridPage({ dataset }: { dataset: string }) {
-  const { board } = useApp();
+export default function GridPage({ dataset, session }: { dataset: string; session?: string }) {
+  const { board, sid } = useApp();
   const [reveal, setReveal] = useState(stored("ot.reveal") === "1");
   const [grid, setGrid] = useState<Grid | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -21,11 +21,11 @@ export default function GridPage({ dataset }: { dataset: string }) {
   useEffect(() => {
     if (!dataset) return;
     setError(null);
-    api.get<Grid>(`/api/board/grid?dataset=${encodeURIComponent(dataset)}${reveal ? "&reveal=1" : ""}`).then(setGrid)
+    api.get<Grid>(`/api/board/grid?dataset=${encodeURIComponent(dataset)}${session ? `&session=${encodeURIComponent(session)}` : ""}${reveal ? "&reveal=1" : ""}`).then(setGrid)
       .catch((e) => {
         if (reveal && e.status === 403) { setRefused(true); setReveal(false); } else setError(e.message);
       });
-  }, [dataset, reveal, board?.scoreboard.length]);
+  }, [dataset, session, reveal, board?.scoreboard.length]);
 
   const rows = useMemo(() => {
     if (!grid) return [];
@@ -55,7 +55,7 @@ export default function GridPage({ dataset }: { dataset: string }) {
           <p>{grid.rows.length} held-out rows × {cols.length} models. Click a row to see each model's answer and why it passed or failed.
             {grid.revealed && <b> {SEALED_NOTE}</b>}</p>
         </div>
-        <div className="actions"><button className="btn" onClick={() => go("s", "baseline")}>← scoreboard</button></div>
+        {!sid && <div className="actions"><button className="btn" onClick={() => go("s", "baseline")}>← scoreboard</button></div>}
       </div>
       {!cols.length ? <Empty title="No scores yet">Evaluate a model on this dataset first.</Empty> : (
         <>

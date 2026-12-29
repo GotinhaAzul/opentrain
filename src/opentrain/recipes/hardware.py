@@ -155,7 +155,7 @@ def train_memory(model_id: str, method: str = "sft", teacher: str | None = None,
     if measured and measured.get("trainer_gb"):
         trainer = float(measured["trainer_gb"])
         basis = (f"measured: peak {measured['peak_gb']} GB at micro-batch {measured['device_batch']} on "
-                 f"{measured.get('gpu') or 'its GPU'} (job {measured.get('job_id')})")
+                 f"{measured.get('gpu') or 'its GPU'} (run {measured.get('job_id')})")
     out = {"trainer_gb": trainer, "sampler_gb": 0.0, "sampler_share": 0.0, "assumed": list(m["assumed"]),
            "basis": basis}
     if method == "opd" and teacher:

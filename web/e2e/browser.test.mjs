@@ -96,7 +96,6 @@ test("opening a chat of another project loads nothing again and moves nothing in
   const p = await browser.newPage({ storageState });
   await p.goto(page(A, `#/c/${one.id}`));
   await groupOf(p, b).getByText("go to B").waitFor();
-  await p.getByRole("button", { name: "Library" }).click();  // folded, and it stays folded
   const title = async (t) => (await p.locator(".agent-title-t").textContent())?.includes(t);
   await until(() => title("stay in A"));
   await p.evaluate(() => { window.sameLoad = true; });
@@ -106,7 +105,6 @@ test("opening a chat of another project loads nothing again and moves nothing in
   assert.equal(await p.evaluate(() => window.sameLoad), true, "the app was loaded again");
   await until(async () => (await p.locator(".side-group.here").getAttribute("data-root")) === b);
   assert.deepEqual(await listedRoots(p), before);
-  assert.equal(await p.getByRole("button", { name: "Library" }).getAttribute("aria-expanded"), "false");
   await groupOf(p, a).getByText("stay in A").waitFor();  // the project you left is still open in the list
   await p.goBack();
   await until(() => title("stay in A"));
@@ -247,12 +245,74 @@ test("Live stays away from a chat with nothing to show, and has no tabs once it 
   const live = p.locator(".live-panel");
   await live.getByText("5 of 9 passed").first().waitFor({ timeout: 15000 });
   assert.equal(await p.locator(".panel-col").getByRole("tab").count(), 0);
-  assert.equal(await live.locator("#live-scores").getAttribute("open"), "", "a new score opens by itself");
-  await live.locator("#live-runs > summary").click(); // the rest opens in place
-  await live.locator("#live-runs[open] .tabpage").waitFor();
-  assert.match(await live.locator("#live-runs > summary").innerText(), /Runs/);
+  const menu = p.getByRole("navigation", { name: "This chat" });
+  assert.match(await menu.innerText(), /Overview[\s\S]*Evaluations[\s\S]*Logs/);
+  assert.equal(await menu.getByText("Training").count(), 0, "a page is on the menu once the chat has something for it");
+  await menu.getByRole("link", { name: /Logs/ }).click();
+  await live.getByRole("heading", { name: "Logs" }).waitFor();
+  await live.getByRole("link", { name: /Score base/ }).waitFor();
   await p.getByRole("button", { name: "Hide Live" }).click();
   assert.equal(await p.locator(".panel-col").isVisible(), false);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
+const RUN = { id: "run_1", chat: "", title: "Qwen on helpdesk", parent: null, state: "scored", method: "sft", base_model: "Qwen/Q", script: false,
+  where: "modal", gpu: "A100", started: 1, ended: 3601, cost_usd: 3, cost_estimated: false, settings: { epochs: 2, learning_rate: 0.0001 }, steps: { done: 40, of: 40 },
+  framework: { name: "TRL", version: "1.19.0", by: "opentrain", libs: { peft: "0.22.0" }, instead_of: { name: "Unsloth", why: "ValueError: no turn 2" } }, data: [{ name: "rows", kind: "dataset" }],
+  models: [{ name: "v2", kind: "version", decision: "proposed" }], own_scores: [],
+  score: { eval: "e1", model: "v2", test: "e1", on: "test", metric: "accuracy", value: 0.8, base: 0.5, final: true, at: 3600, graded: 100, higher_is_better: true, verdict: "better" },
+  jobs: [{ id: "j1", title: "train it", kind: "train", state: "succeeded", trains: true, smoke: false, why: "started this run", cost_usd: 3, shared: false }] };
+
+test("a chat's training runs open beside it, each with its own link, and nothing of another chat is there", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "A better helpdesk" });
+  const better = { ...RUN, chat: s.id, scores: [RUN.score] };
+  const own = { ...better, id: "run_2", title: "A script", score: null, scores: [], models: [], jobs: [],
+    own_scores: [{ metric: "accuracy", value: 0.9, base: null, job: "j2" }] };
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 950 } });
+  const errors = [], asked = [];
+  p.on("pageerror", (e) => errors.push(String(e)));
+  await p.route("**/api/training*", (r) => { asked.push(r.request().url()); return r.fulfill({ json: { runs: [own, better], other: [], at: 0 } }); });
+  await p.route("**/api/job", (r) => r.fulfill({ json: [{ id: "j1", session_id: s.id, title: "train it", kind: "train", state: "succeeded", cost_usd: 3, time: { started: 1, ended: 3601 } },
+    { id: "jx", session_id: "ses_other", title: "another chat's work", kind: "train", state: "succeeded", time: { started: 1, ended: 2 } }] }));
+  await p.route(/\/api\/job\/j1(\?|$)/, (r) => r.fulfill({ json: { id: "j1", session_id: s.id, title: "train it", kind: "train", state: "succeeded", cost_usd: 3, time: { started: 1, ended: 3601 } } }));
+  await p.route("**/api/job/j1/logs*", (r) => r.fulfill({ json: { lines: ["step 1 loss 0.5", "step 2 loss 0.4", "0 errors", "ValueError: bad row"] } }));
+  await p.goto(page(A, `#/c/${s.id}`));
+  const live = p.locator(".live-panel"), menu = p.getByRole("navigation", { name: "This chat" });
+  await live.getByRole("region", { name: "Best so far" }).getByText("Qwen on helpdesk").waitFor();
+  await menu.getByRole("link", { name: /Training/ }).click();
+  const rows = live.locator(".tr-list .tr-row");
+  await rows.first().waitFor();
+  assert.match(await rows.nth(0).innerText(), /by its own script[\s\S]*Not checked/);
+  assert.match(await rows.nth(1).innerText(), /80\.0%[\s\S]*base 50\.0%[\s\S]*Better/);
+  await rows.nth(1).click();
+  await live.getByRole("heading", { name: "Qwen on helpdesk" }).waitFor();
+  assert.match(await live.locator(".pf-head").innerText(), /Better than the base[\s\S]*Framework[\s\S]*TRL 1\.19\.0/);
+  assert.match(await live.locator(".kt-stats").innerText(), /Cost[\s\S]*\$3\.00/);
+  await live.getByText("Unsloth failed before the first step").waitFor(); // what trained it is not what was asked for: said
+  assert.match(p.url(), new RegExp(`#/c/${s.id}/training/run_1$`));
+  await p.reload();
+  await live.getByRole("heading", { name: "Qwen on helpdesk" }).waitFor();
+  const tabs = live.getByRole("navigation", { name: "This run" });
+  await tabs.getByRole("link", { name: "Config" }).click(); // every tab has its own address
+  await p.waitForURL(new RegExp(`#/c/${s.id}/training/run_1/config$`));
+  await p.reload();
+  assert.match(await live.getByRole("heading", { name: "Training", level: 2 }).locator("..").innerText(), /Learning rate\s+1e-4/);
+  await tabs.getByRole("link", { name: /Logs/ }).click();
+  await live.getByRole("searchbox", { name: "Search the log" }).fill("STEP 2");
+  await until(async () => (await live.getByRole("log").innerText()).trim() === "step 2 loss 0.4");
+  await live.getByRole("searchbox", { name: "Search the log" }).fill("");
+  await live.getByRole("button", { name: "Errors 1" }).click(); // "0 errors" is not one
+  await until(async () => (await live.getByRole("log").innerText()).trim() === "ValueError: bad row");
+  await menu.getByRole("link", { name: /Logs/ }).click();
+  await live.getByRole("link", { name: /train it/ }).click(); // a log opens here too: nobody leaves the chat
+  await p.waitForURL(new RegExp(`#/c/${s.id}/logs/j1$`));
+  assert.ok(await p.locator("#composer").isVisible());
+  await live.getByRole("link", { name: "Qwen on helpdesk" }).waitFor(); // and says which run it was for
+  await p.goBack();
+  await live.getByRole("link", { name: /train it/ }).waitFor();
+  assert.equal(await live.getByText("another chat's work").count(), 0);
+  assert.ok(asked.length && asked.every((u) => u.includes(`session=${s.id}`)), "only this chat's runs are ever asked for");
   assert.deepEqual(errors, []);
   await p.close();
 });
@@ -335,18 +395,18 @@ test("a running job shows the latest update and expandable log before its recipe
     "Answering 1,188 tickets in one batch on Modal.",
     "container up on NVIDIA L40S: {'vllm': '0.34.0'}; loading Qwen/Qwen3.5-9B"] } }));
   await p.route("**/api/artifacts", r => r.fulfill({ json: [{ id: "recipe", session_id: s.id, tab: "live",
-    title: "An IT helpdesk model trained with LoRA on Qwen3.5-9B", version: 1, kind: "recipe_design" }] }));
+    title: "An IT helpdesk model trained with LoRA on Qwen3.5-9B", version: 1, kind: "recipe_design", links: [], summary: "", created: new Date().toISOString() }] }));
   await p.goto(page(A, `#/c/${s.id}`));
   const panel = p.locator(".live-panel");
   await panel.getByText("Loading Qwen/Qwen3.5-9B on NVIDIA L40S").waitFor({ timeout: 5000 });
-  assert.deepEqual(await panel.locator(".live-disclosure .live-caption").allTextContents(), ["Activity and logs", "Scores", "Recipe in use", "Runs"]);
-  assert.equal(await panel.locator(".live-section[open]").count(), 0, "while a job runs, the job is the thing to look at");
+  assert.deepEqual(await panel.locator(".live-disclosure .live-caption").allTextContents(), ["Activity and logs"]);
+  assert.equal(await panel.getByRole("article").count(), 0, "while a job runs, the job is the thing to look at");
   if (process.env.OT_PLAN_PREVIEW) await panel.screenshot({ path: process.env.OT_PLAN_PREVIEW + "live.png" });
   await panel.getByText("View logs").click();
   assert.ok(await panel.getByRole("log").isVisible());
   await panel.getByText("Hide logs").click();
-  await panel.locator("#live-recipe > summary").click();
-  await panel.getByRole("article", { name: /IT helpdesk/ }).waitFor();
+  await p.getByRole("navigation", { name: "This chat" }).getByRole("link", { name: "Recipe" }).click();
+  await panel.locator(".doc-title").getByText(/IT helpdesk/).waitFor();
   await p.close();
 });
 
@@ -384,7 +444,11 @@ test("Live is right at every step of a project whose agent never makes a page", 
   assert.equal(await work.count(), 0, "nothing runs any more");
   // training worked after the teacher failed, so only the score is still broken; reviews are not results
   assert.deepEqual(await broken.locator(".live-result b").allTextContents(), ["Score the student"]);
-  assert.match(await live.locator("#live-runs > summary").innerText(), /6 jobs · 2 failed/);
+  const menu = p.getByRole("navigation", { name: "This chat" });
+  assert.match(await menu.getByRole("link", { name: /Logs/ }).innerText(), /6/);
+  await menu.getByRole("link", { name: /Logs/ }).click();
+  await live.getByRole("button", { name: "Failed 2" }).waitFor();
+  await menu.getByRole("link", { name: "Overview" }).click();
 
   await p.reload();
   await shows(broken.getByText(/failed partway/));
@@ -392,11 +456,10 @@ test("Live is right at every step of a project whose agent never makes a page", 
   jobs = [...jobs, job("score2", "Score the student again", "eval", { state: "succeeded", result: { passed: 6, tasks: 8, ungraded: 0 }, time: { started: now(), ended: now() + 5 } })];
   await shows(live.getByRole("region", { name: "Latest result" }).getByText("6 of 8 passed"));
   assert.equal(await broken.count(), 0, "a rerun that worked puts it right");
-  assert.equal(await live.locator("#live-scores").getAttribute("open"), "");
   await p.close();
 });
 
-test("the plan is approved in Live, then stays drawn as a board that follows the work; reading further down is never interrupted", async () => {
+test("the plan is approved in Live, then stays as a list that follows the work; reading further down is never interrupted", async () => {
   const s = await api(A, "POST", "/api/session", { title: "Plan to bar" });
   const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 700 } });
   const now = () => Date.now() / 1000;
@@ -415,23 +478,29 @@ test("the plan is approved in Live, then stays drawn as a board that follows the
   const live = p.locator(".live-panel"), board = live.getByRole("region", { name: "Plan progress" });
   const approve = live.getByRole("button", { name: /^Approve & run/ });
   await approve.waitFor({ timeout: 8000 });
-  assert.equal(await live.locator("#live-data").getAttribute("open"), null, "the plan is the one thing to look at");
-  assert.equal(await board.locator(".board-box").count(), 2, "the drawing is there before the approval");
+  assert.equal(await live.getByRole("article").count(), 0, "the plan is the one thing to look at");
+  await live.getByText("Waiting for your OK").waitFor();
+  assert.equal(await board.count(), 0, "a plan is on the page once: until it is approved, as the thing to approve");
   await approve.click();
   await board.getByText("0 of 2 done").waitFor();
   assert.equal(await approve.count(), 0);
-  await live.locator("#live-data[open]").waitFor(); // nothing runs yet: back to the newest thing
+  const doc = live.getByRole("article", { name: "What your data is" });
+  await doc.waitFor(); // nothing runs yet: back to the newest thing
   await live.frameLocator("iframe").getByText("rows").waitFor();
-  await p.locator(".panel-body").evaluate((el) => { el.scrollTop = 900; });
+  let at = 0; // the page inside takes its height a moment after its words are there
+  for (let i = 0; i < 50 && at < 400; i++) {
+    at = await p.locator(".panel-body").evaluate((el) => { el.scrollTop = 900; return el.scrollTop; });
+    if (at < 400) await p.waitForTimeout(100);
+  }
+  assert.ok(at >= 400, `the page never grew: scrolled to ${at}`);
   plan.steps[0] = { ...plan.steps[0], state: "succeeded", job_id: "e" };
   jobs = [{ id: "e", session_id: s.id, plan_step_id: "s1", title: "Score the base", kind: "eval", state: "succeeded",
     result: { passed: 2, tasks: 9, ungraded: 0 }, time: { started: now() - 5, ended: now() } }];
   const news = live.getByRole("button", { name: "Scores are in ↑" });
   await news.waitFor({ timeout: 15000 });
-  assert.equal(await live.locator("#live-data").getAttribute("open"), "", "what is being read stays open");
+  assert.ok(await doc.isVisible(), "what is being read stays open");
   await news.click();
-  await live.locator("#live-scores[open]").waitFor();
-  assert.equal(await live.locator("#live-data").getAttribute("open"), null);
+  await doc.getByText("Written before the latest result.").waitFor(); // still the newest page, and it says what it predates
   await board.getByText("1 of 2 done").waitFor({ timeout: 20000 });
   await board.getByRole("button", { name: /Score the base/ }).click();
   await board.getByText("2 of 9 passed").waitFor();
@@ -441,7 +510,7 @@ test("the plan is approved in Live, then stays drawn as a board that follows the
   await p.close();
 });
 
-test("steps stopped and run again say running, then done, on the board and in the full plan", async () => {
+test("steps stopped and run again say running, then done, in the list and in the full plan", async () => {
   const s = await api(A, "POST", "/api/session", { title: "Run again" });
   const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 700 } });
   const now = () => Date.now() / 1000;
@@ -454,10 +523,10 @@ test("steps stopped and run again say running, then done, on the board and in th
   await p.route("**/api/session/*/plan", r => r.fulfill({ json: plan }));
   await p.goto(page(A, `#/c/${s.id}`));
   const board = p.locator(".live-panel").getByRole("region", { name: "Plan progress" });
-  await board.locator(".board-box.st-stopped").nth(1).waitFor({ timeout: 8000 });
+  await board.locator(".plan-row.st-stopped").nth(1).waitFor({ timeout: 8000 });
   assert.equal(await board.locator(".st-failed").count(), 0, "a stopped job did not fail");
   plan.steps = [again(plan.steps[0], "a3"), again(plan.steps[1], "a4")];
-  await board.locator(".board-box.st-running").nth(1).waitFor({ timeout: 20000 });
+  await board.locator(".plan-row.st-running").nth(1).waitFor({ timeout: 20000 });
   await board.getByText("step 1 of 2").waitFor();
   await board.getByRole("button", { name: "Full plan" }).click();
   await board.locator(".pstep.st-running").nth(1).waitFor(); // the full plan loads when it is opened
@@ -467,12 +536,90 @@ test("steps stopped and run again say running, then done, on the board and in th
   plan.steps[0] = { ...plan.steps[0], state: "succeeded", ended: now() };
   plan.others = [{ job_id: "j-x", title: "A run nobody placed", started: now(), fits: [{ id: "screen", label: "Screen the models" }, { id: "rival", label: "Score the rival" }] },
     { job_id: "j-y", title: "Install the packages", started: now(), fits: [] }];
-  await board.locator(".board-box.st-done").waitFor({ timeout: 20000 });
+  await board.locator(".plan-row.st-done").waitFor({ timeout: 20000 });
   const also = board.getByLabel("Also running");
   await also.getByText("A run nobody placed").waitFor();
   await also.getByText("not on a step yet").waitFor();
   await also.getByText("could be: Screen the models or Score the rival").waitFor();
   await also.getByText("Install the packages").waitFor();
+  await p.close();
+});
+
+test("the recipe page says what is trained now and how it got there, not the recipe first filed", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "Moved on" });
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 900 } });
+  const run = (id, base_model, method, started, more) => ({ id, chat: s.id, title: `Run ${id}`, parent: null, state: "trained", method, base_model, script: false, started, ended: started + 60,
+    cost_usd: 1, cost_estimated: false, models: [], data: [], score: null, scores: [], own_scores: [], settings: { epochs: 3 }, jobs: [], ...more });
+  await p.route("**/api/job", r => r.fulfill({ json: [{ id: "t", session_id: s.id, title: "Run c", kind: "train", state: "succeeded", time: { started: 3000, ended: 3060 } }] }));
+  await p.route(/\/api\/training\?/, r => r.fulfill({ json: { at: 1, other: [], runs: [run("d", "x/Other", "sft", 4000, { state: "stopped" }), run("c", "g/Gemma-12B", "dpo", 3000), run("b", "g/Gemma-12B", "sft", 2000), run("a", "q/Qwen-4B", "sft", 1000)] } }));
+  await p.route("**/api/session/*/recipes", r => r.fulfill({ json: { data: {}, history: [], training: { base_model: "q/Qwen-4B", method: "sft" } } }));
+  await p.route("**/api/session/*/plan", r => r.fulfill({ json: { id: "m", session_id: s.id, approved: true, estimate_usd: 0, spent_usd: 0, steps: [],
+    approvals: [{ revision: 1, at: 1900, goal: "", steps: [], differs: { items: [{ part: "base model", design: "q/Qwen-4B", plan: "g/Gemma-12B" }], why: "The person chose Gemma after Qwen moved little." } }] } }));
+  await p.route("**/api/artifacts", r => r.fulfill({ json: [{ id: "recipe", session_id: s.id, tab: "live", title: "Train Qwen", version: 1, kind: "recipe_design", links: [], summary: "", created: new Date().toISOString() }] }));
+  await p.goto(page(A, `#/c/${s.id}/recipe`));
+  const live = p.locator(".live-panel");
+  await live.locator(".kt-now").getByText("Gemma-12B").waitFor({ timeout: 8000 });
+  assert.deepEqual(await live.locator(".kt-stages strong:visible").allInnerTexts(), ["Changed to DPO", "Changed to Gemma-12B", "Started with Qwen-4B, SFT"]);
+  assert.equal(await live.getByText("You chose Gemma after Qwen moved little.").count(), 1);
+  await live.getByText(/Tried since, with no model from it: Run d \(stopped\)/).waitFor();
+  assert.equal(await live.locator(".doc-title").isVisible(), false, "the old recipe is folded");
+  await live.getByText("The recipe this chat started from").click();
+  await live.locator(".doc-title").getByText("Train Qwen").waitFor();
+  await p.close();
+});
+
+test("another chat's log, score or page never opens in this chat, and says where it is", async () => {
+  const [s, o] = [await api(A, "POST", "/api/session", { title: "Mine" }), await api(A, "POST", "/api/session", { title: "Theirs" })];
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 900 } });
+  await p.route("**/api/job", r => r.fulfill({ json: [{ id: "theirs", session_id: o.id, chat_id: o.id, title: "Secret work", kind: "command", state: "running", time: { started: 1 } }] }));
+  await p.route("**/api/artifacts", r => r.fulfill({ json: [{ id: "pg", session_id: o.id, chat_id: o.id, tab: "notes", title: "Secret page", version: 1, kind: "note", links: [], summary: "", created: new Date().toISOString() }] }));
+  // the server names the chat and sends nothing of the record (tests/test_chat_records.py), and only when it is told who asks
+  for (const what of ["job/theirs", "eval/e1", "artifacts/pg", "artifacts/unlisted"]) await p.route(new RegExp(`/api/${what}`), r =>
+    r.fulfill({ json: r.request().url().includes(`session=${s.id}`) ? { elsewhere: { chat: o.id, title: "Theirs" } } : { title: "Secret" } }));
+  const live = p.locator(".live-panel");
+  for (const [at, what] of [["logs/theirs", "work"], ["evaluations/e1", "score"], ["notes/pg", "page"], ["notes/unlisted", "page"]]) {
+    await p.goto(page(A, `#/c/${s.id}/${at}`));
+    await live.getByText(`This ${what} is another chat's`).waitFor({ timeout: 8000 });
+    await live.getByText("It belongs to “Theirs”.").waitFor();
+    assert.ok((await live.getByRole("link", { name: "Open it there" }).getAttribute("href")).startsWith(`#/c/${o.id}/`));
+    assert.equal(await live.getByText(/Secret|do it/).count() + await live.getByRole("button", { name: "Cancel" }).count(), 0);
+  }
+  await p.close();
+});
+
+test("a step says what it waits for, why its last try failed in a sentence, and which runs the plan does not cover", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "Plain plan" });
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 900 } });
+  const now = Date.now() / 1000;
+  const runs = [{ job_id: "a", state: "failed", title: "Train" }, { job_id: "b", state: "running", title: "Resume from step 106" }];
+  const plan = { id: "w", session_id: s.id, approved: true, estimate_usd: 0, spent_usd: 0, goal: "Design", assumes: [], beyond: [{ job_id: "z", title: "Round 2" }], steps: [
+    { id: "one", label: "Score, then train", kind: "command", state: "running", job_id: "b", all_runs: runs },
+    { id: "two", label: "Final test", kind: "command", state: "ready", waits_for: "one", last_try: "failed", job_id: "c", all_runs: [{ job_id: "c", state: "failed", title: "Final test" }] }] };
+  const job = (id, title, state, more) => ({ id, session_id: s.id, title, kind: "command", state, time: { started: now - 900, ...(state === "running" ? {} : { ended: now - 500 }) }, ...more });
+  const log = "RuntimeError: exit code 1. Last log lines:\nv2s296 U1 raw wer 0.053\nImportError: Unsloth needs a newer transformers\nWrote (files created): 0 files under /tmp";
+  let jobs = [job("a", "Train", "failed", { error: log, failure: { kind: "import", evidence: "ImportError: Unsloth needs a newer transformers" } }),
+    job("b", "Resume from step 106", "running"), job("c", "Final test", "failed", { error: log })];
+  await p.route("**/api/session/*/plan", r => r.fulfill({ json: plan }));
+  await p.route("**/api/job", r => r.fulfill({ json: jobs }));
+  await p.goto(page(A, `#/c/${s.id}`));
+  const live = p.locator(".live-panel"), board = live.getByRole("region", { name: "Plan progress" });
+  const two = board.getByRole("button", { name: /Final test/ });
+  await two.getByText("waiting for step 1").waitFor({ timeout: 8000 });
+  await two.getByText("last try failed").waitFor();
+  assert.equal(await board.locator(".plan-row.st-failed").count(), 0);
+  await board.getByText("now: Resume from step 106 · 2 runs, 1 failed").waitFor();
+  await board.getByText(/1 training or scoring run since this plan is not on it/).waitFor();
+  await board.getByRole("button", { name: /Score, then train/ }).click();
+  await board.getByText("A package it needs is missing or the wrong version.").waitFor();
+  await board.locator(".plan-in").getByText("ImportError: Unsloth needs a newer transformers").waitFor();
+  await two.getByText("ImportError: Unsloth needs a newer transformers").waitFor(); // the last try's reason is on its row
+  assert.equal(await live.getByText(/Last log lines|v2s296|Wrote \(/).count(), 0, "no raw log on the page");
+  // it ends, and nothing is trying again: the failure stands on its own step, said once
+  jobs = [jobs[0], job("b", "Resume from step 106", "failed", { error: "x", failure: { kind: "timeout", evidence: "" } }), jobs[2]];
+  plan.steps[0] = { ...plan.steps[0], state: "failed", all_runs: [runs[0], { ...runs[1], state: "failed" }] };
+  await board.locator(".plan-row.st-failed > button").getByText("It ran out of time.").waitFor({ timeout: 20000 });
+  await board.getByText("Nothing has tried it again yet.").waitFor();
+  assert.equal(await live.getByRole("region", { name: "Not fixed yet" }).count(), 0);
   await p.close();
 });
 
@@ -483,15 +630,18 @@ test("the agent's notes keep their place when the recipe is saved again, and say
   await p.route("**/api/job", r => r.fulfill({ json: [{ id: "j", session_id: s.id, title: "Score base", kind: "eval", state: "succeeded",
     result: { passed: 5, tasks: 9, ungraded: 0 }, time: { started: Date.now() / 1000 - 600, ended: Date.now() / 1000 - 300 } }] }));
   await p.route("**/api/artifacts", r => r.fulfill({ json: [
-    { id: "recipe", session_id: s.id, tab: "live", title: "The recipe", version: 6, kind: "recipe_design", created: ago(10) },
-    { id: "notes", session_id: s.id, tab: "live", title: "Why this model", version: 1, kind: "run_overview", created: ago(900) }] }));
+    { id: "recipe", session_id: s.id, tab: "live", title: "The recipe", version: 6, kind: "recipe_design", links: [], summary: "", created: ago(10) },
+    { id: "notes", session_id: s.id, tab: "live", title: "Why this model", version: 1, kind: "run_overview", links: [], summary: "", created: ago(900) }] }));
   await p.goto(page(A, `#/c/${s.id}`));
   const live = p.locator(".live-panel");
-  await live.locator("#live-scores").waitFor({ timeout: 8000 });
-  assert.match(await live.locator("#live-notes > summary").innerText(), /Why this model/);
-  await live.locator("#live-recipe[open]").getByRole("article", { name: "The recipe" }).waitFor();
-  await live.locator("#live-notes > summary").click();
+  // the recipe is newer, but it is one line that leads to its page; the notes keep theirs
+  await live.getByRole("region", { name: "Recipe" }).getByRole("link", { name: /The recipe/ }).waitFor({ timeout: 8000 });
   await live.getByRole("article", { name: "Why this model" }).getByText("Written before the latest result.").waitFor();
+  const menu = p.getByRole("navigation", { name: "This chat" });
+  await menu.getByRole("link", { name: /Notes/ }).click();
+  await live.locator(".tr-list").getByRole("link", { name: /Why this model/ }).click();
+  await live.locator(".doc-title").getByText("Why this model").waitFor();
+  assert.match(await menu.locator("[aria-current]").innerText(), /Notes/);
   await p.close();
 });
 
@@ -503,13 +653,13 @@ test("a runs page has its place in Live before any job ran, and a subagent's job
   await p.route("**/api/artifacts", r => r.fulfill({ json: [{ id: "sweep", session_id: s.id, tab: "runs", title: "Sweep so far",
     version: 1, kind: "report", links: [], blocks: [], created: new Date().toISOString() }] }));
   await p.goto(page(A, `#/c/${s.id}`));
-  const runs = p.locator("#live-runs");
-  await runs.waitFor({ timeout: 5000 });
-  assert.match(await runs.innerText(), /Sweep so far/);
+  const menu = p.getByRole("navigation", { name: "This chat" });
+  await menu.getByRole("link", { name: /Notes/ }).waitFor({ timeout: 5000 });
   await p.evaluate(() => window.dispatchEvent(new CustomEvent("opentrain:open-live", { detail: "sweep" })));
-  await until(async () => (await runs.getAttribute("open")) === "");
+  await p.locator(".live-panel .doc-title").getByText("Sweep so far").waitFor();
   jobs = [{ id: "sub", session_id: "ses_helper", chat_id: s.id, title: "Helper's run", kind: "command", state: "running",
     time: { started: Date.now() / 1000 } }];
+  await menu.getByRole("link", { name: /Overview/ }).click();
   await p.getByRole("region", { name: "Current work" }).getByText("Helper's run").waitFor({ timeout: 25000 });
   await p.close();
 });
@@ -554,5 +704,31 @@ test("the model picker shows what a model holds and sets how hard it thinks in t
   await p.getByPlaceholder("Search models").fill("plain");
   await p.locator(".mp-opt", { hasText: "Plain" }).click();
   await until(async () => (await pop.count()) === 0); // nothing to pick for it: one click, as before
+  await p.close();
+});
+
+test("the sidebar is the open chat's menu: Live, then the conversation; the other chats are one click away", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "Has a page" });
+  const empty = await api(A, "POST", "/api/session", { title: "Nothing yet" });
+  const p = await browser.newPage({ storageState });
+  await p.route("**/api/artifacts", (r) => r.fulfill({ json: [{ id: "known", session_id: s.id, title: "What we know", version: 1, kind: "report", links: [], summary: "",
+    created: new Date().toISOString() }] }));
+  await p.goto(page(A, `#/c/${s.id}`));
+  const menu = p.getByRole("navigation", { name: "This chat" }), side = p.getByRole("complementary", { name: "Chats" });
+  await side.getByRole("navigation", { name: "This chat" }).getByRole("link", { name: /Notes/ }).waitFor();
+  const x = async (l) => (await p.locator(l).boundingBox()).x;
+  assert.ok((await x(".panel-col")) < (await x(".chat-col")), "Live is beside its menu");
+  assert.equal(await side.locator(".side-group").count(), 0);
+  await p.getByRole("button", { name: "Hide Live" }).click();
+  await menu.getByRole("link", { name: /Overview/ }).click(); // the menu brings Live back
+  await p.locator(".panel-col").waitFor();
+  await p.keyboard.press("ControlOrMeta+b"); // no sidebar: the menu is on top of Live
+  await p.locator(".panel-col").getByRole("navigation", { name: "This chat" }).waitFor();
+  await p.keyboard.press("ControlOrMeta+b");
+  await side.getByRole("button", { name: /Has a page/ }).click();
+  await side.getByRole("link", { name: /Nothing yet/ }).click();
+  await until(() => p.url().endsWith(empty.id));
+  await side.locator(".side-group").first().waitFor(); // nothing in Live yet: the chats stay listed
+  await until(async () => (await menu.count()) === 0 || !(await menu.isVisible()));
   await p.close();
 });

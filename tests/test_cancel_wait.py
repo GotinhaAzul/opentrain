@@ -86,7 +86,7 @@ def test_a_cancel_leaves_a_server_others_are_waiting_for(monkeypatch):
     from opentrain.serve import gpus
 
     monkeypatch.setattr(modal_backend, "serving_key", lambda: "k")
-    monkeypatch.setattr(gpus, "modal_stop", lambda a, **k: pytest.fail("stopped a server another job waits for"))
+    monkeypatch.setattr(gpus, "modal_stop", lambda a, **k: pytest.fail("stopped a server another run waits for"))
     monkeypatch.setitem(modal_backend._waiters, "Qwen/Q", 2)
     stop, lines = threading.Event(), []
     _cancel_soon(stop)

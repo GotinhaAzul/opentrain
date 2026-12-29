@@ -1,3 +1,4 @@
+import { Elsewhere, type Other } from "./Elsewhere";
 import { useState } from "react";
 import { api, DatasetSummary, EvalRow, EvalSummary, Version } from "../api";
 import { useApp } from "../App";
@@ -68,11 +69,13 @@ export function RunEvalModal({ dataset, onClose, model: initialModel }: { datase
 type EvalDetailT = EvalSummary & { rows: EvalRow[]; grader: any };
 
 export function EvalDetail({ id }: { id: string }) {
-  const { data, error } = useAsync(() => api.get<EvalDetailT>(`/api/eval/${id}`), [id]);
+  const { sid } = useApp();
+  const { data, error } = useAsync(() => api.get<EvalDetailT & Other>(`/api/eval/${id}${sid ? `?session=${encodeURIComponent(sid)}` : ""}`), [id, sid]);
   const [show, setShow] = useState<"all" | "failed" | "passed">("all");
   const [open, setOpen] = useState<string | null>(null);
   if (error) return <div className="page"><div className="page-inner"><Empty title="Eval not found">{error}</Empty></div></div>;
   if (!data) return <div className="page"><div className="page-inner row muted"><span className="spinner" /> Loading…</div></div>;
+  if (data.elsewhere) return <Elsewhere what="score" of={data.elsewhere} page="evaluations" id={id} />;
   const s = data.summary;
   const rows = data.rows.filter((r) => show === "all" || (show === "failed" ? !r.passed : r.passed));
   return (

@@ -63,7 +63,7 @@ class WorkError(ValueError):
 
 def _unsettled(i: dict[str, Any]) -> str:
     """Why an item whose jobs all ended is still open: nobody saw how they came out."""
-    return (f"job {', '.join(i['unsettled'])} ended without its outcome being seen: `plan item` settles it, from the job's "
+    return (f"run {', '.join(i['unsettled'])} ended without its outcome being seen: `plan item` settles it, from the run's "
             "own output") if i.get("unsettled") else ""
 
 
@@ -322,6 +322,13 @@ def _short_of(planned: list[dict[str, Any]], built: list[dict[str, Any]]) -> lis
 
 
 def _synced(project: Any, sid: str) -> dict[str, Any] | None:
+    from opentrain import scope
+
+    with scope.chat(project, sid):  # also read for the turn's state line, outside any tool call
+        return _sync(project, sid)
+
+
+def _sync(project: Any, sid: str) -> dict[str, Any] | None:
     """The work list with each item's status read from the jobs bound to it (see the module), saved when it
     changed. An item the agent moved itself keeps its status until another job of its starts."""
     from opentrain.kernel.store import lock_for
@@ -387,7 +394,7 @@ def _from_jobs(project: Any, i: dict[str, Any]) -> dict[str, Any]:
                             **({"eval": ev} if (ev := _job_eval(project, j)) else {})} for j in jobs]
         if status == "failed":  # every launch failed: the reason is what the jobs recorded, not a verdict on the idea
             kinds = dict.fromkeys(str((j.get("failure") or {}).get("kind") or j.get("state")) for j in jobs)
-            new["reason"] = f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} ended without success: " + \
+            new["reason"] = f"{len(jobs)} run{'s' if len(jobs) != 1 else ''} ended without success: " + \
                 ", ".join(k.replace("_", " ") for k in kinds)
             new["reason_from"] = "jobs"
         elif new.pop("reason_from", None):  # a job of it succeeded since: the launch failures are no longer why
@@ -419,11 +426,20 @@ def within_noise(project: Any, a: str, b: str, p_bar: float | None = None) -> bo
     """Whether eval ``a`` and eval ``b`` cannot be told apart on the rows both graded (the two-sided paired test
     eval comparisons use, at ``p_bar``: ``evals.datasets.NOISE_P`` unless given); None when they did not measure the same thing (``autonomy._alike``), share no
     graded rows, or cannot be read. Read from the numbers, never from a comparison's words."""
+    from opentrain.evals.datasets import NOISE_P
+
+    pair = paired(project, a, b)
+    return None if pair is None else pair["p"] > (NOISE_P if p_bar is None else p_bar)
+
+
+def paired(project: Any, a: str, b: str) -> dict[str, Any] | None:
+    """Eval ``a`` beside eval ``b`` on the rows both graded: ``gain`` (``a``'s mean less ``b``'s on those rows), ``p`` (two-sided),
+    ``rows`` (how many both graded) and ``of`` (how many either tried). None as ``within_noise`` says."""
     ra, rb = score_exists(project, a), score_exists(project, b)
     if not ra or not rb:
         return None
     try:
-        from opentrain.evals.datasets import NOISE_P, _graded
+        from opentrain.evals.datasets import _graded
         from opentrain.evals.harness.decisions.stats import paired_test
         from opentrain.kernel.autonomy import _alike
 
@@ -435,9 +451,10 @@ def within_noise(project: Any, a: str, b: str, p_bar: float | None = None) -> bo
             return None
         ca, cb = [ga[i]["score"] for i in common], [gb[i]["score"] for i in common]
         p = min(1.0, 2 * min(paired_test(ca, cb)["p"], paired_test(cb, ca)["p"]))
+        tried = {r["id"] for rec in (ra, rb) for r in rec.get("rows") or []}
     except Exception:  # noqa: BLE001 - unreadable records: no claim either way
         return None
-    return p > (NOISE_P if p_bar is None else p_bar)
+    return {"rows": len(common), "of": len(tried), "gain": (sum(ca) - sum(cb)) / len(common), "p": p}
 
 
 def _worse(project: Any, sid: str, a: str, b: str) -> bool:
@@ -508,7 +525,7 @@ def update(project: Any, sid: str, item: str, status: str, reason: str = "", evi
         if status == "scored" and not any(x["type"] == "eval" or (x["type"] == "job" and x.get("state") == "succeeded")
                                           for x in refs):
             raise WorkError("Not recorded: nothing bound to this item or named in `evidence` has a recorded eval "
-                            "or a succeeded job, so it cannot be scored yet. Name the eval or job (eval:<id>, "
+                            "or a succeeded run, so it cannot be scored yet. Name the eval or run (eval:<id>, "
                             "job:<id>), or run it with `item: " + it["id"] + "`")
         if status in NEEDS_REASON and not reason:
             raise WorkError(f"To mark it {status}, say why in a sentence (`reason`)")
@@ -666,14 +683,16 @@ def _target(project: Any, sid: str) -> Any:
 def scores(project: Any, sid: str) -> list[dict[str, Any]]:
     """What was scored in this chat (``evals.scoreboard``): its evals and its subagents', and any eval a
     work item names as its evidence."""
+    from opentrain import scope
     from opentrain.evals.scoreboard import scoreboard
     from opentrain.kernel.autonomy import _chat_evals
 
     found = {r["id"]: r for r in _chat_evals(project, sid)}
-    for i in (_synced(project, sid) or {}).get("items") or []:
-        for e in i.get("evidence") or []:
+    items = (_synced(project, sid) or {}).get("items") or []
+    with scope.chat(project, sid):
+        for e in (e for i in items for e in i.get("evidence") or []):
             ref = e.get("eval") or e.get("id")
-            if e["type"] in ("eval", "job") and ref not in found and (ev := score_exists(project, ref)):
+            if e["type"] in ("eval", "job") and ref not in found and (ev := score_exists(project, ref)) and scope.ours(ev.get("session_id")):
                 found[ref] = ev
     newest = sorted(found.values(), key=lambda r: float(r.get("time") or 0), reverse=True)
     return scoreboard(newest, lambda r: r.get("version") or r.get("target"))
@@ -742,7 +761,7 @@ def _self_scored_text(project: Any, sid: str) -> str:
                 newest[sc["metric"]] = (sc["value"], r.get("job") or "")
     if not newest:
         return "nothing scored"
-    said = ", ".join(f"{m} {v:.4g} (job {j})" for m, (v, j) in newest.items())
+    said = ", ".join(f"{m} {v:.4g} (run {j})" for m, (v, j) in newest.items())
     return f"no recorded score; self-scored by its own scripts (not frozen): {said}"
 
 
@@ -847,5 +866,5 @@ def bind_tools(reg: Any) -> None:
         if t is None or BIND in t.schema.get("properties", {}):
             continue
         t.schema = {**t.schema, "properties": {**t.schema.get("properties", {}), BIND: {
-            "type": "string", "description": "the work item (or plan step) this job is for"}}}
+            "type": "string", "description": "the work item (or plan step) this run is for"}}}
         t.binds = True

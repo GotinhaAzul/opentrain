@@ -677,7 +677,7 @@ def describe(spec: dict[str, Any]) -> str:
         return (f"script: {spec.get('command') if isinstance(spec.get('command'), str) else shlex.join(spec['command'])}"
                 + cut)
     if k == "python":
-        return f"reward function in {spec.get('path') or 'the job'}" + cut
+        return f"reward function in {spec.get('path') or 'the run'}" + cut
     if k == "regex" and spec.get("pattern"):
         if "answer" in re.compile(spec["pattern"]).groupindex:
             return f"extracts /{spec['pattern']}/ and compares it with the reference"

@@ -703,7 +703,7 @@ def test_the_same_launch_again_is_refused_before_it_builds_the_set_a_second_time
         ctx.for_item = item
         first = asyncio.create_task(call())
         await asyncio.to_thread(building.wait, 10)
-        with pytest.raises(ToolError, match="already starting its job"):
+        with pytest.raises(ToolError, match="already starting its run"):
             await call()
         assert len(builds) == 1
         go_on.set()

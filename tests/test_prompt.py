@@ -103,7 +103,7 @@ def test_the_facts_are_worked_out_once_per_chat(tmp_path, monkeypatch):
 
 def test_rules_for_the_agents_own_code_and_the_turn_state():
     text = prompt.DEFAULT
-    for rule in ("disk is gone when the job ends", "Every value in what you run is real", "`[Now: ...]`", "a forecast, not a limit",
+    for rule in ("disk is gone when the run ends", "Every value in what you run is real", "`[Now: ...]`", "a forecast, not a limit",
                  "check it against the real inputs", "`status report`"):
         assert rule in text, rule
     for gone in ("renamed or removed", "pin every dependency", "flash-attention", "accumulation steps",
@@ -216,5 +216,5 @@ def test_shared_data_is_explained_before_it_is_judged():
     assert "one real row in plain words before any problems" in text and "which meanings are guesses" in text
     assert "one Data page that shows it" in text  # a person who shares data sees it without asking for charts
     skills = Skills().all()
-    assert "without naming a training job" in skills["data/explain"].description
+    assert "without naming a training run" in skills["data/explain"].description
     assert "data/explain" in skills["data/tasks"].description  # the neighbour says where understanding goes

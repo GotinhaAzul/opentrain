@@ -51,7 +51,7 @@ def _wait(jobs, jid, timeout=30.0, until=DONE):
         if j["state"] in until:
             return j
         time.sleep(0.05)
-    raise AssertionError(f"job {jid} did not end: {jobs.get(jid)}")
+    raise AssertionError(f"run {jid} did not end: {jobs.get(jid)}")
 
 
 def _go_mrvubd(env, **more):
@@ -93,7 +93,7 @@ def test_a_sigterm_to_the_server_leaves_the_modal_training_running_and_the_next_
     env.jobs.close()  # what the SIGTERM handler does
     time.sleep(1.5)
     got = env.jobs.get(j["id"])
-    assert not stopped.exists(), "shutting the server down ran the job's stop on Modal"
+    assert not stopped.exists(), "shutting the server down ran the run's stop on Modal"
     assert got["state"] == "running" and got.get("detached_at")
     # the next server: Modal now says the app stopped, and the volume says the entry exited 0
     _modal_says(monkeypatch, "stopped", exit_code=0)
@@ -193,10 +193,10 @@ def test_a_pid_given_to_another_program_is_never_followed_or_stopped(env):
     other = subprocess.Popen(["sleep", "30"], start_new_session=True)
     try:
         j = env.project.store.create("job", {
-            "session_id": env.sid, "kind": "command", "title": "old job", "state": "running", "pid": other.pid,
+            "session_id": env.sid, "kind": "command", "title": "old run", "state": "running", "pid": other.pid,
             "command": "python train.py", "workdir": str(env.dir), "began": time.time() - 900,
             "deadline": time.time() - 60, "time": {"created": time.time() - 900, "started": time.time() - 900}})
-        path = procs.record(env.project.state, other.pid, owner=j["id"], what="old job", resumable=True)
+        path = procs.record(env.project.state, other.pid, owner=j["id"], what="old run", resumable=True)
         path.write_text(json.dumps({**json.loads(path.read_text()), "lstart": "Mon Jan  1 00:00:00 2024"}))
         again = Jobs(env.project)
         try:
@@ -342,7 +342,7 @@ def test_the_restart_reminder_says_what_this_start_did_not_a_fixed_story(env):
         "failed": []}
     text = Runner(env.project).restarted(env.sid)
     assert "tool calls that were running were stopped" not in text and "keep running" not in text
-    assert f"job {j['id']}" in text and "process 56388" in text and "dev_local.py" in text
+    assert f"run {j['id']}" in text and "process 56388" in text and "dev_local.py" in text
 
 
 # ------------------------------------------------------------------ RC7: facts say what was measured, and when

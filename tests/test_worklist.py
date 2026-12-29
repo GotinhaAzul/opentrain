@@ -59,7 +59,7 @@ def test_what_the_recipe_proposes_is_an_item_and_unsupported_fields_are_not_run(
     record_self_scored(p.state, "job_0", ['{"metric": "pass@1", "value": 0.2}'], session_id="ses_other")
     first = worklist.report_lines(p, "ses_a")[0]
     assert first.startswith("Delivered: no recorded score; self-scored by its own scripts (not frozen): "
-                            "pass@1 0.61 (job job_9)") and "job_0" not in first
+                            "pass@1 0.61 (run job_9)") and "job_0" not in first
     assert "w1 Main plan: sft on org/base: not done" in lines[2]
     assert any("not_run (unsupported: training.reward)" in ln for ln in lines)
 
@@ -139,7 +139,7 @@ def test_an_exit_0_whose_log_ends_in_an_error_leaves_its_item_open_until_it_is_s
     job = run(log_ends_in="ValueError: no rows")
     assert now()["status"] == "running" and not now()["done"] and now()["unsettled"] == [job]
     assert item in [i["id"] for i in worklist.open_items(p, "ses_a")]
-    assert f"job {job} ended without its outcome being seen" in "\n".join(worklist.report_lines(p, "ses_a"))
+    assert f"run {job} ended without its outcome being seen" in "\n".join(worklist.report_lines(p, "ses_a"))
     if said == "item done":
         worklist.update(p, "ses_a", item, "done")
     elif said == "ran again":

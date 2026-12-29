@@ -1,13 +1,17 @@
+import { workKind } from "../kinds";
 import { JobGraphs } from "./JobGraphs";
 import { ExperimentCard, Outcome } from "./Experiment";
-import { useEffect, useRef } from "react";
 import { api, Job, ServerEvent } from "../api";
 import { useResource } from "../useResource";
 import { useApp } from "../App";
 import { go } from "../place";
 import { ago, dur, Empty, money, toastError } from "../ui";
+import { Elsewhere, type Other } from "./Elsewhere";
+import { whyFailed, whyInShort } from "../why";
 import { JobCard } from "./Transcript";
-import { useJobTail } from "./JobPhase";
+import { JobLog } from "./JobLog";
+import { Copy, Facts, Pairs, Pill, type State, Tell } from "./kit";
+import { runHref, settingText, useTraining } from "../training";
 
 export default function Jobs({ id }: { id?: string }) {
   const { jobs } = useApp();
@@ -17,9 +21,9 @@ export default function Jobs({ id }: { id?: string }) {
   const done = jobs.filter((j) => j.state !== "running");
   return (
     <div className="page"><div className="page-inner">
-      <div className="page-head"><div><h1>Jobs</h1><p>Imports, labelling, evals and training. They keep running when you close the tab.</p></div></div>
+      <div className="page-head"><div><h1>All work</h1><p>Every import, eval, training step and script, one by one. They keep running when you close the tab.</p></div></div>
       {running.length > 0 && <div style={{ display: "grid", gap: 10, marginBottom: 24 }}>{running.map((j) => <JobCard key={j.id} job={j} />)}</div>}
-      {jobs.length === 0 ? <div className="card"><Empty title="No jobs yet">Evals, labelling and training show up here while they run.</Empty></div> : done.length > 0 && (
+      {jobs.length === 0 ? <div className="card"><Empty title="Nothing has run yet">Evals, labelling and training show up here while they run.</Empty></div> : done.length > 0 && (
         <div className="card">
           <div className="card-head"><h3>Finished</h3></div>
           <table className="table">
@@ -27,7 +31,7 @@ export default function Jobs({ id }: { id?: string }) {
             <tbody>
               {done.map((j) => (
                 <tr key={j.id} className="click" onClick={() => go("jobs", j.id)}>
-                  <td><span className="badge">{j.kind}</span></td>
+                  <td><span className="badge">{workKind(j)}</span></td>
                   <td>{j.title}</td>
                   <td className="small">{result(j)}</td>
                   <td className="num muted">{j.time?.started && j.time?.ended ? dur(j.time.ended - j.time.started) : ""}</td>
@@ -44,7 +48,7 @@ export default function Jobs({ id }: { id?: string }) {
 }
 
 function result(j: Job) {
-  if (j.state === "failed") return <span className="err">{(j.error || "failed").slice(0, 120)}</span>;
+  if (j.state === "failed") return <span className="err">{whyInShort(j)}</span>;
   if (j.state === "cancelled") return <span className="muted">cancelled</span>;
   if (["sample", "eval"].includes(j.kind)) return <Outcome job={j} />;
   const r = j.result || {};
@@ -54,37 +58,56 @@ function result(j: Job) {
   return <span className="ok">done</span>;
 }
 
+const ENDS: Record<Job["state"], [State, string]> = { running: ["busy", "Running"], succeeded: ["plain", "Done"], failed: ["bad", "Failed"], cancelled: ["plain", "Stopped"] };
+
+/** One piece of work: how it ended, what it was for, what came out of it, and its log. */
 export function JobDetail({ id, job }: { id: string; job?: Job }) {
-  // The job and its log, refreshed every 2 s while it runs and on its events, so the log follows along.
-  const fetched = useResource<Job>(`/api/job/${encodeURIComponent(id)}`, { events: (e) => ofJob(e, id) });
-  const j = job ?? fetched.data;
-  // not loaded yet counts as running, so the log polls until the job says otherwise
-  const { lines } = useJobTail({ id, state: j?.state ?? "running" }, true, { tail: 1000, every: 2000 });
-  const pre = useRef<HTMLPreElement>(null);
-  useEffect(() => {
-    if (pre.current) pre.current.scrollTop = pre.current.scrollHeight;
-  }, [lines]);
+  const { sid } = useApp();
+  const fetched = useResource<Job & Other & { command?: string }>(`/api/job/${encodeURIComponent(id)}${sid ? `?session=${encodeURIComponent(sid)}` : ""}`, { events: (e) => ofJob(e, id) });
+  const chat = job?.chat_id ?? fetched.data?.chat_id ?? fetched.data?.session_id;
+  const run = useTraining(chat, !!chat).data?.runs.find((r) => r.jobs.some((x) => x.id === id));
+  if (fetched.data?.elsewhere) return <Elsewhere what="work" of={fetched.data.elsewhere} page="logs" id={id} />;
+  const j = fetched.data ?? job;
+  if (!j && fetched.error) return <Empty title="Could not open this work">{fetched.error.message}</Empty>;
   if (!j) return <div className="page"><div className="page-inner row muted"><span className="spinner" /> Loading…</div></div>;
+  const [state, word] = ENDS[j.state] ?? ["plain", j.state], measures = ["sample", "eval"].includes(j.kind);
+  const why = run?.jobs.find((x) => x.id === id)?.why, command = fetched.data?.command;
   return (
-    <div className="page"><div className="page-inner">
-      <div className="page-head">
-        <div className="grow"><div className="small muted"><a href="#/jobs">Jobs</a> /</div><h1>{j.title}</h1><p className="mono small">{j.id}</p></div>
-        <div className="actions">
-          {j.session_id && <button className="btn" onClick={() => go("chat", j.session_id!)}>open conversation</button>}
-          {j.state === "running" && <button className="btn danger" onClick={() => api.post(`/api/job/${j.id}/cancel`).catch(toastError)}>Cancel</button>}
-        </div>
-      </div>
-      <div style={{ marginBottom: 16 }}>{["sample", "eval"].includes(j.kind) ? <ExperimentCard job={j} /> : <JobCard job={j} />}</div>
-      {!!j.views?.length && <div style={{ marginBottom: 16 }}><JobGraphs job={j} /></div>}
-      {j.result && !["sample", "eval"].includes(j.kind) && <div className="card card-pad" style={{ marginBottom: 16 }}>
-        <h3 style={{ marginBottom: 8 }}>Result</h3>
-        {j.result.eval && <p style={{ marginTop: 0 }}><a href={`#/evals/${j.result.eval}`}>Open the eval</a></p>}
-        <pre className="logs" style={{ maxHeight: 240 }}>{JSON.stringify(j.result, null, 2)}</pre>
-      </div>}
-      <h3 style={{ marginBottom: 8 }}>Log</h3>
-      <pre className="logs" ref={pre}>{lines.length ? lines.join("\n") : "No log lines."}</pre>
+    <div className="page"><div className="page-inner kt-job">
+      <header className="pf-head">
+        {!sid && <div className="small muted"><a href="#/jobs">All work</a> /</div>}
+        <div className="tr-head"><h1>{j.title}</h1><Pill state={state}>{word}</Pill>
+          {j.session_id && !sid && <button className="btn" onClick={() => go("chat", j.session_id!)}>open conversation</button>}
+          {j.state === "running" && <button className="btn danger" onClick={() => api.post(`/api/job/${j.id}/cancel`).catch(toastError)}>Cancel</button>}</div>
+        <Copy text={j.id}><code>{j.id}</code></Copy>
+        <Facts facts={[
+          { icon: "data", label: "Kind", value: workKind(j) },
+          { icon: "run", label: "Training run", value: run && <a href={runHref(run)}>{run.title}</a>, title: why },
+          { icon: "when", label: "Started", value: ago(j.time?.started || j.time?.created) },
+          { icon: "time", label: "Took", value: j.time?.started && j.time.ended && dur(j.time.ended - j.time.started) },
+          { icon: "cost", label: "Cost", value: !!j.cost_usd && money(j.cost_usd) }]} />
+      </header>
+      {measures ? <ExperimentCard job={j} /> : j.state === "running" && <JobCard job={j} />}
+      {j.state === "failed" && <Tell><b>{whyFailed(j).text}</b>{whyFailed(j).line && <> <code>{whyFailed(j).line}</code></>}</Tell>}
+      {j.state === "failed" && j.error && j.error.trim() !== whyFailed(j).text && <details className="kt-more"><summary>The full error</summary><pre className="kt-code">{j.error}</pre></details>}
+      {!!j.views?.length && <JobGraphs job={j} />}
+      {j.result && !measures && <Result of={j.result} />}
+      {command && <section><div className="tr-head"><h2>Command</h2><Copy text={command} /></div><pre className="kt-code">{command}</pre></section>}
+      <section><h2>Log</h2><JobLog job={j} /></section>
     </div></div>
   );
+}
+
+/** What it handed back: plain values as a list, the rest as it was written, folded. */
+function Result({ of }: { of: unknown }) {
+  if (typeof of !== "object" || of === null) return <Pairs title="Result" of={[["Value", String(of)]]} />;
+  const all = Object.entries(of as Record<string, unknown>).filter(([k, v]) => v != null && v !== "" && !["cost_usd", "seconds"].includes(k));
+  const plain = all.filter(([, v]) => typeof v !== "object"), deep = Object.fromEntries(all.filter(([, v]) => typeof v === "object"));
+  const name = (k: string) => (k === "exit" ? "Exit code" : k[0].toUpperCase() + k.slice(1).replace(/_/g, " "));
+  return <>
+    <Pairs title="Result" of={plain.map(([k, v]) => [name(k), k === "eval" ? <a href={`#/evals/${encodeURIComponent(String(v))}`}>{String(v)}</a> : typeof v === "string" ? v : settingText(v)])} />
+    {Object.keys(deep).length > 0 && <details className="kt-more"><summary>{plain.length ? "The rest of the result" : "Result"}</summary><pre className="kt-code">{JSON.stringify(deep, null, 2)}</pre></details>}
+  </>;
 }
 
 const ofJob = (e: ServerEvent, id: string) => e.type.startsWith("job.") && e.data?.id === id;

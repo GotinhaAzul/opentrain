@@ -3,7 +3,9 @@ import { api, DataReview, Need, Plan, PlanStep, Readiness, ServerEvent } from ".
 import { useApp } from "../App";
 import { dur, money, toastError, useNow } from "../ui";
 import { useResource } from "../useResource";
+import { whyInShort } from "../why";
 import { fillComposer } from "./Composer";
+import { Pill } from "./kit";
 
 // The chat's plan, live: the recipe's steps in order, what each costs (estimated, or as billed), how far it got.
 // Before approval each step can be dropped and one button runs the rest; after it, each step follows its job.
@@ -102,7 +104,7 @@ export function PlanView({ sid }: { sid: string }) {
     <section className={`plan-view ${pending ? "is-pending" : ""}`} aria-label="The plan">
       <header className="plan-card">
         <div className="plan-top">
-          <h2 className="plan-title">{headline}</h2>
+          <div>{pending && <Pill state="warn">Waiting for your OK</Pill>}<h2 className="plan-title">{headline}</h2></div>
           <span className="plan-nums">{pending
             ? <>
                 <span>Estimated cost <b>{money(totals.keepUsd)}</b></span>
@@ -264,7 +266,7 @@ function StepRow({ step: s, n, now, pending, kept, onToggle, disabled, needs, pa
   const finished = FINISHED.has(state);
   const elapsed = s.started ? (running ? now - s.started : s.ended ? s.ended - s.started : null) : null;
   const failed = finished && !!s.error && state !== "succeeded";
-  const out = failed ? s.error : (finished || running) ? s.result : null;
+  const out = failed ? whyInShort({ error: s.error ?? "" }) : (finished || running) ? s.result : null;
   // what it cost beside what was approved, so a step that went over shows it
   // what the step cost over all its runs (reruns included) beside what was approved, so going over shows
   const spent = Math.max(s.runs_cost_usd ?? 0, s.cost_usd ?? 0);
@@ -283,7 +285,6 @@ function StepRow({ step: s, n, now, pending, kept, onToggle, disabled, needs, pa
           : <span className="pstep-mark" title={labelOf({ ...s, state })}>{MARK[st] || n}</span>}
         <span className="pstep-n">{n}</span>
         <span className="pstep-label">{s.label}
-          {s.implements && s.implements.length > 0 && <small className="plan-parallel">Runs the design's {s.implements.join(", ")}</small>}
           {parallel && state !== "skipped" && <small className="plan-parallel">Planned in parallel · {s.parallel_group}</small>}
         </span>
         <span className={`pstep-nums${over ? " over" : ""}`} title={costText(s, running, finished)}>{[cost, time].filter(Boolean).join(" · ") || labelOf({ ...s, state })}</span>

@@ -14,6 +14,7 @@ import json
 import re
 from collections import Counter
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -700,6 +701,19 @@ def public_examples(state: Path) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------- training data from traces
 
 
+@lru_cache(maxsize=4096)
+def _work_of(repo: str, base: str, reference: str) -> tuple[frozenset[str], float]:
+    """The files a commit range changes and its base commit's time. Commits never change, so git is asked once; when it
+    cannot say (the repo is gone) this raises, and nothing is remembered."""
+    import subprocess
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=30, check=True).stdout
+
+    return (frozenset(f for f in git("diff", "--name-only", base, reference).splitlines() if f),
+            float(git("show", "-s", "--format=%ct", base).strip() or 0))
+
+
 def sealed_footprints(state: Path) -> list[tuple[str, set[str], float]]:
     """For each sealed task: its repo, the files its answer and tests change, and when its work started (the
     base commit's time). Work on those files from then on may be the sealed answer itself."""
@@ -707,17 +721,13 @@ def sealed_footprints(state: Path) -> list[tuple[str, set[str], float]]:
 
     from opentrain.data.tasks import HeldoutStore, repo_identity
 
-    out = []
+    out: list[tuple[str, set[str], float]] = []
     for t in HeldoutStore(state):
         files: set[str] = set()
         since = 0.0
         try:
-            r = subprocess.run(["git", "-C", t.repo, "diff", "--name-only", t.base_commit, t.reference_commit],
-                               capture_output=True, text=True, timeout=30)
-            files = {f for f in r.stdout.splitlines() if f}
-            c = subprocess.run(["git", "-C", t.repo, "show", "-s", "--format=%ct", t.base_commit],
-                               capture_output=True, text=True, timeout=30)
-            since = float(c.stdout.strip() or 0)
+            changed, since = _work_of(t.repo, t.base_commit, t.reference_commit)
+            files = set(changed)
         except (OSError, subprocess.SubprocessError, ValueError):
             pass
         if not files and t.created_at:  # the repo is gone: hold back its whole repo from the task's date on
@@ -979,7 +989,7 @@ def personal_eval(ctx, step: str = "show", about: str | None = None, repos: list
         except ValueError as exc:
             raise ToolError(str(exc)) from None
         return {"focus": s, "next": "personal_eval with step build, so the session tracks follow the new focus"
-                + ("; the next mining job seals new tasks within each repo's share" if balance == "equal" else "")}
+                + ("; the next mining run seals new tasks within each repo's share" if balance == "equal" else "")}
     if step == "add":
         try:
             return pe.add_items(state, items or [])
@@ -1036,18 +1046,18 @@ def tools() -> list[Tool]:
           "what they care about in their words; repos and folders that count; rules: how they want work done, e.g. "
           "from their CLAUDE.md; balance: equal when every repo should count the same, so no repo seals more than "
           "its share of new tasks and scores add the mean of per-repo pass rates; pooled, the default, counts "
-          "every task once), add (items: [{prompt, reference?}], all sealed), build (job: the session tracks "
+          "every task once), add (items: [{prompt, reference?}], all sealed), build (in the background: the session tracks "
           "under the seal and focus; local, nothing uploaded).",
           S({"step": {"type": "string", "enum": ["show", "focus", "add", "build"]}, "about": {"type": "string"},
              "repos": strs, "folders": strs, "rules": strs, "items": {"type": "array", "items": {"type": "object"}},
              "balance": {"type": "string", "enum": ["pooled", "equal"]}}),
           personal_eval, permission=lambda a: [("traces.read", "all agents")] if a.get("step") == "build" else []),
-        T("traces_import", "Job: read the coding-agent logs on this machine (all sources, or `sources`), scrub "
+        T("traces_import", "Background run: read the coding-agent logs on this machine (all sources, or `sources`), scrub "
           "credentials, and index them. The index: which repos, which requests changed code, training examples in the trained "
           "model's tool format, and moments where something went wrong. Local; nothing is uploaded.",
           S({"sources": strs, "since": {"type": "string", "description": "ISO date"}}), traces_import,
           permission=lambda a: [("traces.read", ",".join(a.get("sources") or []) or "all agents")], changes_state=True),
-        T("traces_score", "Job: score every imported trace example 0 to 1 with its evidence. Evidence: did the lines it added "
+        T("traces_score", "Background run: score every imported trace example 0 to 1 with its evidence. Evidence: did the lines it added "
           "survive in the repo, did checks pass after the last edit, what the person said next, churn, loops and "
           "errors. data_build keeps those at or above 0.5 (recipe traces.min_score / traces.top), best first, plus "
           "any the person chose in Live's data. judge=true also asks claude-code/sonnet (the person's Claude login) "
@@ -1077,7 +1087,7 @@ def tools() -> list[Tool]:
           S(), traces_profile),
         T("themes_choose", "Train against these themes (read from moments, or named by the person).",
           S({"names": strs}, ["names"]), themes_choose, changes_state=True),
-        T("coding_data_import", "Job: public coding-agent trajectories (Hugging Face, or kaggle=owner/name with "
+        T("coding_data_import", "Background run: public coding-agent trajectories (Hugging Face, or kaggle=owner/name with "
           "file=) as training examples in "
           "the trained model's tool format. No dataset: the known ones (SWE-rebench leaderboard runs incl. real "
           "Claude Code, SWE-rebench OpenHands, Longtail-SWE, mini-coder, SWE-smith, SWE-Gym, R2E-Gym) with license "
@@ -1095,7 +1105,7 @@ def tools() -> list[Tool]:
           coding_data_import,
           permission=lambda a: [("download", a.get("dataset") or f"kaggle:{a['kaggle']}")]
           if a.get("dataset") or a.get("kaggle") else [], changes_state=True),
-        T("tasks_rewrite", "Job: rewrite the instructions of tasks made from commits into the request a person "
+        T("tasks_rewrite", "Background run: rewrite the instructions of tasks made from commits into the request a person "
           "would have typed, with claude-code/sonnet (the person's Claude login). Commit messages alone are often "
           "too vague for any model. Sends each commit's diff to Claude, so it needs an approved 'rewrite' step in "
           "the plan. All commit tasks by default (training and sealed alike, so tests match training; sealed text "
@@ -1105,7 +1115,7 @@ def tools() -> list[Tool]:
           "unsolvable from its words; complete: check, and add what is missing. Changed texts are new tasks to score: "
           "do it before a baseline.",
           S({"task_ids": strs, "mode": {"type": "string", "enum": ["rewrite", "check", "complete"]}}), tasks_rewrite, changes_state=True),
-        T("tasks_from_history", "Job: short verified tasks from the repos' own commits, one per commit that changed "
+        T("tasks_from_history", "Background run: short verified tasks from the repos' own commits, one per commit that changed "
           "code and its tests. Each has an answer of at most max_lines (default 150) code lines in at most 5 files. The "
           "repo at the parent commit is the task; the commit's tests decide (reference passes, doing nothing fails). "
           "Local by default: the instruction is the commit message with leaks stripped. rewrite=true sends each "

@@ -12,7 +12,17 @@ from typing import Any
 
 from aiohttp import web
 
-from opentrain.server.app import MAX_UPLOAD, ApiError, approver_only, body_of, ok, person_only, project_of
+from opentrain.server.app import (
+    MAX_UPLOAD,
+    ApiError,
+    approver_only,
+    body_of,
+    chat_of,
+    elsewhere,
+    ok,
+    person_only,
+    project_of,
+)
 
 routes = web.RouteTableDef()
 HF_MAX_ROWS = 50_000
@@ -60,11 +70,17 @@ async def list_datasets(request: web.Request):
 
 @routes.get("/api/dataset/{name}")
 async def get_dataset(request: web.Request):
+    from opentrain import scope
     from opentrain.evals.datasets import list_evals
     from opentrain.kernel.tools.data import summarize
 
-    p, name = project_of(request), request.match_info["name"]
+    p, name, sid = project_of(request), request.match_info["name"], request.query.get("session")
     ds = _datasets(request)
+    with scope.chat(p, sid):  # inside a chat: its own datasets, and its own scores on one
+        if sid and ds.exists(name) and name not in ds.mine():
+            if (other := elsewhere(p, request, ds.chat_of(name))) is not None:
+                return other
+        facts, evs = summarize(p.state, name), list_evals(p.state, name)[:50]
     meta = await _run(ds.meta, name)
     rows = await _run(ds.rows, name)
     q = request.query.get("q", "").lower().strip()
@@ -72,9 +88,9 @@ async def get_dataset(request: web.Request):
         rows = [r for r in rows if q in r["id"].lower() or any(q in m["content"].lower() for m in r["messages"])]
     offset = max(0, int(request.query.get("offset", 0)))
     limit = max(1, min(int(request.query.get("limit", 50)), 500))
-    return ok({**summarize(p.state, name), "grader_spec": meta.get("grader"), "system": meta.get("system") or "",
+    return ok({**facts, "grader_spec": meta.get("grader"), "system": meta.get("system") or "",
                "sources": meta.get("sources", []), "total": len(rows), "offset": offset,
-               "rows": rows[offset: offset + limit], "evals": list_evals(p.state, name)[:50]})
+               "rows": rows[offset: offset + limit], "evals": evs})
 
 
 @routes.post("/api/dataset/{name}/upload")
@@ -199,6 +215,8 @@ async def get_eval(request: web.Request):
 
     p = project_of(request)
     rec = await _run(get, p.state, request.match_info["eid"])
+    if (other := elsewhere(p, request, rec.get("session_id"))) is not None:
+        return other
     if rec["split"] == "train":  # training rows and answers to them may be shown
         ans = {a["id"]: a for a in await _run(answers, p.state, rec["id"])}
         rows = {r["id"]: r for r in Datasets(p.state).rows(rec["dataset"])}
@@ -285,13 +303,13 @@ async def promote(request: web.Request):
 @routes.get("/api/board")
 async def board_view(request: web.Request):
     from opentrain.app.board import board
-    from opentrain.kernel.spend import chat_run_id
+    from opentrain.kernel.spend import chat_summary
 
     p = project_of(request)
     jobs = p.services["jobs"].list() if "jobs" in p.services else []
     props = p.services["proposals"].pending() if "proposals" in p.services else []
     return ok(await asyncio.to_thread(board, p.state, p.directory, dataset=request.query.get("dataset"), jobs=jobs,
-                                      proposals=props, run_id=chat_run_id(p, request.query.get("session_id"))))
+                                      proposals=props, spend=await asyncio.to_thread(chat_summary, p, request.query.get("session_id"))))
 
 
 @routes.get("/api/board/grid")
@@ -307,7 +325,10 @@ async def board_grid(request: web.Request):
     if reveal:  # the rows' text and the answers to them: the person's own browser only
         person_only(request)
     try:
-        return ok(await asyncio.to_thread(grid, p.state, name, reveal=reveal))
+        from opentrain.kernel.training_runs import chats_own
+
+        sid = request.query.get("session")  # one chat's own scores
+        return ok(await asyncio.to_thread(grid, p.state, name, reveal=reveal, own=chats_own(p, sid) if sid else None))
     except DatasetError as exc:
         raise ApiError(404, str(exc)) from None
 
@@ -369,16 +390,19 @@ async def traces_themes_route(request: web.Request):
 async def list_artifacts(request: web.Request):
     from opentrain.app import artifacts
 
-    return ok(artifacts.list_all(project_of(request).state))
+    p = project_of(request)
+    found = artifacts.list_all(p.state)
+    chat = {sid: chat_of(p, sid) for sid in {a.get("session_id") for a in found}}
+    return ok([{**a, "chat_id": chat[a.get("session_id")]} for a in found])
 
 
 @routes.get("/api/artifacts/{id}")
 async def get_artifact(request: web.Request):
     from opentrain.app import artifacts
 
-    v = request.query.get("version")
-    return ok(await _run(artifacts.get, project_of(request).state, request.match_info["id"],
-                         int(v) if v and v.isdigit() else None))
+    p, v = project_of(request), request.query.get("version")
+    a = await _run(artifacts.get, p.state, request.match_info["id"], int(v) if v and v.isdigit() else None)
+    return elsewhere(p, request, a.get("session_id")) or ok(a)
 
 
 @routes.get("/api/artifacts/{id}/html")

@@ -110,10 +110,10 @@ def test_the_agent_settles_a_step_whose_log_ended_in_an_error(env, monkeypatch, 
 
     reminder, closing = _end_reminder(env, monkeypatch)
     assert "what it came to is not recorded" in reminder  # the run goes on as after any other step that ran
-    assert f"plan step {one} Train Qwen3.5-4B [job {jid}]: ended without its outcome being seen" in closing and ERROR in closing
+    assert f"plan step {one} Train Qwen3.5-4B [run {jid}]: ended without its outcome being seen" in closing and ERROR in closing
     assert "1 of 2 steps done (1 more ended unverified)" in turn_state(env.project, env.sid)
 
-    with pytest.raises(ToolError, match="takes its state from its job"):
+    with pytest.raises(ToolError, match="takes its state from its run"):
         train.work_item(ctx, two, "failed", "x")  # its job says how it went
     with pytest.raises(ToolError, match="settled as done or failed"):
         train.work_item(ctx, one, "deferred", "later")
@@ -136,4 +136,4 @@ def test_a_timed_run_s_report_names_such_a_step_with_no_work_list(env, monkeypat
     runner, asked = Runner(env.project), []
     monkeypatch.setattr(runner, "prompt", lambda sid, text, **kw: asked.append(text))
     asyncio.run(runner.cutoff(env.sid))
-    assert f"[job {jid}]: ended without its outcome being seen" in asked[0] and ERROR in asked[0]
+    assert f"[run {jid}]: ended without its outcome being seen" in asked[0] and ERROR in asked[0]

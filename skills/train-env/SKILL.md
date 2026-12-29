@@ -34,7 +34,7 @@ def reward(prompt: str, answer: str, reference: str | None) -> float:
 Deterministic, fast (well under a second), standard library plus what the GPU image has (torch,
 transformers, numpy); no network unless the user accepts calls from the GPU. Partial credit helps
 RL. Set it: `data edit grader={"type": "python", "path": "reward.py"}`; its code is sent with
-each training job.
+each training run.
 
 ## 3. Prove it before spending
 

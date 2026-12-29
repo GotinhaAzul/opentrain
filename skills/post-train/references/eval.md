@@ -112,7 +112,7 @@ is what the numbers show.
 
 ## Several versions
 
-`eval pick name=<dataset> versions=[v2, v3, v5]` scores them on the frozen test's practice slice in one job and
+`eval pick name=<dataset> versions=[v2, v3, v5]` scores them on the frozen test's practice slice in one run and
 compares each with the best on the same rows. `average=[v2, v3]` also makes a new version whose weights are the mean of
 theirs and scores it: no training, and often steadier than one run. Close scores are noise until the interval says
 otherwise; the final slice is for the one you choose.

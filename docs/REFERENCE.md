@@ -94,7 +94,7 @@ def reward(prompt: str, answer: str, reference: str | None) -> float:   # 0..1
     ...
 ```
 
-Its code goes to the GPU with every job. Before proposing RL the agent asks whether you have an
+Its code goes to the GPU with every run. Before proposing RL the agent asks whether you have an
 environment, wraps it, and proves it on controls (the reference scores high, an empty or stuffed
 answer does not). Multi-turn environments are not supported in the loop yet.
 
@@ -133,14 +133,14 @@ The same shape as opencode: one server per user, and every front end is a client
 - **The server** owns everything and keeps running when you close the terminal. It registers
   itself in `~/.local/state/opentrain/service.json`; clients find it or start it.
 - **State is event-sourced.** Every change is an event in `.opentrain/opentrain.db`, hash-chained
-  so any edit to history is detectable. Sessions, messages, parts, jobs and approvals are
+  so any edit to history is detectable. Sessions, messages, parts, runs and approvals are
   projections of it.
 - **The engine** is its own agent loop: steer a turn while it runs, interrupt it, compaction near
   the context limit, subagents in child sessions, a doom-loop guard, a step limit. With Claude Code
   as the provider, `claude -p` runs with no built-in tools and gets OpenTrain's tools over MCP, so
   every call is checked and recorded by the server either way.
-- **Jobs belong to the server.** Mining, sampling, scoring and training return at once; clients see
-  progress live, and the agent gets a reminder when a job ends.
+- **Runs belong to the server.** Mining, sampling, scoring and training return at once; clients see
+  progress live, and the agent gets a reminder when a run ends.
 
 ## The web app
 
@@ -202,7 +202,7 @@ success, failure, cancel and crash, and how to check nothing is left) is in
 [local](./providers/local.md).
 `opentrain gpus` lists what is up right now, with its price per hour, and `opentrain gpus --stop`
 stops all of it, except a running Modal app no record here explains: that one is listed as "owner not known", is in no
-job's cost, and is stopped only by its id.
+run's cost, and is stopped only by its id.
 
 ## Training on RunPod
 
@@ -219,7 +219,7 @@ streams the loss back, and saves the adapter on a Modal volume. Serving is vLLM 
 per base model with every adapter trained on it, behind a key OpenTrain generates; it scales to
 zero, so the first call after idle waits for a cold start (about two minutes). Every GPU that holds
 the run is listed with its minutes and $: by published peak (highest first) until two GPUs are measured, then by measured $ x minutes; with no GPU chosen it starts on the first.
-Training runs as a detached Modal app: if your laptop loses its connection mid-run, the job goes on
+Training runs as a detached Modal app: if your laptop loses its connection mid-run, the run goes on
 and OpenTrain picks its progress up again from a log kept on Modal. Costs are measured GPU seconds
 at Modal's list price. A serving cost per answer is its share of
 the GPU while it ran; at real traffic, with many requests batched, it is far lower.
@@ -255,9 +255,9 @@ keeps the parts that must be trusted out of the training agent's hands:
   provenance check from the checkpoint back (enough held-out tasks, records intact, the Trainfile's
   base model, no held-out task or its text in the training data).
 - **Spend is counted, never capped.** GPU time for training, serving and scoring on your accounts, and
-  the API calls jobs make (sampling, evals, judges, labels, an API teacher), are counted per chat from the
+  the API calls runs make (sampling, evals, judges, labels, an API teacher), are counted per chat from the
   moment a step starts (at its estimate) and settled to the real bill. Each chat shows its spend (the
-  `[Now: ...]` line, the board, Settings). A job that passes 1.5x and 3x its estimate warns the agent,
+  `[Now: ...]` line, the board, Settings). A run that passes 1.5x and 3x its estimate warns the agent,
   which tells you; it keeps running. Paid work stops only when you stop it: the Stop button ends training
   at its next step and keeps the adapter, and a second stop (or 15 minutes) cancels outright.
 - **Nothing leaves your machine without an approval** that says what would be uploaded.
@@ -334,7 +334,7 @@ them cannot be batched, which the verdict then says.
 | `opentrain serve` | the server in the foreground (`--host`, `--password` for a remote box) |
 | `opentrain web` | the web app in a browser (one-time sign-in link), after checking what this machine has |
 | `opentrain pair` | print a one-time link that signs a browser in |
-| `opentrain stop` / `restart` | stop (or restart) the background server; jobs on remote trainers go on |
+| `opentrain stop` / `restart` | stop (or restart) the background server; runs on remote trainers go on |
 | `opentrain mcp` | OpenTrain's tools for Claude Code or any MCP client (`--install` adds it to Claude Code) |
 | `opentrain login runpod` | sign in to RunPod in the browser |
 | `opentrain export` | tasks and training set in open formats, for any trainer |
@@ -343,7 +343,7 @@ them cannot be batched, which the verdict then says.
 | `opentrain model export <version> --as gguf\|mlx\|merged\|adapter` | its weights for other tools: one GGUF file (Ollama, LM Studio), an MLX folder, merged safetensors |
 | `opentrain traces` | every coding agent's logs on this machine: what is there, and import it |
 | `opentrain gpus` | everything OpenTrain has running on any GPU provider, with $/hour (`--stop` stops it all) |
-| `opentrain frameworks` | training loops and where they run; with a name, a dry run of one job |
+| `opentrain frameworks` | training loops and where they run; with a name, a dry run |
 | `opentrain report` | what happened in this project, counts only, to send with feedback |
 | `opentrain evals` | evaluate OpenTrain itself (decision evals, tool errors) |
 | `opentrain telemetry` / `capture` | anonymous usage counts, and session sharing with Bandr: status, on or off |
@@ -375,7 +375,7 @@ The agent loads a playbook from `skills/` before it runs that recipe. `goal/codi
 mine tasks from your sessions and commits (`data/mine`, `data/history`), score the base model on the
 sealed ones, train (`train/post-train`: SFT, then a keep-what-passes round), score again on the same tasks. Before the
 first run, `recipe design` writes the recipe: datasets and papers first, then a comparison with existing recipes. A plan
-that trains and every job that trains wait for it (often 10 to 40 minutes; the chat shows the research running); only
+that trains and every run that trains wait for it (often 10 to 40 minutes; the chat shows the research running); only
 your own words skip it (`recipe skip`); in autonomous mode the agent may, once a design has failed. When a run does not beat the base, it runs again with what was tried.
 
 Search is free and keyless. Papers: Hugging Face Papers, OpenAlex (plus the papers most results cite), OpenReview,

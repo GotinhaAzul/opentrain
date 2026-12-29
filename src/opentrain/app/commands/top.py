@@ -133,11 +133,11 @@ def cmd_run(a: argparse.Namespace) -> int:
                         if not a.json:
                             if errors:  # an engine that is down (a wrong key, a usage limit): theirs to fix
                                 print(f"\n  {errors[-1]}", file=sys.stderr)
-                            print(("\n  … waiting for the job; the agent continues when it ends " if working else
+                            print(("\n  … waiting for the run; the agent continues when it ends " if working else
                                    "\n  … the time is up; waiting for the final report "
                                    if (chat.get("metadata") or {}).get("auto_reporting") else
                                    "\n  … the run has time left; the agent is woken again after a pause ")
-                                  + ("(ctrl+c ends the autonomous run and its jobs)" if a.autonomous or on
+                                  + ("(ctrl+c ends the autonomous run and what it started)" if a.autonomous or on
                                      else "(ctrl+c to leave it running)"), file=sys.stderr)
                         errors.clear()
         except Exception as exc:  # noqa: BLE001 - the stream dropped: fall back to waiting
@@ -156,7 +156,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         while not done.wait(1.0):
             since, now = follow["idle_since"], time.time()
             if since and now - since > FOLLOW_MAX:
-                print("\n  stopped following after 24 hours; the job keeps running on the server", file=sys.stderr)
+                print("\n  stopped following after 24 hours; the run keeps running on the server", file=sys.stderr)
                 break
             if since and now - since > 30 and now - follow.get("checked", 0) > 15:
                 follow["checked"] = now
@@ -226,10 +226,10 @@ def _stopped_line(stopped: dict[str, Any]) -> str:
     line = "interrupted" + (f" the agent and {n} subagent{'s' * (n != 1)}" if n else "")
     if stopped.get("autonomous_ended"):
         gone = stopped.get("cancelled") or []
-        line += "; the autonomous run ended" + (f" and its {len(gone)} job{'s' * (len(gone) != 1)} were cancelled ("
+        line += "; the autonomous run ended" + (" and what it started was cancelled ("
                                                 + ", ".join(f"{j['kind']} {j['id']}" for j in gone) + ")" if gone else "")
     for j in stopped.get("running") or []:
-        line += (f"\n  still running: {j['kind']} job {j['id']} ({j['title']}"
+        line += (f"\n  still running: {j['kind']} run {j['id']} ({j['title']}"
                  f"{', ' + j['detail'] if j.get('detail') else ''}); stop it: ot jobs stop job_id={j['id']}")
     return line
 
@@ -262,7 +262,7 @@ def _show_job(j: dict[str, Any], shown: dict[str, str]) -> None:
     shown[j["id"]] = state
     if j.get("title"):
         shown[j["id"] + ":title"] = j["title"]
-    title = shown.get(j["id"] + ":title") or j.get("kind") or "job"
+    title = shown.get(j["id"] + ":title") or j.get("kind") or "run"
     if state == "running":
         print(f"\n  ▸ {title} started", file=sys.stderr)
     else:
@@ -650,7 +650,7 @@ def parser() -> argparse.ArgumentParser:
                         "then wrap up; without it the run ends when the work is done")
     r.add_argument("--json", action="store_true", help="print events as JSON lines")
     r.add_argument("--detach", action="store_true",
-                   help="return when the agent's turn ends, even if a job it started is still running")
+                   help="return when the agent's turn ends, even if a run it started is still running")
     server_opts(r)
     r.set_defaults(fn=cmd_run)
 
@@ -692,7 +692,7 @@ def parser() -> argparse.ArgumentParser:
     rp.add_argument("--json", action="store_true", help="the raw JSON only")
     rp.set_defaults(fn=cmd_report)
 
-    fw = sub.add_parser("frameworks", help="training loops and where they run; with a name, a dry run of one job")
+    fw = sub.add_parser("frameworks", help="training loops and where they run; with a name, a dry run")
     fw.add_argument("name", nargs="?", default=None, help="a framework (trl, art, skyrl, own, tinker, fireworks)")
     fw.add_argument("--trainer", default=None, help="where it runs (default: the framework's own, else modal)")
     fw.add_argument("--method", default="rl", help="sft, rejection, opd or rl (default rl)")
@@ -716,7 +716,7 @@ def parser() -> argparse.ArgumentParser:
     mg.add_argument("--force", action="store_true", help="move even while a server is running")
     mg.set_defaults(fn=cmd_migrate)
 
-    st = sub.add_parser("stop", help="stop the background server (running jobs on remote trainers go on)")
+    st = sub.add_parser("stop", help="stop the background server (runs still going on remote trainers go on)")
     st.set_defaults(fn=cmd_stop)
     rs = sub.add_parser("restart", help="stop the background server and start it again from this install")
     rs.set_defaults(fn=cmd_restart)
@@ -806,7 +806,7 @@ def cmd_telemetry(a) -> int:
     s = telemetry.status()
     print(f"telemetry: {'on' if s['enabled'] else 'off'}" + ("" if s["enabled"] else f" ({s['reason']})"))
     if a.what == "status":
-        print("what is sent: version, OS, which command and flag names, job kinds, backends and outcomes, "
+        print("what is sent: version, OS, which command and flag names, run kinds, backends and outcomes, "
               "in ranges, and whether a person or an automated run sent them. Never prompts, code, traces, paths, "
               "names or error messages.")
         print("turn off: opentrain telemetry off, or OPENTRAIN_TELEMETRY=0, or DO_NOT_TRACK=1")

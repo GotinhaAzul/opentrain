@@ -1,3 +1,4 @@
+import { Elsewhere, type Other } from "./Elsewhere";
 import { PlanView } from "./Plan";
 import { JobDetail } from "./Jobs";
 import { MouseEvent, Ref, useEffect, useRef, useState } from "react";
@@ -23,10 +24,14 @@ const optionLabel = (d: Decision, o: string, i: number) =>
   i === 0 && d.approves?.cost_usd ? `${o} (about ${money(d.approves.cost_usd)})` : o === "Not yet: keep improving" ? "Not yet" : o;
 
 export type Artifact = {
+  /** The chat it shows in: the one a subagent worked for. */
+  chat_id?: string | null;
   id: string; kind: string; title: string; summary: string; version: number; created: string;
   source: string; links: string[]; decision: Decision | null; blocks?: unknown[]; session_id?: string;
   /** The chat tab the page lives in (live, data, metrics, runs); none: a tab of its own. */
   tab?: string | null;
+  /** The one thing the page is on, when the agent named it: it shows on that thing's page too. */
+  about?: { kind: "run" | "model" | "dataset"; id: string } | null;
 };
 
 const KIND: Record<string, string> = {
@@ -168,10 +173,13 @@ export function ArtifactInline({ id }: { id: string }) {
 
 /** One artifact, from the app's list of them (the one poll for pages); fetched on its own only while the list
  *  does not have it yet (just made) or to say it does not exist. */
-function useArtifact(id: string): { artifact: Artifact | null; error: string | null } {
-  const { artifacts } = useApp();
+function useArtifact(id: string): { artifact: Artifact | null; error: string | null; other?: Other["elsewhere"] } {
+  const { artifacts, sid } = useApp();
   const listed = artifacts?.find((a) => a.id === id) ?? null;
-  const single = useResource<Artifact>(listed || artifacts === null ? null : `/api/artifacts/${encodeURIComponent(id)}`);
+  // in a chat, one that is not listed as its own is asked for by name: the server says whose it is
+  const foreign = !!sid && !!listed?.chat_id && listed.chat_id !== sid;
+  const single = useResource<Artifact & Other>((listed && !foreign) || artifacts === null ? null : `/api/artifacts/${encodeURIComponent(id)}${sid ? `?session=${encodeURIComponent(sid)}` : ""}`);
+  if (foreign || single.data?.elsewhere) return { artifact: null, error: null, other: single.data?.elsewhere };
   return {
     artifact: listed ?? single.data ?? null,
     error: listed ? null : single.error ? String(single.error.message || single.error) : null,
@@ -181,14 +189,6 @@ function useArtifact(id: string): { artifact: Artifact | null; error: string | n
 /** Newest first, deterministically: by creation instant, then version, then id. */
 const newest = (a: Artifact, b: Artifact) =>
   (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0) || b.version - a.version || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0);
-
-/** The pages this chat's agent put in one of its tabs, newest first, each kept current in place. */
-export function TabPages({ sid, tab }: { sid: string; tab: string }) {
-  const { artifacts } = useApp();
-  const mine = (artifacts || []).filter((a) => a.session_id === sid && a.tab === tab).sort(newest);
-  if (!mine.length) return null;
-  return <>{mine.map((a) => <section key={a.id} className="now-card tab-page"><ArtifactView key={a.id} id={a.id} /></section>)}</>;
-}
 
 /** Live's pages: the agent's notes (its newest page in the Live tab that is not a decision), the recipe, and the
  *  rest, older pages and decision pages, listed under them. The recipe is filed again whenever a run differs from
@@ -212,24 +212,6 @@ export function LiveDocument({ shown, headRef, behind = 0 }: { shown: Artifact; 
       {behind > 0 && <p className="live-behind" role="note">Written before {behind === 1 ? "the latest result" : `the latest ${behind} results`}.</p>}
       <ArtifactFrame id={shown.id} version={shown.version} title={shown.title} />
     </article>
-  );
-}
-
-/** Older pages of this chat's Live tab, one line each: title and when it last changed. */
-export function EarlierPages({ pages }: { pages: Artifact[] }) {
-  if (!pages.length) return null;
-  return (
-    <section className="live-earlier" aria-label="Earlier pages">
-      <ul>
-        {pages.map((a) => (
-          <li key={a.id}><a href={`#/a/${encodeURIComponent(a.id)}`}>
-            <span className="live-earlier-t">{a.title}</span>
-            {a.decision && !a.decision.chosen && !PLAN_PAGES.has(a.kind) && <span className="live-earlier-ask">Needs your decision</span>}
-            <span className="live-earlier-at">{ago(a.created)}</span>
-          </a></li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -258,7 +240,8 @@ export default function Artifacts({ id }: { id?: string }) {
 }
 
 function ArtifactList() {
-  const { artifacts: list } = useApp();
+  const { artifacts } = useApp();
+  const list = artifacts && artifacts.filter((a) => a.kind !== "canonical_plan"); // a plan is drawn in its own chat
   const [busy, setBusy] = useState(false);
 
   const makeCard = async () => {
@@ -271,7 +254,7 @@ function ArtifactList() {
   return (
     <div className="artifacts">
       <div className="row art-list-head">
-        <h2>Artifacts</h2>
+        <h2>Notes</h2>
         <span className="grow" />
         <button className="btn" disabled={busy} onClick={makeCard}>{busy ? "Reading your data…" : "Make the data card"}</button>
       </div>
@@ -302,12 +285,13 @@ function ArtifactList() {
 
 function ArtifactView({ id, at }: { id: string; at?: number }) {
   const { sid } = useApp();
-  const { artifact: a, error: err } = useArtifact(id);
+  const { artifact: a, error: err, other } = useArtifact(id);
   const [note, setNote] = useState("");
   const { decide: send, pending, stale } = useDecide(a);
   // an older version, as it was saved: its own title, version and date for the header
   const then = useResource<Artifact>(at ? `/api/artifacts/${encodeURIComponent(id)}?version=${at}` : null).data;
 
+  if (other) return <Elsewhere what="page" of={other} page="notes" id={id} />;
   if (err) return <div className="card"><Empty title="Not found">{err}</Empty></div>;
   if (!a) return <div className="faint">Loading…</div>;
 

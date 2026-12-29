@@ -175,7 +175,7 @@ function SynthLine({ text: t }: { text: string }) {
 
 function harnessNote(t: string): { icon: string; text: string; tone: string } {
   if (t.startsWith("The plan was approved and has steps left")) return { icon: "activity", text: "Reminded the agent to keep going with the plan", tone: "" };
-  const job = t.match(/^Job \S+ \((\w+): ([^)]*)\) (\w+)\./);
+  const job = t.match(/^(?:Job|Run) \S+ \((\w+): ([^)]*)\) (\w+)\./);
   if (job) {
     const [, , title, state] = job;
     const m = t.match(/Measured outcome: (\d+)\/(\d+) graded attempts passed; (\d+) ungraded/);

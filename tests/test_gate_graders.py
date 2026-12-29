@@ -297,7 +297,7 @@ def _call(c, tool, **inp):
 
 
 def _wait(c, out):
-    jid = out.split("job ")[1].split(" ")[0]
+    jid = out.split("run ")[1].split(" ")[0]
     job = c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 120}})
     res = json.loads(job["output"])
     assert res.get("state") == "succeeded", res
@@ -364,7 +364,7 @@ def test_heldout_evals_still_running_count_against_the_cap(live, monkeypatch):
     calls = [_call(c, "dataset_eval", name="q", model="fake/m") for _ in range(4)]
     assert [err for err, _ in calls] == [False, True, True, True], calls
     assert all("held-out eval(s) on q running" in out for _, out in calls[1:])
-    jid = calls[0][1].split("job ")[1].split(" ")[0]
+    jid = calls[0][1].split("run ")[1].split(" ")[0]
     _call(c, "job_stop", job_id=jid)
     go.set()
     job = json.loads(c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 120}})["output"])
@@ -391,7 +391,7 @@ def _delay_dispatch(monkeypatch):
 
 
 def _job(c, out):
-    jid = out.split("job ")[1].split(" ")[0]
+    jid = out.split("run ")[1].split(" ")[0]
     return json.loads(c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 120}})["output"])
 
 

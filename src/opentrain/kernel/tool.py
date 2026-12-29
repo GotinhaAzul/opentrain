@@ -266,6 +266,15 @@ def mismatch(value: Any, schema: Any, where: str) -> str | None:
 async def run(tool: Tool, ctx: ToolContext, args: dict[str, Any],
               begin: Callable[[], None] | None = None,
               late: Callable[[asyncio.Task], None] | None = None) -> ToolResult:
+    """``_run``, reading only this chat's work (``scope``)."""
+    from opentrain import scope
+
+    with scope.chat(getattr(ctx, "project", None), getattr(ctx, "session_id", None)):
+        return await _run(tool, ctx, args, begin, late)
+
+
+async def _run(tool: Tool, ctx: ToolContext, args: dict[str, Any],
+               begin: Callable[[], None] | None, late: Callable[[asyncio.Task], None] | None) -> ToolResult:
     """``begin`` is called once the call is allowed, as the tool starts its work. A tool that runs in a thread cannot
     be stopped: when its call is cancelled, ``late`` is given the task that ends with its result."""
     args = validate(tool, args)

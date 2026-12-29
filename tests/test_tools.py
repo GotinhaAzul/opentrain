@@ -147,10 +147,10 @@ def test_subagent_runs_in_the_background_and_reports_when_it_ends(live):
     """2026-12-16: a subagent call blocked the parent for 17-46 min. It now returns at once, the parent goes on,
     and the subagent's report wakes the parent as a reminder."""
     c = live.client(live.proj)
-    sp = _split("sub", [[{"tool": "subagent", "input": {"agent": "data", "prompt": "check jobs",
+    sp = _split("sub", [[{"tool": "subagent", "input": {"agent": "data", "prompt": "check runs",
                                                         "description": "watch"}}],
                         ["parent goes on"], ["read the report"]],
-                [["Looked around. No jobs are running."]], child_delay=0.5)
+                [["Looked around. No runs are running."]], child_delay=0.5)
     s = c.post("/api/session", {"model": "scripted/sub", "effort": "max"})
     sp.parent_sid = s["id"]
     c.post(f"/api/session/{s['id']}/prompt", {"text": "go"})
@@ -164,7 +164,7 @@ def test_subagent_runs_in_the_background_and_reports_when_it_ends(live):
         return " ".join(p.get("text", "") for p in _parts(c, s["id"]) if p["type"] == "text")
     _until(lambda: "parent goes on" in texts())
     _until(lambda: "Its report" in texts())
-    assert "No jobs are running." in texts() and "subagent: watch) succeeded" in texts()
+    assert "No runs are running." in texts() and "subagent: watch) succeeded" in texts()
     _until(lambda: "read the report" in texts())
     job = [j for j in live.hub.project(live.proj).services["jobs"].list(s["id"]) if j["kind"] == "subagent"][0]
     assert job["state"] == "succeeded" and job["subagent_session"] == children[0]["id"]
@@ -335,7 +335,7 @@ def test_a_follow_up_to_a_subagent_nothing_follows_still_reports(live):
     c.post(f"/api/session/{s['id']}/prompt", {"text": "go"})
     t = _until(lambda: next((p["tool"] for p in _parts(c, s["id"]) if p["type"] == "tool"
                              and p["tool"]["state"] == "completed"), None))
-    assert "No job was following it" in t["output"]
+    assert "No run was following it" in t["output"]
     job = [j for j in p.services["jobs"].list(s["id"]) if j["kind"] == "subagent"][0]
     assert job["subagent_session"] == kid["id"]
 
@@ -425,7 +425,7 @@ def test_task_show_refuses_heldout(live):
 def test_a_local_job_reports_back_into_the_session(live):
     p = live.hub.project(live.proj)
     c = live.client(live.proj)
-    ScriptedProvider.register("job1", [["waiting for the job"], ["saw the result"]])
+    ScriptedProvider.register("job1", [["waiting for the run"], ["saw the result"]])
     s = c.post("/api/session", {"model": "scripted/job1"})
     c.post(f"/api/session/{s['id']}/prompt", {"text": "go"})
     c.post(f"/api/session/{s['id']}/wait", {"timeout": 20})
@@ -436,7 +436,7 @@ def test_a_local_job_reports_back_into_the_session(live):
         gate.wait(5)
         return {"n": 3}
 
-    j = p.services["jobs"].start_local(s["id"], "mine", "test job", work, summarize=lambda r: f"made {r['n']} tasks")
+    j = p.services["jobs"].start_local(s["id"], "mine", "test run", work, summarize=lambda r: f"made {r['n']} tasks")
     time.sleep(0.2)
     assert c.get(f"/api/job/{j['id']}")["detail"] == "halfway"
     gate.set()

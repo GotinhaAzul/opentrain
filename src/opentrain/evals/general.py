@@ -15,6 +15,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from opentrain import scope
+
 NAME = "general-check"
 ROWS = 150
 SOURCES = {"knowledge": ("cais/mmlu", "all", "test"), "instructions": ("google/IFEval", "default", "train")}
@@ -138,17 +140,21 @@ def rows(read: Callable[..., tuple[list[dict[str, Any]], dict[str, Any]]] | None
     return out
 
 
+@scope.everyone()  # one check for every chat (``Datasets.KEPT``)
 def ensure(state: Any, thinking: bool | None) -> str:
     """The check's dataset in this project, made on first use, its answers asked for with ``thinking`` as the
     version was trained (a separate dataset for thinking on, so both sides are always asked the same way)."""
     from opentrain.data.datasets import Datasets
 
     ds, name = Datasets(state), NAME + ("-thinking" if thinking else "")
+    if ds.exists(name) and not ds.is_kept(name, ds.meta(name)):
+        raise ValueError(f"the dataset {name} here is not OpenTrain's general check, only named like it: rename or delete it on "
+                         "the Datasets page, and the check can run")
     if not ds.exists(name) or not ds.heldout_ids(name):
         ds.add(name, rows(), heldout=1.0, group_by=["skill"], source={"hf": "cais/mmlu + google/IFEval"},
                description="General ability before and after training: MMLU questions and IFEval prompts. "
                            "Evaluation only.")
-        ds.update_meta(name, grader={"type": "rules"},
+        ds.update_meta(name, session_id=ds.KEPT, grader={"type": "rules"},
                        inference={"max_tokens": 8192 if thinking else 2048, "thinking": bool(thinking)})
     return name
 

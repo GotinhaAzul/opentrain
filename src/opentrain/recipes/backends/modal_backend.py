@@ -1011,7 +1011,7 @@ def _run(store: JobStore, job: dict[str, Any], carried_usd: float = 0.0, launch:
             store.log(jid, f"{saved_note(ev['step'])} ({ev['path']})")
             store.update(jid, **save_record(ev["step"], ev["path"], spec.extra), cost_usd=cost)
         elif ev["event"] == "restarted":  # Modal ran the input again in a new container: a fact on the job
-            store.log(jid, ev.get("note") or f"Modal started this job's function again (start {ev.get('attempt')})")
+            store.log(jid, ev.get("note") or f"Modal started this run's function again (start {ev.get('attempt')})")
             store.update_with(jid, lambda j: {"provider_events": [*(j.get("provider_events") or []), {
                 "kind": "restarted", "attempt": ev.get("attempt"), "at": now, "text": ev.get("note") or ""}][-20:]})
             store.update(jid, detail=f"{ev.get('note') or 'restarted on Modal'} · {gpu}", cost_usd=cost)
@@ -1069,7 +1069,7 @@ def _run(store: JobStore, job: dict[str, Any], carried_usd: float = 0.0, launch:
                 remember("modal", "training", st["app"], name="opentrain-train", job_id=jid,
                          state_dir=str(store.root.parent), usd_per_hour=round(st["per_s"] * 3600, 2))
                 store.update(jid, modal_app=st["app"], release=release_record(
-                    "pending", f"Modal app {st['app']} is held by this job until it ends"))
+                    "pending", f"Modal app {st['app']} is held by this run until it ends"))
                 watch = threading.Event()
                 threading.Thread(target=_watch_startup, args=(store, jid, st, watch), daemon=True).start()
                 cap = spec.extra.get("spend_limit_usd")
@@ -1103,7 +1103,7 @@ def _run(store: JobStore, job: dict[str, Any], carried_usd: float = 0.0, launch:
                 raise
             if _remote_failure(exc):
                 raise ModalError(f"the run failed on Modal ({type(exc).__name__}: {str(exc)[:500]})") from None
-            store.log(jid, f"lost the stream from Modal ({type(exc).__name__}: {exc}); the job keeps running "
+            store.log(jid, f"lost the stream from Modal ({type(exc).__name__}: {exc}); the run keeps running "
                            "there, following its event log instead")
         _follow(store, jid, st, handle, cancelled)
     except ModalError:
@@ -1279,7 +1279,7 @@ def _follow(store: JobStore, jid: str, st: dict[str, Any], handle, cancelled, ca
                     raise ModalError(f"the run failed on Modal ({type(got).__name__}: {str(got)[:500]})")
                 raise ModalError("the Modal app ended without saving an adapter")
         if call is None and time.time() - last_new > FOLLOW_SILENCE:
-            raise ModalError(f"no news from the Modal job for {FOLLOW_SILENCE // 3600} hours; stopped it")
+            raise ModalError(f"no news from the Modal run for {FOLLOW_SILENCE // 3600} hours; stopped it")
         time.sleep(wait)
 
 
@@ -1997,7 +1997,7 @@ def _wait(ep: Endpoint, t_end: float, start: float, say, urllib_request, log: Se
                         f"{ep.base_url} is up but cannot serve {ep.model} after {int(time.time() - stale_since)}s "
                         f"({last}){' even after its containers were stopped' if retired else ''}. Either the adapter "
                         f"is not at /vol/adapters/{ep.model} on the opentrain volume, or a container of an older "
-                        "deployment is answering. `opentrain gpus --stop` stops the server; the next approved job "
+                        "deployment is answering. `opentrain gpus --stop` stops the server; the next approved run "
                         "deploys it again.") from None
         except ModalError:
             raise
@@ -2009,7 +2009,7 @@ def _wait(ep: Endpoint, t_end: float, start: float, say, urllib_request, log: Se
                 # (the app is gone or belongs to another account). Say so now rather than wait out the clock.
                 _live.pop(next((b for b, d in _deployments().items() if ep.base_url.startswith(d.get("url") or "\0")), ""), None)
                 raise ModalError(f"{ep.base_url} answers HTTP {code} ({last[:120]}): the server there is gone or "
-                                 "not this account's. Starting the job again deploys it in the Modal account in use.") from None
+                                 "not this account's. Starting the run again deploys it in the Modal account in use.") from None
         for _ in range(5):  # sleep in small steps so a cancel lands within a second
             if cancelled() or (log and log.crash):
                 break

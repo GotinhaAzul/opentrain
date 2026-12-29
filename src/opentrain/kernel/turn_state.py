@@ -76,6 +76,10 @@ def turn_state(project: Any, sid: str) -> str:
                          + (f" ({unseen} more ended unverified)" if unseen else "")
                          + f", estimated ${p.get('estimate_usd') or 0:.2f}"
                          + (" (some steps not priced yet)" if p.get("unpriced") else ""))
+            if new := p.get("beyond"):
+                parts.append(f"{len(new)} training or scoring run(s) since the plan are on none of its steps ("
+                             + "; ".join(j["title"][:60] for j in new[-3:]) + "): `plan file` puts one on its step; if the "
+                             "work has changed direction, set the plan again so it says what is being done now")
             from opentrain.kernel.plan import unfiled
 
             if lost := unfiled(project, sid):

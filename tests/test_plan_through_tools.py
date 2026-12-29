@@ -14,7 +14,7 @@ def _call(c, sid, tool, **inp):
 
 def _job(r):
     assert not r["is_error"], r["output"]
-    return r["output"].split("job ")[1].split(" ")[0]
+    return r["output"].split("run ")[1].split(" ")[0]
 
 
 def _paid(c, sid, title, command="sleep 60", **more):

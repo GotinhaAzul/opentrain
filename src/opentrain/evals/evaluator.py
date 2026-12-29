@@ -198,7 +198,7 @@ class Evaluator:
                                 **behavior))
         if scores and errors > len(scores) // 2:
             raise EvalBroken(f"{errors} of {len(scores)} sealed attempts by {runner.name} did not run in {self.where} "
-                             "(see the job log); check the endpoint and the environment, then try again")
+                             "(see the run log); check the endpoint and the environment, then try again")
         return self._fingerprint(tasks, scores)
 
     def check_tasks(self, task_ids: set[str] | None = None, *, work: Path | None = None) -> dict[str, dict[str, Any]]:
@@ -340,7 +340,7 @@ class Evaluator:
                                 end_reason=att.end_reason, **{**metrics(att.messages, att.patch), "edited": changed_files(att)}))
         if scores and errors > len(scores) // 2:
             raise EvalBroken(f"{errors} of {len(scores)} attempts by {runner.name} could not reach or run the model "
-                             "(see the job log for each reason); check it is logged in and the endpoint is up, "
+                             "(see the run log for each reason); check it is logged in and the endpoint is up, "
                              "then try again")
         return self._fingerprint(tasks, scores)
 
@@ -415,7 +415,10 @@ class Evaluator:
         return max(1, len(seen))
 
     def scores_for(self, name: str) -> list[Score] | None:
-        path = self._scores_path(name)
+        from opentrain.evals.scores import _here, file_stem
+
+        self._scores_path(name)  # refuses a name that is no file's
+        path = _here(self.state, file_stem(name))
         if not path.exists():
             return None
         return [Score(**s) for s in json.loads(path.read_text())["scores"]]

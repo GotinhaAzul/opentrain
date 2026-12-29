@@ -111,7 +111,7 @@ def _call(c, tool, **inp):
 
 def _job_id(r):
     assert not r["is_error"], r["output"]
-    return r["output"].split("job ")[1].split(" ")[0]
+    return r["output"].split("run ")[1].split(" ")[0]
 
 
 def _wait(c, jid, timeout=60):

@@ -24,7 +24,7 @@ export function ActivityCard({ job, compact = false }: { job: Job; compact?: boo
       <span className="activity-time">{elapsed}</span></header>
     {running && !known && <div className="activity-unknown">
       <span className="unknown-mark" aria-hidden="true">?</span><div><h3>{monitor ? "No task results here" : said || "Progress is not reported"}</h3>
-        <p>{monitor ? "OpenTrain follows this process but cannot see which tasks it finished; its log shows how far it got." : said ? "How much of the job that is, it has not said." : "This job has not said how far along it is yet."}</p></div>
+        <p>{monitor ? "OpenTrain follows this process but cannot see which tasks it finished; its log shows how far it got." : said ? "How much of the run that is, it has not said." : "This run has not said how far along it is yet."}</p></div>
     </div>}
     {known && <div className="activity-measured"><strong>{pct(job.progress)}</strong><span>{job.progress_of ? `of ${job.progress_of}` : "reported progress"}</span>
       <div className="observed-progress" role="progressbar" aria-label={job.progress_of ? `Progress of ${job.progress_of}` : "Reported progress"} aria-valuenow={Math.round(job.progress! * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${job.progress! * 100}%` }} /></div></div>}
@@ -34,7 +34,7 @@ export function ActivityCard({ job, compact = false }: { job: Job; compact?: boo
     <footer><a href={`#/jobs/${job.id}`}>{monitor ? "Inspect process" : "Inspect run"} ↗</a>
       <span className="grow" />{running && <button className="btn sm ghost" disabled={job.detail === "cancelling" || !!job.stopping} title={job.stopping ? `Stopping ${job.stopping}` : "Stop: training ends at its next step and keeps its adapter where the trainer can (Modal); elsewhere it is cancelled"} onClick={() => api.post(`/api/job/${job.id}/cancel?keep=1`).catch(toastError)}>Stop</button>}</footer>
     <details className="activity-details"><summary>Technical details</summary>
-      <dl><dt>Job</dt><dd>{job.title}</dd>{job.pid != null && <><dt>Tracked PID</dt><dd>{job.pid}</dd></>}
+      <dl><dt>Run</dt><dd>{job.title}</dd>{job.pid != null && <><dt>Tracked PID</dt><dd>{job.pid}</dd></>}
         {job.model && <><dt>Model</dt><dd>{job.model}</dd></>}
         <dt>Spend</dt><dd>{experimentCost(job)}</dd></dl>
     </details>

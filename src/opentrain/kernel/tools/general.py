@@ -48,7 +48,7 @@ async def _shell(ctx: ToolContext, command: str, timeout: float = 120, descripti
                         "command` (cost_usd and expected_minutes, or cost_command), so it is a plan step the person "
                         "approved, its spend is counted and it can be stopped; the shell is for free work. Give it "
                         "this whole command as it is: the steps before and after the launch (a cd, an eval) run in "
-                        "the same job, in order")
+                        "the same run, in order")
     timeout = max(1.0, min(float(timeout), 3600.0))
     from opentrain.kernel.sandbox import wrap
     from opentrain.kernel.tools.paths import is_opentrain
@@ -100,7 +100,7 @@ async def _shell(ctx: ToolContext, command: str, timeout: float = 120, descripti
 
         left = follow_leftovers(ctx, proc.pid, command, cwd)
     if left:
-        out += (f"\n[this command left processes running in the background; OpenTrain follows them as job {left}: "
+        out += (f"\n[this command left processes running in the background; OpenTrain follows them as run {left}: "
                 "it shows in Live and Runs, `jobs stop` ends them, and you are told when they finish.]")
     from opentrain.kernel.walls import shell_wall
 
@@ -600,7 +600,7 @@ async def _subagent_tool(ctx: ToolContext, agent: str, prompt: str, description:
         from opentrain.ot import speak
 
         return ToolResult(speak(f"Sent to subagent {sid}, which is still working: it reads this at its next step. No "
-                                f"job was following it, so job {job['id']} now does: its report reaches you as a "
+                                f"run was following it, so run {job['id']} now does: its report reaches you as a "
                                 f"reminder when it ends; job_stop {job['id']} stops it."), title=description or agent,
                           metadata={"session_id": sid, "agent": agent, "job_id": job["id"]})
     siblings = _running_siblings(ctx)
@@ -617,7 +617,7 @@ async def _subagent_tool(ctx: ToolContext, agent: str, prompt: str, description:
         calls = max((a.steps for a in ctx.project.services["agents"].subagents()), default=0)
         many = (f"\n\n{len(siblings) + 1} subagents are now running in this chat (each can make up to {calls} model "
                 "calls).")
-    return ToolResult(speak(f"Started subagent {sid} as job {job['id']}; it works in the background. Its report "
+    return ToolResult(speak(f"Started subagent {sid} as run {job['id']}; it works in the background. Its report "
                             "reaches you as a reminder when it ends. Meanwhile do anything else, or end your turn; do "
                             f"not poll or wait on it. To add to its task while it runs, call subagent with "
                             f"session_id={sid}; job_stop {job['id']} stops it.{many}"), title=description or agent,
@@ -634,7 +634,7 @@ def tools() -> list[Tool]:
     return [
         Tool("shell", "Run a bash command and wait for it (up to `timeout`). Use for git, tests, inspecting repos and "
              "logs. Anything long or paid (a rollout, an eval harness, a training script) goes through `run command` "
-             "instead, so it is a tracked run; processes a command leaves in the background are followed as a job. A reply's "
+             "instead, so it is a tracked run; processes a command leaves in the background are followed too. A reply's "
              "calls run together, but one written after a call that can change something (any shell) waits for it to end.",
              schema({"command": {"type": "string"}, "timeout": {"type": "number", "description": "seconds, default 120"},
                      "description": {"type": "string", "description": "5-10 words on what it does"},
@@ -708,16 +708,16 @@ def tools() -> list[Tool]:
                      "stage": {"type": "string", "enum": ["goal", "data", "grade", "baseline", "train", "prove",
                                                           "ship"]},
                      "kind": {"type": "string", "enum": list(PLAN_KINDS),
-                              "description": "the kind of job this step runs; the approval covers that kind only"},
+                              "description": "the kind of work this step does; the approval covers that kind only"},
                      "dataset": {"type": "string"}}, ["title"]),
              propose_tool, title=lambda a: a["title"], changes_state=True),
         Tool("skill", "Load a playbook (skill) by name, e.g. goal/coding, data/explain, data/find, data/tasks, "
              "train/post-train (the method for any training run; its reference files sit beside its SKILL.md).",
              schema({"name": {"type": "string"}}, ["name"]), _skill, title=lambda a: a["name"]),
-        Tool("subagent", "Hand a self-contained job to a subagent (data: mine and repair tasks; recipe: "
+        Tool("subagent", "Hand a self-contained task to a subagent (data: mine and repair tasks; recipe: "
              "designs one training recipe; `recipe design` writes its brief; check: whether a "
              "score, diagnosis or estimate holds, from the logs and records). "
-             "It runs in its own session as a background job and returns at once; its final report reaches you as "
+             "It runs in its own session in the background and returns at once; its final report reaches you as "
              "a reminder when it ends, so you can start several and keep working meanwhile. Pass session_id to "
              "follow up (a running one reads it at its next step). wait=true blocks until the report instead.",
              schema({"agent": {"type": "string"}, "prompt": {"type": "string"}, "description": {"type": "string"},

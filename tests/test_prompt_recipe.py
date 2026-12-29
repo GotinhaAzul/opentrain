@@ -41,7 +41,7 @@ def _call(c, tool, **inp):
 
 
 def _wait(c, out):
-    jid = out.split("job ")[1].split(" ")[0]
+    jid = out.split("run ")[1].split(" ")[0]
     job = c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 120}})
     res = json.loads(job["output"])
     assert res.get("state") == "succeeded", res

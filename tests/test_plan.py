@@ -436,7 +436,7 @@ def test_a_job_whose_step_is_not_known_is_never_guessed_and_can_be_moved(tmp_pat
     assert _start(p, "job_3", "running") == "s1"  # only one step still needs a run: no question
     assert "Filed under plan step s1" in plan.filed(p, "ses_a", "job_3", False)
     assert plan.filed(p, "ses_a", "job_3", True) == ""
-    with pytest.raises(plan.PlanError, match="no job of this chat"):
+    with pytest.raises(plan.PlanError, match="no run of this chat"):
         plan.refile(p, "ses_a", "job_99", "s1")
     with pytest.raises(plan.PlanError, match=r"no step of the plan. Its steps: s1 \(Screen"):
         plan.refile(p, "ses_a", "job_2", "s9")
@@ -507,7 +507,7 @@ def test_scoring_the_base_never_completes_the_step_that_scores_the_trained_versi
         plan.CALL.reset(token)
     p.store.create("job", {"id": "base", "state": "succeeded", "kind": "eval", "session_id": "ses_a", "title": "base"})
     plan.link(p, "ses_a", row, "base")
-    assert not plan.unfiled(p, "ses_a") and "This job scores the base model and no step" in plan.filed(p, "ses_a", "base", False)
+    assert not plan.unfiled(p, "ses_a") and "This run scores the base model and no step" in plan.filed(p, "ses_a", "base", False)
     plan.refile(p, "ses_a", "base", "s2")
     assert "scored the base model, the step scores a trained version" in plan.beside(p, "ses_a", "base")
     assert _states(p)["s2"] == "ready"
@@ -521,3 +521,116 @@ def test_a_step_with_only_a_smoke_run_waits_for_approval_when_autonomous_mode_en
     assert plan.reopen_if_autonomous(p, "ses_a")
     with pytest.raises(plan.PlanError, match="waiting for the person"):
         plan.require(p, "ses_a", "command")
+
+
+def _at(p, job, started, ended=None):
+    p.store.update("job", job, {"time": {"started": started, **({"ended": ended} if ended else {})}})
+
+
+def test_a_final_test_that_died_with_the_training_before_it_waits_when_that_runs_again(tmp_path):
+    """The test was started early, to wait for the training. Both died; the training ran again and the plan said
+    "step 1 running, step 2 failed"."""
+    p = _two_commands(tmp_path)
+    _start(p, "job_1", "failed", prefer="s1", named=True)
+    _start(p, "job_2", "failed", prefer="s2", named=True)
+    _at(p, "job_1", 100, 200)
+    _at(p, "job_2", 150, 201)
+    assert _states(p) == {"s1": "failed", "s2": "failed"}  # nothing was run again: both failures stand
+    _start(p, "job_3", "running", prefer="s1", named=True)
+    _at(p, "job_3", 210)
+    assert _states(p) == {"s1": "running", "s2": "ready"}
+    s2 = next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == "s2")
+    assert s2["waits_for"] == "s1" and s2["last_try"] == "failed" and not s2["error"]
+    p.store.update("job", "job_3", {"state": "succeeded"})
+    assert _states(p) == {"s1": "succeeded", "s2": "ready"}
+    assert plan.finished_at(p, plan._record(p, "ses_a")) is None, "the final test is still to run"
+    assert "waits_for" not in next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == "s2")
+    _start(p, "job_4", "failed", prefer="s2", named=True)
+    _at(p, "job_4", 300, 310)
+    assert _states(p)["s2"] == "failed", "it failed on the new training: that failure is its own"
+
+
+def test_training_that_is_on_no_step_of_the_plan_is_counted(tmp_path):
+    p = _two_commands(tmp_path)
+    after = plan._record(p, "ses_a")["approved_at"] + 5
+    for job, kind, at in (("job_t", "train", after), ("job_old", "train", after - 100), ("job_i", "sample", after)):
+        p.store.create("job", {"id": job, "session_id": "ses_a", "kind": kind, "state": "succeeded", "title": job, "time": {"started": at}})
+    assert [j["job_id"] for j in plan.show(p, "ses_a")["beyond"]] == ["job_t"]
+
+
+def test_a_step_named_in_shorthand_is_named_back_and_a_plain_one_is_not(tmp_path):
+    p = _project(tmp_path)
+    out = plan.set_plan(p, "ses_a", "r", [{"kind": "command", "label": "Render base / V2@100 0.75 / V2@296 0.5"},
+                                          {"kind": "eval", "label": "Score Qwen3.5-9B on good/bad pairs"}])
+    assert "V2@100" in out["names"] and "good/bad" not in out["names"]
+
+
+def test_a_score_older_than_the_last_training_says_so_and_stays_done(tmp_path):
+    p = _two_commands(tmp_path)
+    for n, (step, state) in enumerate((("s1", "succeeded"), ("s2", "succeeded"), ("s1", "succeeded"), ("s2", "cancelled"))):
+        _start(p, f"job_{n}", state, prefer=step, named=True)
+        _at(p, f"job_{n}", 100 + n * 10, 105 + n * 10)
+    steps = {s["id"]: s for s in plan.show(p, "ses_a")["steps"] if not s.get("of")}
+    assert (steps["s2"]["state"], steps["s2"]["behind"]) == ("succeeded", "s1") and "behind" not in steps["s1"]
+    _start(p, "job_9", "succeeded", prefer="s2", named=True)
+    _at(p, "job_9", 200, 210)
+    assert "behind" not in next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == "s2")
+
+
+def test_a_training_script_filed_under_a_training_step_counts_as_that_step_run_again(tmp_path):
+    p = _project(tmp_path)
+    plan.set_plan(p, "ses_a", "r", [{"kind": "train", "label": "Train", "estimate_usd": 1}, {"kind": "command", "label": "Score", "estimate_usd": 1}])
+    plan.approve(p, "ses_a")
+    for job, kind, step, at, more in (("t", "train", "s1", 100, {}), ("s", "command", "s2", 110, {}), ("c", "command", "s1", 120, {"method": "dpo"})):
+        row = plan.require(p, "ses_a", kind, prefer=step, named=True)
+        p.store.create("job", {"id": job, "session_id": "ses_a", "kind": kind, "state": "succeeded", "title": job, "time": {"started": at}, **more})
+        plan.link(p, "ses_a", row, job)
+    steps = {s["id"]: s for s in plan.show(p, "ses_a")["steps"] if not s.get("of")}
+    assert steps["s2"]["behind"] == "s1" and "behind" not in steps["s1"]
+
+
+def test_a_failure_of_its_own_stays_when_an_earlier_step_that_worked_runs_again(tmp_path):
+    p = _two_commands(tmp_path)
+    for n, (step, state) in enumerate((("s1", "succeeded"), ("s2", "failed"), ("s1", "succeeded"))):
+        _start(p, f"job_{n}", state, prefer=step, named=True)
+        _at(p, f"job_{n}", 100 + n * 10, 105 + n * 10)
+    assert _states(p) == {"s1": "succeeded", "s2": "failed"}
+
+
+def test_a_run_filed_as_for_no_step_or_started_by_a_ladder_is_not_named_as_off_the_plan(tmp_path):
+    p = _two_commands(tmp_path)
+    after = plan._record(p, "ses_a")["approved_at"] + 5
+    for job, more in (("job_t", {}), ("job_rung", {"under": "job_ladder"})):
+        p.store.create("job", {"id": job, "session_id": "ses_a", "kind": "train", "state": "succeeded", "title": job, "time": {"started": after}, **more})
+    assert [j["job_id"] for j in plan.show(p, "ses_a")["beyond"]] == ["job_t"]
+    plan.refile(p, "ses_a", "job_t", "none")
+    assert plan.show(p, "ses_a")["beyond"] == []
+
+
+def test_a_script_that_trained_finishes_its_training_step(tmp_path):
+    p = _project(tmp_path)
+    plan.set_plan(p, "ses_a", "r", [{"kind": "train", "label": "Train", "estimate_usd": 1}])
+    plan.approve(p, "ses_a")
+    for job, more in (("prepare", {}), ("train", {"method": "sft"})):
+        row = plan.require(p, "ses_a", "command", prefer="s1", named=True)
+        p.store.create("job", {"id": job, "session_id": "ses_a", "kind": "command", "state": "succeeded", "title": job, "time": {"started": time.time()}, **more})
+        plan.link(p, "ses_a", row, job)
+        assert _states(p)["s1"] == ("succeeded" if more else "ready"), job
+    assert plan.beside(p, "ses_a", "train") == "" and plan.beside(p, "ses_a", "prepare")
+    assert plan.finished_at(p, plan._record(p, "ses_a")) is not None
+
+
+@pytest.mark.parametrize("retrain", ["failed", "succeeded"])
+def test_a_broken_eval_stays_failed_when_the_training_before_it_runs_again(tmp_path, retrain):
+    p = _project(tmp_path)
+    plan.set_plan(p, "ses_a", "r", [{"kind": "train", "label": "Train", "estimate_usd": 1},
+                                    {"kind": "eval", "label": "Score it", "estimate_usd": 1, "about": "version"}])
+    plan.approve(p, "ses_a")
+    for job, kind, step, state, at, more in (("t1", "train", "s1", "succeeded", 100, {}), ("e1", "eval", "s2", "failed", 110, {"error": "the grader broke"}),
+                                             ("t2", "train", "s1", retrain, 120, {})):
+        row = plan.require(p, "ses_a", kind, prefer=step, named=True)
+        p.store.create("job", {"id": job, "session_id": "ses_a", "kind": kind, "state": state, "title": job, "time": {"started": at, "ended": at + 5}, **more})
+        plan.link(p, "ses_a", row, job)
+    s2 = next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == "s2")
+    assert (s2["state"], s2["error"]) == ("failed", "the grader broke")
+    assert s2.get("behind") == ("s1" if retrain == "succeeded" else None)

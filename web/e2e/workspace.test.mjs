@@ -14,7 +14,7 @@ function workspace(fixtures = {}, ids = []) {
     module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022,
   }});
   const mocks = {
-    "./names": {sourceName: (project,id)=>id, displayTitle: (title,id)=>title || id}, "./Data": {}, "../api": {}, "../ui": {money: n=>"$"+n, pct: n=>n*100+"%"},
+    "./names": {sourceName: (project,id)=>id, displayTitle: (title,id)=>title || id}, "./Data": {}, "../kinds": {workKind: j=>j.kind}, "../api": {}, "../ui": {money: n=>"$"+n, pct: n=>n*100+"%"},
     "../useResource": {useResource: url=>({data:fixtures[url]})},
     react: {...React, useState: v=>[Array.isArray(v) ? ids : v, ()=>{}]},
   };

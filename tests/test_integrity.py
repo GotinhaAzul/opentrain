@@ -10,7 +10,7 @@ from opentrain.kernel.engines.scripted import ScriptedProvider
 from opentrain.kernel.state import state_dir
 
 INSTR = ("Rename the fetch_user helper to load_account across the billing service and update every caller so "
-         "that the invoices page and the nightly reconciliation job keep working after the change lands")
+         "that the invoices page and the nightly reconciliation run keep working after the change lands")
 
 
 @pytest.fixture(autouse=True)

@@ -688,7 +688,7 @@ class RunService:
                 return prev["job_id"], None
             changed = _recipe_changes(old, new) if old else []
             step = (rec.get("resume") or {}).get("step")
-            return None, (f"job {prev['job_id']} left a save{f' at step {step}' if step else ''}, but this launch "
+            return None, (f"run {prev['job_id']} left a save{f' at step {step}' if step else ''}, but this launch "
                           + (f"changes {', '.join(changed)}" if changed else "may train with other settings")
                           + f", so it starts fresh. To go on from that save anyway, launch with "
                           f"resume_from={prev['job_id']}")
@@ -698,7 +698,7 @@ class RunService:
         for e in self.run.events():
             if e["kind"] == "job" and e["data"].get("job_id") == job_id and e["data"].get("state") == "launched":
                 return e["data"]
-        raise ToolError(f"job {job_id} was not launched in this run")
+        raise ToolError(f"{job_id} was not launched by this work")
 
     def t_train_status(self, job_id: str) -> Any:
         from opentrain.recipes.backends import JobStore, get_backend
@@ -755,7 +755,7 @@ class RunService:
                                and e["data"].get("state") in ("succeeded", "failed", "cancelled")
                                for e in self.run.events()):
             self.ledger.settle(launched["reservation"], st.cost_usd)
-            self.run.add("spend", usd=st.cost_usd, what=f"training job {job_id}")
+            self.run.add("spend", usd=st.cost_usd, what=f"training run {job_id}")
             self.run.add("job", job_id=job_id, backend=launched["backend"], state=st.state)
             if st.state == "succeeded" and st.checkpoint and not _smoke(launched):  # a smoke run checks, it is no version
                 spec = launched.get("spec") or {}
@@ -965,7 +965,7 @@ class RunService:
                      + ("; the sealed eval is not started" if probe["collapsed"] else "; starting the sealed eval"))
         if not probe["shared_tasks"]:
             raise ToolError(f"the canary could not run: none of {len(tasks)} training-task attempts by {version} and "
-                            "the base reached a model (see the job log). The sealed eval was not started; check the "
+                            "the base reached a model (see the run log). The sealed eval was not started; check the "
                             "endpoint and try eval_request again.")
         if probe["collapsed"]:
             b, c = probe["base"], probe["candidate"]

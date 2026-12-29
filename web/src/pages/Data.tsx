@@ -1,3 +1,4 @@
+import { Elsewhere, type Other } from "./Elsewhere";
 import { availableName } from "./names";
 import { useResource } from "../useResource";
 import { fillComposer } from "./Composer";
@@ -176,7 +177,8 @@ export function DatasetView({ name, onNew }: { name: string; onNew?: () => void 
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const PAGE = 50;
-  const { data, error, reload } = useAsync(() => api.get<Detail>(`/api/dataset/${name}?offset=${offset}&limit=${PAGE}&q=${encodeURIComponent(q)}`), [name, offset, q]);
+  const { sid } = useApp();
+  const { data, error, reload } = useAsync(() => api.get<Detail & Other>(`/api/dataset/${name}?offset=${offset}&limit=${PAGE}&q=${encodeURIComponent(q)}${sid ? `&session=${encodeURIComponent(sid)}` : ""}`), [name, offset, q, sid]);
   const [open, setOpen] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [grading, setGrading] = useState(false);
@@ -188,6 +190,7 @@ export function DatasetView({ name, onNew }: { name: string; onNew?: () => void 
 
   if (error) return <Empty title="Dataset not found">{error}</Empty>;
   if (!data) return <div className="row muted"><span className="spinner" /> loading…</div>;
+  if (data.elsewhere) return <Elsewhere what="dataset" of={data.elsewhere} page="data" id={name} />;
 
   const remove = async () => {
     if (!confirm(`Remove ${selected.size} rows from ${name}?`)) return;
@@ -370,7 +373,7 @@ export function GraderModal({ name, spec, system, description, onClose, onSaved 
       )}
       {s.type === "python" && (
         <label className="field"><span>Reward file</span><input className="input mono" value={s.path || ""} onChange={(e) => setS({ ...s, path: e.target.value })} placeholder="reward.py" />
-          <small>In the project folder; defines reward(prompt, answer, reference). Its code goes to the GPU with RL jobs.</small></label>
+          <small>In the project folder; defines reward(prompt, answer, reference). Its code goes to the GPU with RL training.</small></label>
       )}
       {(s.type === "judge" || s.type === "command" || s.type === "python") && (
         <label className="field"><span>Pass when the score is at least</span><input className="input" type="number" step="0.05" min="0" max="1" value={s.threshold ?? 0.7} onChange={(e) => setS({ ...s, threshold: Number(e.target.value) })} /></label>

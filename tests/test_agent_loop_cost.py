@@ -295,7 +295,7 @@ def test_turns_without_the_person_that_change_nothing_stop_after_a_run(live, mon
         await r.wait_idle(sid, 20)
 
     for i in range(3):
-        _on_loop(r, wake(f"job {i} finished"))
+        _on_loop(r, wake(f"run {i} finished"))
     assert len(prov.requests) == 3  # the person's turn and two idle ones; the third waits for the person
     assert "1 of 2 turns in a row" in prov.requests[2].messages[-1]["content"][-1]["text"]
     note = c.get(f"/api/session/{sid}/message")[-1]["error"]

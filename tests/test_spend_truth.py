@@ -117,7 +117,7 @@ def test_the_state_line_shows_only_this_chats_spend(tmp_path):
     project.store.update("session", sid, {"metadata": {"run_id": "run_1"}})
     _ledger(project).charge(2.0, "this chat's eval", "run_1")
     _ledger(project).charge(3.0, "another chat's eval", "run_2")
-    _ledger(project).reserve(1.0, "this chat's running job", "run_1")
+    _ledger(project).reserve(1.0, "this chat's running run", "run_1")
     line = turn_state(project, sid)
     assert "this chat's spend $2.00 on finished work (GPU $2.00, API $0.00)" in line
     assert "$1.00 more is the estimate of work not settled yet" in line

@@ -1,19 +1,24 @@
-import { CSSProperties, KeyboardEvent, PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { store, stored, useApp } from "../App";
+import { chatHref, parse } from "../place";
 import { useMedia } from "../ui";
 import { AgentPanel } from "./Agent";
 import { UsageStrip } from "./LoopLive";
 import { ChatLive } from "./Live";
 
-// One chat, at its own link (#/c/<id>): the conversation on the left and, beside it, Live: the one place the work
-// shows. There are no tabs. Live stays away until there is something to show, then brings each thing forward when it
-// matters and folds it afterwards (`Live.tsx`). On a narrow screen the two share the space and nothing ever switches
+// One chat, at its own link (#/c/<id>/<page>/<what>): the conversation on the left and, beside it, Live: the platform
+// for this chat's work alone (`Live.tsx`). Live stays away until there is something to show, and a link to a run, a score,
+// a page or a log, in the conversation or in Live, opens there. On a narrow screen the two share the space and nothing ever switches
 // you away from the chat. The app mounts one per chat (keyed by its id), so nothing carries over from another chat.
 
 /** Pages that are the chat's own records, not pages the agent made for you to read. */
 const RECORD_KINDS = new Set(["canonical_plan", "experiment"]);
 
-export default function ChatView({ sid }: { sid: string }) {
+/** Pages of the app that a chat's own platform has too, and what they are called there. */
+const INSIDE: Record<string, (id: string) => [page: string, arg: string]> = {
+  jobs: (id) => ["logs", id], evals: (id) => ["evaluations", id], a: (id) => ["notes", id], grid: (dataset) => ["evaluations", `rows/${dataset}`] };
+
+export default function ChatView({ sid, page, arg }: { sid: string; page: string; arg?: string }) {
   const { artifacts, needsYou } = useApp();
   const [fromChat, setFromChat] = useState<string[]>([]);
   const [collapsed, setCollapsed] = useState(false);
@@ -31,6 +36,7 @@ export default function ChatView({ sid }: { sid: string }) {
   const onPages = useCallback((ids: string[]) => {
     setFromChat((cur) => (cur.join(" ") === ids.join(" ") ? cur : ids));
   }, []);
+  const showLive = useCallback(() => { setPane("panel"); setCollapsed(false); }, []); // picking from its menu
   const hidden = narrow ? pane === "chat" : collapsed;
   const hiddenNow = useRef(hidden);
   useEffect(() => {
@@ -47,13 +53,25 @@ export default function ChatView({ sid }: { sid: string }) {
     return () => { window.removeEventListener("opentrain:show-chat", chat); window.removeEventListener("opentrain:open-live", live); };
   }, []);
 
+  useEffect(() => { if (page) { setPane("panel"); setCollapsed(false); } }, [page, arg]); // asked for by its link
+  /** A plain click on a link to one of those pages stays in the chat. */
+  const keepHere = (e: MouseEvent) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = (e.target as Element).closest?.<HTMLAnchorElement>('a[href^="#/"]:not([target])');
+    if (!a) return;
+    const to = parse(a.getAttribute("href")!.replace("?", "%3F")); // a page's version is part of what is asked for
+    if (!INSIDE[to.page] || !to.arg) return;
+    e.preventDefault();
+    window.location.hash = chatHref(sid, ...INSIDE[to.page](to.arg));
+  };
+
   const split = useSplit();
   const waiting = needsYou.has(sid);
   const paneKeys = rovingKeys(["chat", "panel"], pane, (p) => setPane(p as "chat" | "panel"), (p) => `pane-${p}`);
   const shownPane = any ? pane : "chat";
 
   return (
-    <div ref={split.ref} className={`chat-split show-${shownPane} ${collapsed || !any ? "chat-only" : ""} ${split.width ? "sized" : ""}`} style={split.style}>
+    <div ref={split.ref} className={`chat-split show-${shownPane} ${collapsed || !any ? "chat-only" : ""} ${split.width ? "sized" : ""}`} style={split.style} onClick={keepHere}>
       {any && <nav className="chat-panes" aria-label="Show" role="tablist" onKeyDown={paneKeys}>
         <button id="pane-chat" role="tab" aria-selected={pane === "chat"} aria-controls="pane-chat-body" tabIndex={pane === "chat" ? 0 : -1}
           className={pane === "chat" ? "on" : ""} onClick={() => setPane("chat")}>Chat</button>
@@ -71,7 +89,7 @@ export default function ChatView({ sid }: { sid: string }) {
         title="Drag to resize; double-click to reset" {...split.handle} />
       <section id="pane-panel-body" className="panel-col" {...(narrow ? { role: "tabpanel", "aria-labelledby": "pane-panel" } : { "aria-label": "Live" })}>
         <div className="live-top"><h2>Live</h2><UsageStrip sid={sid} /></div>
-        <div className="panel-body"><ChatLive sid={sid} pages={pages} onContent={setAny} /></div>
+        <ChatLive sid={sid} page={page} arg={arg} pages={pages} onContent={setAny} onShow={showLive} />
       </section>
     </div>
   );
@@ -116,7 +134,7 @@ function useSplit() {
     return Math.round(Math.max(MIN, Math.min(w, total - MIN - HANDLE)));
   };
   const save = (w: number | null) => store(KEY, w ? String(w) : null);
-  const left = () => ref.current?.getBoundingClientRect().left ?? 0;
+  const widthAt = (x: number) => { const b = ref.current!.getBoundingClientRect(); return clamp(b.right - x); };
   const current = () => width ?? (ref.current?.querySelector<HTMLElement>(".chat-col")?.offsetWidth || MIN);
 
   const handle = {
@@ -129,12 +147,12 @@ function useSplit() {
     },
     onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      setWidth(clamp(e.clientX - left()));
+      setWidth(widthAt(e.clientX));
     },
     onPointerUp: (e: PointerEvent<HTMLDivElement>) => {
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
       e.currentTarget.releasePointerCapture(e.pointerId);
-      const w = clamp(e.clientX - left());
+      const w = widthAt(e.clientX);
       setWidth(w);
       save(w);
     },
@@ -146,7 +164,7 @@ function useSplit() {
     onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
-      const w = clamp(current() + (e.key === "ArrowLeft" ? -32 : 32));
+      const w = clamp(current() + (e.key === "ArrowLeft" ? 32 : -32));
       setWidth(w);
       save(w);
     },

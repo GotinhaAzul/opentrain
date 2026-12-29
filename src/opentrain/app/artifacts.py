@@ -187,8 +187,12 @@ def _decision(d: Any) -> dict[str, Any] | None:
 @_locked
 def save(state: Path, *, kind: str, title: str, blocks: list[dict[str, Any]], summary: str = "",
          decision: dict[str, Any] | None = None, links: list[str] | None = None, id: str | None = None,
-         source: str = "agent", session_id: str | None = None, tab: str | None = None) -> dict[str, Any]:
+         source: str = "agent", session_id: str | None = None, tab: str | None = None,
+         about: dict[str, str] | None = None) -> dict[str, Any]:
     """Save a new artifact, or a new version of ``id``. Returns it.
+
+    ``about``: the one thing the page is on, ``{"kind": "run" | "model" | "dataset", "id": ...}``: it is shown on that
+    thing's own page too. Without it (and without one on the version before) it is a page of its chat.
 
     ``tab``: the chat tab the page belongs in (live, data, metrics, runs). A page with a tab shows inside
     that tab, not as a tab of its own, and making the same kind again in the same chat and tab updates
@@ -228,6 +232,8 @@ def save(state: Path, *, kind: str, title: str, blocks: list[dict[str, Any]], su
         art["session_id"] = session_id
     if tab or (prev or {}).get("tab"):
         art["tab"] = tab or prev["tab"]
+    if about or (prev or {}).get("about"):
+        art["about"] = about or prev["about"]
     if len(json.dumps(art, default=str)) > MAX_BYTES:
         raise ArtifactError("artifact too large (2 MB): clip samples or tables")
     write_json(_root(state) / aid / f"v{art['version']}.json", art)
@@ -300,7 +306,8 @@ def get(state: Path, aid: str, version: int | None = None) -> dict[str, Any]:
 
 
 def list_all(state: Path) -> list[dict[str, Any]]:
-    """Every artifact's latest version, newest first, without its blocks."""
+    """Every artifact's latest version, newest first, without its blocks. The empty page each job once got (kind
+    ``experiment``) is left out: its training run is that page now (``kernel.training_runs``)."""
     out = []
     root = _root(state)
     for d in root.iterdir() if root.is_dir() else []:
@@ -308,9 +315,9 @@ def list_all(state: Path) -> list[dict[str, Any]]:
             a = latest(state, d.name)
         except (OSError, ValueError):
             continue  # a page that cannot be read (cut short, half written) is left out, the others listed
-        if a:
+        if a and a["kind"] != "experiment":
             out.append({k: a.get(k) for k in ("id", "kind", "title", "summary", "version", "created", "source",
-                                               "links", "session_id", "tab")} | {"decision": a.get("decision")})
+                                               "links", "session_id", "tab", "about")} | {"decision": a.get("decision")})
     return sorted(out, key=lambda a: a["created"] or "", reverse=True)
 
 
@@ -441,7 +448,8 @@ def dataset_card(state: Path, name: str, *, session_id: str | None = None) -> di
                 title=f"{name}: {len(rows)} rows to learn from",
                 summary=f"{len(rows)} training rows ({labelled} labelled), {len(held)} held out; graded by "
                         f"{(grader or {}).get('type', 'nothing yet')}.",
-                blocks=blocks, session_id=session_id, tab="data" if session_id else None)
+                blocks=blocks, session_id=session_id, tab="data" if session_id else None,
+                about={"kind": "dataset", "id": name})
 
 
 def data_card(state: Path, *, id: str | None = None, session_id: str | None = None,
@@ -458,7 +466,7 @@ def data_card(state: Path, *, id: str | None = None, session_id: str | None = No
     if not index:
         from opentrain.data.datasets import Datasets
 
-        names = Datasets(state).names()
+        names = Datasets(state).mine()
         if len(names) == 1:  # the data is a dataset, not traces: its card
             return dataset_card(state, names[0], session_id=session_id)
         raise ArtifactError("no traces imported, so name the dataset: data card dataset=<name>"
@@ -588,6 +596,7 @@ def eval_comparison(state: Path, *, before: str = "base", after: str, id: str | 
                 summary=f"{after} passes {pb}/{len(both)} held-out tasks, {before} {pa}/{len(both)}; "
                         f"{len(fixed)} fixed, {len(broke)} regressed.",
                 blocks=blocks, links=links, session_id=session_id, tab="metrics" if session_id else None,
+                about={"kind": "model", "id": after},
                 decision={"question": f"Ship {after}?",
                           "options": ["Ship it", "Not yet: keep improving"],
                           "approves": {"needs": ["promote"], "cost_usd": 0}})
@@ -698,6 +707,7 @@ def dataset_comparison(state: Path, a: dict[str, Any], b: dict[str, Any], *, bef
     return save(state, kind="eval_comparison", id=id or f"eval-{_slug(before)}-vs-{_slug(after)}", source="opentrain",
                 title=f"{after} vs {before}: {verdict}", summary=f"On {a['dataset']}: {line}", blocks=blocks,
                 links=links, session_id=session_id, tab="metrics" if session_id else None,
+                about={"kind": "model", "id": after},
                 decision={"question": f"Ship {after}?", "options": ["Ship it", "Not yet: keep improving"],
                           "approves": {"needs": ["promote"], "cost_usd": 0}})
 

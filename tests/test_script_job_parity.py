@@ -1,4 +1,4 @@
-"""A script job (``job_command``) gets what the built-in trainer gets: the kernel packages its base model can use,
+"""A script run (``job_command``) gets what the built-in trainer gets: the kernel packages its base model can use,
 its metric lines as job events the agent can read (and be woken by, when it asks), transformers' kernel fallbacks
 as facts, and what it wrote. Nothing here reaches Modal: the Modal app runs against a stand-in ``modal``."""
 
@@ -27,7 +27,7 @@ def _call(c, tool, **inp):
 
 def _job_id(r):
     assert not r["is_error"], r["output"]
-    return r["output"].split("job ")[1].split(" ")[0]
+    return r["output"].split("run ")[1].split(" ")[0]
 
 
 def _status(c, jid):
@@ -231,7 +231,7 @@ def test_a_custom_image_without_a_compiler_says_why_its_kernel_is_not_available(
     fake.App.entry()
     _back_from_the_volume(tmp_path, local)
     line = mj.kernels_line(json.loads((local / "kernels.json").read_text()))
-    assert "not available: causal_conv1d (the job image has no CUDA compiler (nvcc)" in line
+    assert "not available: causal_conv1d (the run image has no CUDA compiler (nvcc)" in line
 
 
 def test_kernels_off_runs_no_check(tmp_path, monkeypatch):

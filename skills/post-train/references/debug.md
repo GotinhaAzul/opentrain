@@ -8,7 +8,7 @@ before reading anything else. Structure after the tinker-cookbook research and d
 
 | Reading | What it means | What it implies |
 | --- | --- | --- |
-| **Broken** | nothing about the model was measured: it could not act, the job died, the reward lied | fix the cause and re-run the same step on the same tasks; new spend on top of it measures nothing |
+| **Broken** | nothing about the model was measured: it could not act, the run died, the reward lied | fix the cause and re-run the same step on the same tasks; new spend on top of it measures nothing |
 | **Noise** | the gap is inside the interval at this many sealed tasks | the gap says nothing either way: a bigger sealed set, or a tie stated plainly |
 | **Weak** | the run worked and the score did not move (or fell) beyond noise | change what the evidence points at and write it down (`recipe set`); `recipe design` with `tried` reads what others did |
 
@@ -21,9 +21,9 @@ before reading anything else. Structure after the tinker-cookbook research and d
 | out_of_tokens (budget) | a third or more of attempts hit the per-turn token cap, often while thinking | a higher turn cap, thinking off (on both sides), or trimmed tool outputs in the data recipe (max_chars) |
 | max_steps (budget) | attempts use every step without finishing | read some: looping is a trajectory problem; steady progress means the step limit is tight for this work |
 | timeouts (budget) | attempts ran out of time (the doctor gives the count, the share, the limit, and when measured how much of the time was spent waiting on the model) | facts to read with them: `jobs status` `server` (requests running and waiting, KV cache in use, output tokens/s, prefix cache hit rate) and the attempts' tokens and steps. Levers, each with its cost: fewer at once (`eval_workers` for scoring; slower to finish), a faster or larger GPU (more per hour), shorter contexts (`serve_max_model_len`, if the work fits), fewer steps or tokens per attempt (some tasks may no longer fit), a longer attempt limit (`eval_agent_seconds`, the same for before and after) |
-| job_failed (infrastructure) | the training job failed, was cancelled, or cost over 1.5x its estimate | read `jobs logs`; resume or relaunch the same recipe after fixing the cause |
+| job_failed (infrastructure) | the training run failed, was cancelled, or cost over 1.5x its estimate | read `jobs logs`; resume or relaunch the same recipe after fixing the cause |
 | failed_oom (setup) | the log says out of memory (CUDA OOM, exit code 137) | the out-of-memory ladder below, one rung per smoke run |
-| failed_import, failed_data, failed_auth, failed_timeout (setup) | the job's failing line names packages, a column or format, a refused key, the time cap | the fix the job's failure note gives; then a smoke run (`smoke=true`) before the full run |
+| failed_import, failed_data, failed_auth, failed_timeout (setup) | the run's failing line names packages, a column or format, a refused key, the time cap | the fix the run's failure note gives; then a smoke run (`smoke=true`) before the full run |
 | failed_cold_start, failed_refused (infrastructure) | the model server never answered; the server refused (plan, sealed) | read the server's own log and retry once warm; a refusal does not change on retry: explain it |
 | needs_smoke_run (setup) | two full training runs failed in a row and no smoke run passed since | `run train` or `run dataset` with `smoke=true`; the full run is refused until one passes |
 | flaky_tests (verifier) | the same patch, or the reference, both passes and fails a task | `tasks prove` those task ids; drop what stays flaky before building data or scoring |
@@ -41,7 +41,7 @@ batch and sequence length) shows whether one fits:
 2. Keep gradient checkpointing on (OpenTrain's loops turn it on; a custom `run command` script must too).
 3. Rejection, OPD and RL: lower the sampler's share of the GPU, `vllm_memory` (0.3, 0.25, 0.2), and
    `max_model_len` only down to the longest prompt plus the answer cap (it defaults to `max_tokens`; prompts
-   longer than it less `max_new_tokens` are left out, and the job log says how many).
+   longer than it less `max_new_tokens` are left out, and the run log says how many).
 4. The next GPU up in the trainer's list (`gpu` in the settings: L40S, A100-80GB, H100, H200).
 
 Never shorten the inputs or `max_tokens`, and never switch the method to make it fit: the run that then

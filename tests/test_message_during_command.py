@@ -238,8 +238,8 @@ def test_a_costly_call_left_running_still_runs_once(tmp_path):
         r = Repeats(Store(tmp_path))
         await r.once("k", call)
         assert "Still running" in (await r.once("k", call)).output
-        r.end("k", ToolResult("launched job 7"))
-        assert "launched job 7" in (await r.once("k", call)).output
+        r.end("k", ToolResult("launched run 7"))
+        assert "launched run 7" in (await r.once("k", call)).output
 
     asyncio.run(go())
     assert ran == [1]

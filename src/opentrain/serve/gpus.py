@@ -300,7 +300,7 @@ class ModalWatch:
             if not modal_stopped(a.get("state")):
                 remember("modal", "command", aid, name=name, job_id=self.job_id, state_dir=self.state_dir,
                          usd_per_hour=self.usd_per_hour)
-            self.log(f"Modal app {name or aid} [{aid}] was started by this job: `opentrain gpus` lists it, and its "
+            self.log(f"Modal app {name or aid} [{aid}] was started by this run: `opentrain gpus` lists it, and its "
                      "real bill replaces the estimate")
         for aid in new:
             self.meter.add(aid)
@@ -320,7 +320,7 @@ class ModalWatch:
         for aid in self.claimed:
             _mark(aid, ended=time.time())
         if up:
-            self.log(f"the job ended, but Modal app(s) it started are still up and bill to this job until they stop: {', '.join(up)}. "
+            self.log(f"the run ended, but Modal app(s) it started are still up and bill to this run until they stop: {', '.join(up)}. "
                      "Stop them with gpu_stop (or `opentrain gpus --stop`) unless they should keep running")
         return up
 
@@ -512,7 +512,7 @@ def record_release(store: Any, jid: str, rid: str, rec: dict[str, Any]) -> None:
     if rec["state"] == "failed":
         known = _registry_known()
         if known is not None and rid not in known:
-            rec = release_record("released", f"stopped from outside this job ({rec['evidence']} here)")
+            rec = release_record("released", f"stopped from outside this run ({rec['evidence']} here)")
     write_release(store, jid, rec)
 
 
@@ -579,7 +579,7 @@ def release_job(job: dict[str, Any], log: Callable[[str], None] | None = None) -
         if log:
             log(line)
     if not held:
-        return release_record("not_needed", "the job held no Modal app or RunPod pod")
+        return release_record("not_needed", "the run held no Modal app or RunPod pod")
     return release_record(stopped_state(ok_all, confirmed_all), "; ".join(lines))
 
 
@@ -688,11 +688,11 @@ def _modal_items(apps: list[dict[str, Any]], reg: dict[str, dict[str, Any]]) -> 
         elif command:
             per_h = entry.get("usd_per_hour") if tasks else 0.0
             state = "running" if tasks else "idle"
-            detail = (f"started by job {entry.get('job_id')}'s command, {tasks} container(s) up"
-                      + ("" if per_h is not None else "; its rate is unknown (the job's bill shows what it cost)"))
+            detail = (f"started by run {entry.get('job_id')}'s command, {tasks} container(s) up"
+                      + ("" if per_h is not None else "; its rate is unknown (the run's bill shows what it cost)"))
         elif unknown:
             per_h, state = None, "running" if tasks else "starting"
-            detail = f"no record here says who started it, so it is in no job's cost; {tasks} container(s) up"
+            detail = f"no record here says who started it, so it is in no run's cost; {tasks} container(s) up"
         else:
             per_h = entry.get("usd_per_hour")
             state = "running" if tasks else "starting"
@@ -705,7 +705,7 @@ def _modal_items(apps: list[dict[str, Any]], reg: dict[str, dict[str, Any]]) -> 
         if entry and not serving and _job_over(entry):
             item.orphan = True
             if command:
-                item.detail += "; its job is over, so nothing should be using it"
+                item.detail += "; its run is over, so nothing should be using it"
         items.append(item)
     return items
 
@@ -870,13 +870,13 @@ def reconcile(*, stop_orphans: bool = True, log: Callable[[str], None] = lambda 
             _record_on_job(entry, release_record("released", f"{entry['provider']} no longer lists {rid} as running"))
     for it in items:
         if it.orphan and it.kind == "command":  # an agent's own app: flagged, never stopped behind its back
-            lines.append(f"LEFTOVER: Modal app {it.name} [{it.id}] was started by job {it.job_id}, which is over, "
+            lines.append(f"LEFTOVER: Modal app {it.name} [{it.id}] was started by run {it.job_id}, which is over, "
                          f"and is still {it.state}. `opentrain gpus --stop` stops it")
         elif it.orphan and stop_orphans and not _still_orphan(it):
             continue  # it changed hands while the providers were listed (a pod now serving its adapter)
         elif it.orphan and stop_orphans:
             ok, msg = stop(it)
-            lines.append(f"stopped a leftover {it.provider} training GPU (job {it.job_id} is over): {msg}" if ok else msg)
+            lines.append(f"stopped a leftover {it.provider} training GPU (run {it.job_id} is over): {msg}" if ok else msg)
         elif it.billing and it.state != "unknown" and it.kind in ("training", "serving", "command") and it.provider in ("modal", "runpod"):
             price = f" (${it.usd_per_hour:.2f}/h)" if isinstance(it.usd_per_hour, (int, float)) else ""
             lines.append(f"{it.provider} {it.kind} {it.name} is up{price}: {it.detail}")
@@ -900,7 +900,7 @@ def format_table(items: list[Running], notes: list[str]) -> str:
             shared = it.extra.get("projects") or []
             flag += f" (serves {len(shared)} projects)" if len(shared) > 1 else ""
             rows.append(f"  {it.provider:<9} {it.kind:<9} {it.state:<8} {price:>10}  {it.name} [{it.id}]"
-                        f"{' job ' + it.job_id if it.job_id else ''}{flag}\n      {it.detail}")
+                        f"{' run ' + it.job_id if it.job_id else ''}{flag}\n      {it.detail}")
         billing = [i for i in items if i.billing and isinstance(i.usd_per_hour, (int, float))]
         total = sum(i.usd_per_hour or 0 for i in billing)
         body = "\n".join(rows) + (f"\n\n  about ${total:.2f}/hour across what is up now" if billing else "")

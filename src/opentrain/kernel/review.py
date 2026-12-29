@@ -99,6 +99,14 @@ def _file_sig(p: Path) -> list[Any]:
         return []
 
 
+def _here(project: Any, root: str, ds: Any, said: Any) -> list[str]:
+    """The datasets a review is about: those the steps name, else this chat's own."""
+    from opentrain import scope
+
+    with scope.chat(project, root):
+        return [n for n in ds.names() if n in said] if said else ds.mine()
+
+
 def data_signature(project: Any, root: str, rec: dict[str, Any]) -> dict[str, Any]:
     """What the review looked at, as plain values: the datasets and tasks here (sizes and change times, never
     their content), how answers are graded, the data recipe, the method and its settings, and the base model.
@@ -113,9 +121,7 @@ def data_signature(project: Any, root: str, rec: dict[str, Any]) -> dict[str, An
     ds = Datasets(state)
     said = declared(rec.get("steps") or [])
     sets = {}
-    for n in ds.names():
-        if said and n not in said:
-            continue
+    for n in _here(project, root, ds, said):
         try:
             meta = ds.meta(n)
         except Exception:  # noqa: BLE001
@@ -424,7 +430,7 @@ def _hold(project: Any, root: str, step: dict[str, Any]) -> None:
     if r.get("job_id"):
         project.store.update("job", r["job_id"], {"holding": label})  # waited for: nobody is pushed to carry on
     raise Held(f"Not started yet, and nothing was spent: a separate agent is checking the data \"{label}\" would "
-               f"learn from (job {r.get('job_id')}, up to {float(r.get('minutes') or MINUTES):g} min). Its verdict wakes "
+               f"learn from (run {r.get('job_id')}, up to {float(r.get('minutes') or MINUTES):g} min). Its verdict wakes "
                "you: end your turn, or do other work. Then run this again, or fix the data first. This happens once for "
                "the same data: making the same call again now starts it without the verdict, if you have a reason to.")
 
@@ -511,7 +517,7 @@ def start(project: Any, root: str, rec: dict[str, Any], fp: str, limit: float,
                                                summarize=lambda r: for_builder(r if isinstance(r, dict) else None))
     project.store.update("job", job["id"], {"subagent_session": child["id"], "data_review": token})
     _patch(project, root, token, {"job_id": job["id"]})
-    return (f"A data review started by itself (job {job['id']}): a separate agent checks the training data with "
+    return (f"A data review started by itself (run {job['id']}): a separate agent checks the training data with "
             "free checks. Its verdict reaches you as a reminder and shows on the plan beside the training step.")
 
 
@@ -669,9 +675,7 @@ def brief(project: Any, root: str, rec: dict[str, Any], at_step: dict[str, Any] 
     said = declared(rec.get("steps") or [])
     if said:
         lines.append("What the steps say they use: " + ", ".join(said) + ". Other data in this project is not theirs.")
-    for n in ds.names():
-        if said and n not in said:
-            continue
+    for n in _here(project, root, ds, said):
         try:
             m = ds.meta(n)
         except Exception:  # noqa: BLE001
@@ -684,7 +688,7 @@ def brief(project: Any, root: str, rec: dict[str, Any], at_step: dict[str, Any] 
     if (train.ids() or sealed.ids()) and (not said or "tasks" in said or any(i in said for i in train.ids())):
         lines.append(f"Coding tasks: {len(train.ids())} training tasks, {len(sealed.ids())} sealed; each is graded "
                      "by its tests")
-    if not said and (ds.names() or train.ids()):
+    if not said and (_here(project, root, ds, said) or train.ids()):
         lines.append("No step says which of these it uses, and a project keeps data from other work: judge from the goal "
                      "and the steps which is theirs, and say so if none is.")
     files = list(dict.fromkeys([*(at_step or {}).get("files", []), *step_files(project, rec, steps)]))
@@ -696,7 +700,7 @@ def brief(project: Any, root: str, rec: dict[str, Any], at_step: dict[str, Any] 
         lines.append("Training data files the plan names (read them yourself: `read`, `grep`; `data measure` with "
                      "a file's path counts its rows the same way): " + ", ".join(files))
         lines += ["  " + count_line(file_rows(project, f)) for f in files[:8]]
-        if ds.names():
+        if _here(project, root, ds, said):
             lines.append("When a step trains on these files, count its answers in the files it reads, not in an "
                          "imported dataset above it may not use.")
     lines += ["", "File with `data review_file`, then reply in "

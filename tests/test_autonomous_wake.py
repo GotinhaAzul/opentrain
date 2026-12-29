@@ -86,7 +86,7 @@ def test_with_a_limit_it_keeps_waking_while_another_job_is_affordable_and_hands_
     c, s, p = _done_plan(live, "w3b", [["Trained."]] * 4, shipped=True)
     _run(c, s["id"], "go")
     assert _synthetic(c, s["id"]) == []
-    assert "no room for another job" in worklist.record(p, s["id"])["handed_over"]["why"]
+    assert "no room for another run" in worklist.record(p, s["id"])["handed_over"]["why"]
 
 
 def test_a_flat_last_step_is_shown_with_its_interval_and_never_ends_the_run(live, monkeypatch):
@@ -909,7 +909,7 @@ def test_a_chat_switched_off_during_a_round_of_the_watch_is_not_woken_in_it(live
 
 
 def test_a_quiet_run_with_a_job_going_is_woken_only_after_the_longest_pause(live, monkeypatch):
-    c, s = _session(live, "w58", [["Waiting for the job."]] * 20, **_timed())
+    c, s = _session(live, "w58", [["Waiting for the run."]] * 20, **_timed())
     p = live.hub.project(live.proj)
     runner = p.services["runner"]
     monkeypatch.setattr(runner, "_working", lambda sid: [{"id": "job_1"}])
@@ -987,7 +987,7 @@ def test_a_rest_counts_from_the_end_of_the_turn_not_from_news_that_came_during_i
         turn.message_id = m["id"]
         turns.append(1)
         if len(turns) == 1:
-            runner.project.services["jobs"].start_local(sid, "command", "long job", lambda job: time.sleep(15))
+            runner.project.services["jobs"].start_local(sid, "command", "long run", lambda job: time.sleep(15))
             if news:
                 asyncio.get_running_loop().call_later(0.1, lambda: runner.prompt(
                     sid, "Job j is quiet", delivery="queue", synthetic=True, in_call=True))
@@ -1213,8 +1213,8 @@ def test_a_job_started_in_a_turn_a_ladder_woke_is_the_agents_own(live):
         assert time.time() < end
         time.sleep(0.05)
     assert worklist.ended(p, sid) is None
-    while not any(f"Job {mine[0]['id']}" in x for x in _synthetic(c, sid)):
-        assert time.time() < end, "the end of the agent's own job was not told"
+    while not any(f"Run {mine[0]['id']}" in x for x in _synthetic(c, sid)):
+        assert time.time() < end, "the end of the agent's own run was not told"
         time.sleep(0.05)
 
 

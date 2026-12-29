@@ -30,7 +30,7 @@ in place, so a run has one data page that keeps up, not a new page per step.
 - `runs`: the training recipe and its compute: method and settings (`stats`), the curves (`chart`
   line), cost against the estimate.
 
-Live already shows the numbers (tasks, attempts, scores, jobs, costs). A page adds what they cannot: the
+Live already shows the numbers (tasks, attempts, scores, runs, costs). A page adds what they cannot: the
 comparison, the reading of the numbers, the decision.
 
 ## Pictures, not prose

@@ -239,9 +239,11 @@ def _now() -> float:
 def _recorded_scores(project: Any, sid: str) -> dict[str, Any] | None:
     """The report card's scores, from the eval record rather than the report's prose (``evals.frozen.report``)."""
     try:
+        from opentrain import scope
         from opentrain.evals.frozen import report, report_line
 
-        return {**report(project.state, sid), "line": report_line(project.state, sid)}
+        with scope.chat(project, sid):
+            return {**report(project.state, sid), "line": report_line(project.state, sid)}
     except Exception:  # noqa: BLE001 - the card shows without them
         log.exception("recorded scores for %s", sid)
         return None
@@ -307,17 +309,17 @@ class Runner:
                 jobs.told(r["job"])
         said = []
         if f := named(rep.get("followed") or [], "job"):
-            said.append("followed again: " + "; ".join(f"job {r['job']} ({r.get('title')}): {r['how']}" for r in f)
+            said.append("followed again: " + "; ".join(f"run {r['job']} ({r.get('title')}): {r['how']}" for r in f)
                         + " (`jobs` shows when each was last seen and by what)")
         if st := [r for r in rep.get("stopped") or [] if r.get("owner") in mine or not r.get("owner")]:
-            said.append("stopped, as no job here follows them: " + "; ".join(
+            said.append("stopped, as no run here follows them: " + "; ".join(
                 f"process {r['pid']} ({str(r.get('what') or '')[:80]}, {round(r.get('ran_s') or 0) // 60} min "
                 f"after it started)" + ("" if r.get("stopped", True) else ", which did not stop") for r in st))
         if fl := named(rep.get("failed") or [], "job"):
-            said.append("ended with the old server: " + "; ".join(f"job {r['job']} ({r.get('title')}): {r['why']}"
+            said.append("ended with the old server: " + "; ".join(f"run {r['job']} ({r.get('title')}): {r['why']}"
                                                                   for r in fl))
         found = ("What this start found: " + ". ".join(said) + ".") if said else \
-            "This start found no job or process of this chat still to follow or stop."
+            "This start found no run or process of this chat still to follow or stop."
         return ("The OpenTrain server restarted during your last turn; tool calls that were running then ended with "
                 f"\"the server restarted\". {found}")
 
@@ -599,7 +601,7 @@ class Runner:
             open_work = bool(left) or bool(rule)
             given = int((self.project.session(sid).get("metadata") or {}).get("work_nudges") or 0)
             if open_work and not room and r["usd_limit"] is not None:
-                worklist.hand_over(self.project, sid, "the spend limit has no room for another job")
+                worklist.hand_over(self.project, sid, "the spend limit has no room for another run")
             elif (open_work and room and given < self.WORK_NUDGES and turn.idle < self.WORK_IDLE
                   and not worklist.ended(self.project, sid)
                   and not self._working(sid) and not self._waiting_on_person(sid)):
@@ -775,7 +777,7 @@ class Runner:
                 if jobs is not None and (self.resumed is None or self.resumed.done()):
                     await asyncio.to_thread(jobs.tell_owed)
             except Exception:  # noqa: BLE001
-                log.exception("telling chats about ended jobs failed")
+                log.exception("telling chats about ended runs failed")
             await asyncio.sleep(self.DEADLINE_EVERY)
 
     async def sweep_deadlines(self) -> list[str]:
@@ -845,7 +847,7 @@ class Runner:
         # before the mode goes off: whoever follows the run sees that its report is still to come
         self.store.update("session", sid, {"metadata": {"auto_reporting": None if held else True, "idle_turns": 0}})
         autonomy.set_mode(self.project, sid, False)  # from here the person decides
-        said = f" and cancelled {len(stopped)} running job{'s' if len(stopped) != 1 else ''} ({', '.join(stopped)})" \
+        said = f" and cancelled {len(stopped)} run{'s' if len(stopped) != 1 else ''} still going ({', '.join(stopped)})" \
             if stopped else ""
         if held:
             self._tell(sid, autonomy.ENDED_HELD.format(why=why, stopped=said))
@@ -853,8 +855,8 @@ class Runner:
         try:
             left = await self._left_by(jobs, ending)  # first: the deliverable and the cost below are read from those ends
         except Exception:  # noqa: BLE001 - the report is asked for whatever became of a job
-            log.exception("what the stopped jobs left was not read")
-            left = "\nWhat the stopped jobs left could not be read from the record, so it is not known."
+            log.exception("what the stopped runs left was not read")
+            left = "\nWhat the stopped runs left could not be read from the record, so it is not known."
         try:
             differs = autonomy.differs_line(self.project, sid)
         except Exception:  # noqa: BLE001 - the report is asked for whatever the plan says
@@ -900,7 +902,7 @@ class Runner:
                 said.append(f"{j.get('title')} ({i}): its stop is not confirmed yet, so what it saved is not known.")
             elif lines := jobs.left_lines(j):
                 said.append(f"{j.get('title')} ({i}): {' '.join(lines)}")
-        return "\nWhat the stopped jobs left, from the record:\n" + "\n".join(said) if said else ""
+        return "\nWhat the stopped runs left, from the record:\n" + "\n".join(said) if said else ""
 
     def _spent(self, sid: str) -> str:
         """The final report's spend: what the ledger has for the whole chat (it keeps no figure for the timed part of
@@ -1260,8 +1262,8 @@ class Runner:
             if now.get("state") == "completed" or now.get("error") != "interrupted":  # it ended just before
                 said.append(self._ended(name, now.get("output") or now.get("error") or ""))
             elif job and not self._job_over(job):  # a subagent works on when its caller is stopped
-                said.append(f"The {name} call left running when the person wrote goes on as job {job}. Its result "
-                            "reaches you as a message when the job ends.")
+                said.append(f"The {name} call left running when the person wrote goes on as run {job}. Its result "
+                            "reaches you as a message when the run ends.")
             else:
                 said.append(f"Stopped: the {name} call left running when the person wrote. No result will come from it.")
             self._heard_of(part)
@@ -1437,7 +1439,7 @@ class Runner:
         if not items:
             return result
         news = "\n\n".join(handed_over(i, _now()) for i in items)
-        output = f"{result.output}\n\n<system-reminder>\nNews of this chat's jobs:\n{news}\n</system-reminder>"
+        output = f"{result.output}\n\n<system-reminder>\nNews of this chat's runs:\n{news}\n</system-reminder>"
         self._deliver(items, answered=True)
         for i in items:
             self.store.update("inbox", i["id"], {"unread": True})

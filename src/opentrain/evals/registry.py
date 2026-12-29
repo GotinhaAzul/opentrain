@@ -41,9 +41,11 @@ def changed(state: Path) -> None:
     """A version was added, named, scored, gated or put live: the deliverable (``app.delivery``) is written again
     from the record, so a usable one exists whenever a version does. Never raises: the record stands without it."""
     try:
+        from opentrain import scope
         from opentrain.app.delivery import refresh
 
-        refresh(Path(state))
+        with scope.everyone():  # the project's one folder says every version's scores
+            refresh(Path(state))
     except Exception:  # noqa: BLE001 - the deliverable is a view of the record, never a reason a write fails
         import logging
 
@@ -144,6 +146,8 @@ class Registry:
             decision: str = "proposed", dataset: str | None = None, system_prompt: str | None = None,
             origin: dict[str, Any] | None = None, training_job_id: str | None = None,
             names: list[str] | None = None, session_id: str | None = None) -> Version:
+        from opentrain import scope
+
         data = self._load()
         clean = self._free_names(data, None, names or [])
         v = Version(
@@ -159,7 +163,7 @@ class Registry:
             dataset=dataset,
             system_prompt=system_prompt,
             origin=origin, training_job_id=training_job_id,
-            **({"names": clean} if clean else {}), **({"session_id": session_id} if session_id else {}),
+            **({"names": clean} if clean else {}), **({"session_id": sid} if (sid := session_id or scope.current()) else {}),
         )
         data["versions"].append({k: val for k, val in v.__dict__.items()
                                  if val is not None or k not in ("names", "session_id")})

@@ -62,13 +62,13 @@ before building the training data. After that boundary is fixed, train while rem
 proving and base scoring run. If they request SFT without waiting for an eval set, explain that later
 evaluation must use genuinely unseen work; do not later mine evaluation tasks from the trained sessions.
 
-Publish a Live overview at the start, then update it while these jobs run. Import and mining status
+Publish a Live overview at the start, then update it while they go. Import and mining status
 belong on that page even before a paid approval plan can be estimated. Follow `artifact/design`. An
 overview never authorizes training.
 
 ## 2. Tasks: real ones to seal, generated ones for volume (free, local)
 
-- `tasks from_history` and `tasks mine` (`include_repairable` true), as jobs, one after the other. The
+- `tasks from_history` and `tasks mine` (`include_repairable` true), one after the other. The
   tests decide every task (reference passes, doing nothing fails; skip reasons: skill data/mine). Do not
   pass `rewrite` unless they agreed to send commit diffs to Claude.
 - Controls show that a task's tests work, not that its description says what they check: a commit message can leave
@@ -88,7 +88,7 @@ overview never authorizes training.
 - A task that works on this machine can fail in a container (a missing tool, a skipped check). `run sample` in
   Docker or a cloud environment runs each task's own controls there first, once per task, and sets aside the ones
   that fail, with why. `tasks prove` does the same check ahead of time: worth it before you split or count tasks.
-- While jobs run, read `traces moments` (skill data/diagnose). For each theme, say how many sessions show it
+- While they go, read `traces moments` (skill data/diagnose). For each theme, say how many sessions show it
   and its share; which trainable ones go in is your call (`traces themes_choose`, one line). A rule (commit
   trailers, a setting) is usually a one-line fix rather than training.
 
@@ -110,10 +110,10 @@ Ask only what to connect when none is.
 Match the requested scope. When they ask for SFT only, build data directly from imported sessions
 (`run build` with `task_ids: []` for traces only), estimate it and put the SFT training step in the plan (`plan set`): the person approves it once there.
 Do not require a task smoke test, mining, generated bugs, RFT or RL before that step. Add evaluation
-only when requested and there is an uncontaminated sealed set. A mining job does not block a
-separately approved SFT job; the server tracks and snapshots both independently.
+only when requested and there is an uncontaminated sealed set. A mining run does not block a
+separately approved SFT run; the server tracks and snapshots both independently.
 
-For a fuller loop, `plan set` one step per paid or long job with its estimate (`recipe estimate`). One
+For a fuller loop, `plan set` one step per paid or long run with its estimate (`recipe estimate`). One
 possible plan, not the only order (rejection sampling straight from the base, RL rounds, or a prompt only are
 others; pick from the evidence and say why):
 1. `train` "SFT" (the person's own sessions; needs no tasks and no score),
@@ -174,14 +174,14 @@ pick from what the evidence points at and say why.
 ## When the person asks something
 
 Answer it first, in plain words, from what you know now: what is running, what finished, what is next.
-Then carry on with the plan. A question is not a stop: running jobs keep running.
+Then carry on with the plan. A question is not a stop: work already started goes on.
 
-## When a job fails or is refused
+## When a run fails or is refused
 
-Jobs that do not depend on it keep running (SFT while a score is refused). When the cause is yours to fix
+Runs that do not depend on it keep running (SFT while a score is refused). When the cause is yours to fix
 (a setting, a step order, a task environment), fix it and re-run what the error names. Wait only for what
 only the person can give: a key, Docker when you cannot start it, a limit, a decision; then say in plain
-words what failed, what it means for their goal and what you need. A refusal does not change on retry, and a different job is
+words what failed, what it means for their goal and what you need. A refusal does not change on retry, and a different run is
 not a fix: re-mining, re-proving or rebuilding data just to have something running wastes their time.
 
 ## Never
@@ -190,4 +190,4 @@ not a fix: re-mining, re-proving or rebuilding data just to have something runni
 - Run Claude or Codex on the tasks for a reference number.
 - Score base and trained differently (scaffold, `where`, caps, thinking).
 - Ask anything the steps above already decide.
-- Keep a job running only to look busy after a failure.
+- Keep something running only to look busy after a failure.

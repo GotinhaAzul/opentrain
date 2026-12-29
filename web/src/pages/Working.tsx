@@ -10,7 +10,7 @@ const DOING: Record<string, string> = {
   traces_scan: "Looking for your agent sessions", traces_import: "Importing your sessions",
   tasks_list: "Going through the tasks", tasks_from_history: "Making tasks from your commits",
   tasks_rewrite: "Rewriting task instructions", train_estimate: "Pricing the run", plan_set: "Writing the plan",
-  plan_show: "Checking the plan", jobs: "Checking the jobs", job_wait: "Waiting on a job", sample_run: "Starting attempts",
+  plan_show: "Checking the plan", jobs: "Checking what is running", job_wait: "Waiting for a result", sample_run: "Starting attempts",
   eval_request: "Starting a score", job_start: "Starting training", data_build: "Building the training set",
   attempt_show: "Reading an attempt", record_query: "Reading the run's record", artifact_make: "Making a page",
   students: "Checking which models fit", backends: "Checking where to train", question: "Asking you",

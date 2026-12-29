@@ -233,7 +233,7 @@ def record_result(project: Any, check_id: str, result: str, evidence: str, *, by
     if result not in ("pass", "fail", "unverified"):
         raise RequestError("result is pass, fail or unverified")
     if not str(evidence or "").strip():
-        raise RequestError("a check's result needs the record it rests on (a score, a job, a scored answer)")
+        raise RequestError("a check's result needs the record it rests on (a score, a run, a scored answer)")
     rec = load(project)
     for e in rec["entries"]:
         for c in e["checks"]:
@@ -308,9 +308,9 @@ recorded field)."""
 def _delivered(project: Any, chat: str) -> list[dict[str, Any]]:
     """The delivered model's recorded scores: each scored frozen final's pick(s), with that final's bases. Nothing
     else stands in for them (another version's eval is not the delivered model's)."""
-    from opentrain.evals.frozen import report
+    from opentrain.evals.frozen import report_of
 
-    r = report(Path(project.state), chat)
+    r = report_of(project, chat)
     out = []
     for t in r["tests"]:
         f = t["final"]

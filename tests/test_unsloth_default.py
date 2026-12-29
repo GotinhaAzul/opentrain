@@ -247,9 +247,9 @@ def test_a_job_naming_no_framework_trains_with_unsloth_where_it_runs_the_job(tmp
     assert named.framework == "own" and not chosen["default"]
     assert frameworks.resolved(_spec(tmp_path, framework="trl"), "modal")[0].framework == "trl"
     # what only the own loop runs stays there, with the reason
-    for spec, why in ((_spec(tmp_path, "rejection"), "does not run this job"),
-                      (_spec(tmp_path, "rl", grader={"type": "exact"}, environment="attempts"), "does not run"),
-                      (_spec(tmp_path, prefer="short"), "does not run")):
+    for spec, why in ((_spec(tmp_path, "rejection"), "cannot do this run"),
+                      (_spec(tmp_path, "rl", grader={"type": "exact"}, environment="attempts"), "cannot do"),
+                      (_spec(tmp_path, prefer="short"), "cannot do")):
         name, reason = frameworks.default_for(spec, "modal")
         assert name == "own" and why in reason
     assert frameworks.default_for(_spec(tmp_path, init_from="modal-x"), "modal")[0] == "unsloth"
@@ -440,7 +440,7 @@ def test_local_uses_unsloth_on_a_gpu_its_package_trains_on(monkeypatch):
     assert not ok and "not installed" in why and "Modal" in why
     present["unsloth"] = True
     own = TrainSpec(base_model="m", data=Path("d"), framework="own")
-    assert local.unsloth_here(own, "cuda") == (False, "the job names own")
+    assert local.unsloth_here(own, "cuda") == (False, "the run names own")
 
 
 def test_local_without_unsloth_hardware_says_so_with_the_cloud_alternative(tmp_path, monkeypatch):

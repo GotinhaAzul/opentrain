@@ -10,7 +10,7 @@ const STARTERS: [string, string][] = [
   ["fix what my coding agent keeps getting wrong", "Look through my coding-agent traces, tell me what keeps going wrong, and train a small model that gets it right."],
   ["improve a model for my use case", "Find the best public data on Hugging Face and Kaggle and make this model better at it. Model: Qwen/Qwen3.5-4B. Use case: "],
   ["train on my data", "I have data for this (I'll drop the file in or point to it). Check how good it is, turn it into the right tasks, then train: "],
-  ["find the cheapest model that does my job", "Compare a few models on my examples, including a small cheap one, and tell me which is good enough and what each costs: "],
+  ["find the cheapest model that is good enough", "Compare a few models on my examples, including a small cheap one, and tell me which is good enough and what each costs: "],
   ["build the data with me", "Help me build a dataset for this from scratch: "],
 ];
 

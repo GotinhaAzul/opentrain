@@ -136,8 +136,8 @@ def _until(ok, timeout=20.0):
 
 
 def _ended(env, jid):
-    _until(lambda: env.jobs.get(jid)["state"] in DONE and any(f"Job {jid}" in t for t in env.told))
-    return env.jobs.get(jid), next(t for t in env.told if f"Job {jid}" in t)
+    _until(lambda: env.jobs.get(jid)["state"] in DONE and any(f"Run {jid}" in t for t in env.told))
+    return env.jobs.get(jid), next(t for t in env.told if f"Run {jid}" in t)
 
 
 def _files(job):
@@ -157,7 +157,7 @@ def test_a_stopped_job_s_saved_model_is_on_its_record_and_its_chat_is_told(env, 
     assert _files(job) == {"before.vllm.log", "Qwen3.5-4B-bandr/config.json", "Qwen3.5-4B-bandr/model.safetensors"}
     assert job["wrote"]["files"] == 3 and "Qwen3.5-4B-bandr/model.safetensors" in news
     assert job["left_on_volume"]["app"] == "stopped" and job["left_on_volume"]["at"] >= modal.stopped_at
-    assert modal.asked == {"lab"}, "read in another account than the job's"
+    assert modal.asked == {"lab"}, "read in another account than the run's"
     kept = candidates.listed(env.project.state)
     assert [c["where"] for c in kept] == [f"Qwen3.5-4B-bandr under {mj.REMOTE_ROOT}/{job['run_key']} on the opentrain Modal volume"]
 
@@ -177,7 +177,7 @@ def test_what_the_container_saves_as_it_stops_is_read_too(env, monkeypatch):
     (FakeModal(SAVED, hangs=True), None, "no answer from Modal"),
     (FakeModal(SAVED, down=True), None, "ConnectionError: offline"),
     (FakeModal(SAVED, stopping=60), 3, "before Modal said its app had stopped"),
-    (FakeModal({"opentrain_starts.json": b"[1.0]"}, unlisted=True), 0, "Modal lists no app of this job"),
+    (FakeModal({"opentrain_starts.json": b"[1.0]"}, unlisted=True), 0, "Modal lists no app of this run"),
     (FakeModal(SAVED, slow=5), 3, "Modal's app list did not answer"),
 ], ids=["looked and found none", "Modal hangs", "Modal cannot be asked", "the app is still stopping",
         "the app is not in the list", "the app list is slow"])

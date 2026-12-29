@@ -17,7 +17,7 @@ def _call(c, tool, **inp):
 
 def _job_id(r):
     assert not r["is_error"], r["output"]
-    return r["output"].split("job ")[1].split(" ")[0]
+    return r["output"].split("run ")[1].split(" ")[0]
 
 
 def _wait(c, jid, timeout=30):
@@ -47,7 +47,7 @@ def test_a_metric_the_script_prints_is_kept_as_self_scored_against_its_job(live)
     own = self_scored(state_dir(live.proj))
     assert [e["job"] for e in own] == [jid] and own[0]["scores"] == [{"metric": "reward", "value": 0.5,
                                                                      "higher_is_better": True}]
-    assert f"self-scored (not frozen) by job {jid}: reward 0.5" in report_line(state_dir(live.proj))
+    assert f"self-scored (not frozen) by run {jid}: reward 0.5" in report_line(state_dir(live.proj))
 
 
 def test_a_failing_command_fails_its_job_with_the_last_lines(live):
@@ -126,7 +126,7 @@ def test_what_shell_leaves_running_becomes_a_job(tmp_path):
     ctx = SimpleNamespace(project=project, session_id="s", agent=SimpleNamespace(name="train"),
                           progress=lambda **k: None)
     r = asyncio.run(_shell(ctx, "nohup bash -c 'sleep 1; echo finished' > left.log 2>&1 &"))
-    assert "follows them as job job_x" in r.output
+    assert "follows them as run job_x" in r.output
     assert jobs.done.wait(20)
     assert "finished" in "\n".join(jobs.lines)
     quick = asyncio.run(_shell(ctx, "echo hi"))

@@ -214,7 +214,7 @@ def test_a_job_an_outside_agent_starts_wakes_no_model(live):
     ScriptedProvider.register("ow-good", [])
     r = c.post("/api/outside/call", {"name": "dataset_eval", "input": {"name": "ow", "model": "scripted/ow-good"}})
     assert "jobs wait" in r["output"] and "system reminder" not in r["output"]
-    jid = r["output"].split("Started job ")[1].split(" ")[0]
+    jid = r["output"].split("Started run ")[1].split(" ")[0]
     w = c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})
     assert '"state": "succeeded"' in w["output"]
     sid = next(s["id"] for s in c.get("/api/session") if (s.get("metadata") or {}).get("outside"))

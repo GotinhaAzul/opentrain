@@ -87,6 +87,7 @@ def _average(ctx: ToolContext, vs: list[Any], dataset: str, job: JobContext, run
     finally:
         runs.other_usd += (time.time() - t0) * modal_backend.AVERAGE_RATE
         job.cost(runs.spent(), "evals")
+        job.note(own_usd=round(runs.other_usd, 4))  # what the comparison paid for itself, beside its evals
     serving = {k: x for k, x in (vs[0].serving or {}).items() if k in ("thinking", "trained_system")}
     v = reg.add(run_id=None, base_model=vs[0].base_model, backend="modal", checkpoint=f"modal://{name}",
                 serving={**serving, "lora_rank": made["rank"]}, dataset=dataset, session_id=ctx.session_id,
@@ -181,7 +182,7 @@ def versions_pick(ctx: ToolContext, name: str, versions: list[str], average: lis
                                                    summarize=_pick_said)
     ctx.project.store.update("job", job["id"], {"dataset": name, "split": "practice", "versions": chosen})
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']}: {what} on the practice rows of {name}. You are woken once, with them "
+    return ToolResult(f"Started run {job['id']}: {what} on the practice rows of {name}. You are woken once, with them "
                       "side by side.", title=f"compare {what}", metadata={"job_id": job["id"]})
 
 
@@ -231,6 +232,8 @@ async def general_check(ctx: ToolContext, version: str) -> ToolResult:
     D._model_ok(ctx, v.version)
     try:
         name = await asyncio.to_thread(G.ensure, state, thinking_for(v.base_model, (v.serving or {}).get("thinking")))
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
     except Exception as exc:  # noqa: BLE001 - the network or the source, said as it is
         raise ToolError(f"the general check's questions could not be fetched from Hugging Face: {exc}") from None
     todo = [m for m in (base, v.version) if latest(state, name, m) is None]
@@ -266,7 +269,7 @@ async def general_check(ctx: ToolContext, version: str) -> ToolResult:
                                                    summarize=summary)
     ctx.project.store.update("job", job["id"], {"dataset": name, "split": "heldout", "general": v.version})
     _plan_link(ctx, step, job)
-    return ToolResult(f"Started job {job['id']}: {' and '.join(todo)} on {n} general questions (MMLU knowledge, IFEval "
+    return ToolResult(f"Started run {job['id']}: {' and '.join(todo)} on {n} general questions (MMLU knowledge, IFEval "
                       "instruction following). You are woken once, with before and after.",
                       title=f"general ability of {v.version}", metadata={"job_id": job["id"]})
 
@@ -274,7 +277,7 @@ async def general_check(ctx: ToolContext, version: str) -> ToolResult:
 def tools() -> list[Tool]:
     names = {"type": "array", "items": {"type": "string"}}
     return [
-        Tool("versions_pick", "Job: score several versions on a frozen test's practice slice, side by side. "
+        Tool("versions_pick", "Background run: score several versions on a frozen test's practice slice, side by side. "
              "average: versions whose LoRA adapters are averaged into a new version (their mean effect on the weights, "
              "not of the A and B matrices), scored with the rest; often steadier than any one of them, for no "
              "training. Each is compared with the best on the same rows, with a 95% interval. Nothing is chosen or "
@@ -284,7 +287,7 @@ def tools() -> list[Tool]:
                      "average": {**names, "description": "versions to average into a new one: Modal LoRA adapters on "
                                  "one base model"}}, ["name", "versions"]),
              versions_pick, permission=lambda a: [], group="data"),
-        Tool("general_check", "Job: did training cost general ability? The base and a version on 300 public questions. "
+        Tool("general_check", "Background run: did training cost general ability? The base and a version on 300 public questions. "
              "150 of MMLU (knowledge) and 150 of IFEval (following instructions, graded by the rules each prompt "
              "states), the same rows and settings for both, never trained on. Reports the change per skill with a 95% "
              "interval. The base is scored once per project. A fact to weigh before shipping, never a gate. Needs an "

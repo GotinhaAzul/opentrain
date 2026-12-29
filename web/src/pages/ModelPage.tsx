@@ -1,5 +1,6 @@
 import type { Attempt, ModelCard, Recipe } from "../api";
 import { useApp } from "../App";
+import { Notes } from "./RunRows";
 import { useResource } from "../useResource";
 import { ago } from "../ui";
 import { Climb, current, dataLine, METHOD, shortName, useModels, useRecipes, VERDICT, verdictClass } from "./Climb";
@@ -25,7 +26,7 @@ export default function ModelPage({ id, version }: { id: string; version?: strin
   if (!m) {
     return (
       <div className="rv-page"><div className="rv-wrap">
-        <a className="rv-back" href="#/">&larr; Models</a>
+        <a className="rv-back" href="#/m">&larr; Models</a>
         <h1>No model called {id}</h1>
         <p className="rv-muted">It may have been renamed or removed.</p>
       </div></div>
@@ -43,7 +44,7 @@ export default function ModelPage({ id, version }: { id: string; version?: strin
       <div className="rv-wrap rv-wide">
         <div className="rv-model-head">
           <div className="rv-grow">
-            <a className="rv-back" href="#/">&larr; Models</a>
+            <a className="rv-back" href="#/m">&larr; Models</a>
             <h1>{m.name}</h1>
             <p className="rv-muted">
               <a href={m.kind === "dataset" ? `#/grid/${encodeURIComponent(m.id)}` : `#/tasks/${encodeURIComponent(m.id)}`}>{m.tasks} tasks</a></p>
@@ -58,6 +59,7 @@ export default function ModelPage({ id, version }: { id: string; version?: strin
         </div>
 
         {picked && m.base && <BeforeAfter base={m.base} attempt={picked} />}
+        {selected && <Notes about={[{ kind: "model", id: selected }]} />}
         <div className="rv-cols">
           <section className="rv-main">
             <h2>Chats about {m.name}</h2>

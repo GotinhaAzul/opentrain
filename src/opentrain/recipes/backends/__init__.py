@@ -132,7 +132,7 @@ def check(trainer: str, spec: TrainSpec) -> None:
     if why:
         raise ValueError(why)
     if trainer == "runpod" and (spec.extra or {}).get("resume_from"):
-        raise ValueError("RunPod jobs cannot resume: a job's saves are on its pod, which is deleted when the job "
+        raise ValueError("RunPod runs cannot resume: a run's saves are on its pod, which is deleted when the run "
                          "ends. Start the run again, or train on modal, which keeps saves on a volume")
     cap = framework_check(spec, trainer)
     if trainer == "tinker" and (spec.extra or {}).get("thinking") and spec.base_model.startswith("thinkingmachines/"):
@@ -226,7 +226,7 @@ class JobStore:
         if not p.exists():
             matches = [q for q in self.root.glob(f"{job_id}*.json")]
             if len(matches) != 1:
-                raise KeyError(f"no single job matches {job_id!r}")
+                raise KeyError(f"no single run matches {job_id!r}")
             p = matches[0]
         return json.loads(p.read_text())
 
@@ -286,7 +286,7 @@ class JobStore:
             elif job.get("pid"):
                 held = self._release(job)
                 job = self.update(jid, state="failed",
-                                  detail=f"worker (pid {job['pid']}) exited without reporting; see job logs {jid}"
+                                  detail=f"worker (pid {job['pid']}) exited without reporting; see jobs logs {jid}"
                                          + held)
         return JobStatus(job_id=jid, state=job["state"], cost_usd=float(job.get("cost_usd") or 0.0),
                          checkpoint=job.get("checkpoint"), progress=job.get("progress"),
