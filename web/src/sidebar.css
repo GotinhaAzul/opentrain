@@ -114,3 +114,26 @@
 .search-t mark { background: none; color: var(--text); font-weight: 600; }
 .search-s { flex: none; max-width: 40%; color: var(--faint); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .search-none { margin: 0; padding: 18px 12px; color: var(--muted); font-size: 14px; }
+
+/* Switching chats: the list, and a look into the one picked */
+.modal.search.has-glance { width:min(1000px, 100%); height:min(560px, 76vh); max-height:none; display:grid; grid-template-columns:minmax(0, 5fr) minmax(0, 7fr); }
+.search-pane { display:flex; flex-direction:column; min-height:0; min-width:0; max-height:inherit; }
+.has-glance .search-pane { border-right:1px solid var(--line); }
+.glance { display:flex; flex-direction:column; min-height:0; min-width:0; }
+.glance-t { display:flex; align-items:baseline; gap:12px; padding:16px 20px 12px; border:0; background:none; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
+.glance-t strong { flex:1; min-width:0; font-weight:600; font-size:15px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.glance-t span { color:var(--faint); font-size:12.5px; }
+.glance-t:hover span { color:var(--text); }
+.glance-in { flex:1; min-height:0; overflow-y:auto; padding:4px 20px 16px; display:flex; flex-direction:column; gap:14px; font-size:14px; }
+.glance-row { display:flex; align-items:baseline; gap:12px; }
+.glance-row b, .glance-run b { font-weight:500; flex:1; min-width:0; }
+.glance-row span, .glance-run small { color:var(--muted); font-size:13px; white-space:nowrap; }
+.glance-row.is-need b { color:var(--warn); }
+.glance-run { display:flex; align-items:center; gap:16px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; }
+.glance-run > div { flex:1; min-width:0; display:grid; gap:4px; }
+.glance-run small.is-good { color:var(--ok); }
+.glance-said { margin:0; color:var(--muted); line-height:1.55; white-space:pre-line; overflow-wrap:anywhere; }
+.glance-sent { margin:0; padding:0 20px 8px; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.glance-reply { display:flex; align-items:center; gap:10px; padding:0 14px 0 0; border-top:1px solid var(--line); }
+.search .glance-reply input { flex:1; min-width:0; border:0; padding:13px 20px; font-size:14px; }
+@media (max-width:760px) { .modal.search.has-glance { display:flex; height:auto; max-height:70vh; } .has-glance .search-pane { flex:1; border:0; } .glance { display:none; } }

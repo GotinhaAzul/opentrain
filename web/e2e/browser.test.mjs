@@ -726,9 +726,35 @@ test("the sidebar is the open chat's menu: Live, then the conversation; the othe
   await p.locator(".panel-col").getByRole("navigation", { name: "This chat" }).waitFor();
   await p.keyboard.press("ControlOrMeta+b");
   await side.getByRole("button", { name: /Has a page/ }).click();
-  await side.getByRole("link", { name: /Nothing yet/ }).click();
+  await p.getByRole("option", { name: /Nothing yet/ }).click();
   await until(() => p.url().endsWith(empty.id));
   await side.locator(".side-group").first().waitFor(); // nothing in Live yet: the chats stay listed
   await until(async () => (await menu.count()) === 0 || !(await menu.isVisible()));
+  await p.close();
+});
+
+test("switching shows what a chat is on and answers it from there, and goes back and forth with the keyboard", async () => {
+  const one = await api(A, "POST", "/api/session", { title: "First of two" }), two = await api(A, "POST", "/api/session", { title: "Second of two" });
+  const p = await browser.newPage({ storageState });
+  const sent = [];
+  await p.route(/\/api\/session\/[^/]+\/last/, (r) => r.fulfill({ json: { text: r.request().url().includes(one.id) ? "**Scored** 71 of 80." : "" } }));
+  await p.route(/\/api\/session\/[^/]+\/prompt/, (r) => { sent.push([r.request().url().includes(one.id), r.request().postDataJSON().text]); return r.fulfill({ json: {} }); });
+  await p.goto(page(A, `#/c/${one.id}`));
+  await p.locator(".composer").first().waitFor();
+  await p.goto(page(A, `#/c/${two.id}`));
+  await p.locator(".composer").first().waitFor();
+  const look = p.getByRole("region", { name: "A look at First of two" });
+  await p.keyboard.press("ControlOrMeta+k");
+  await look.getByText("Scored 71 of 80.").waitFor(); // the chat you came from, picked already
+  assert.equal(await p.getByRole("option", { name: /Second of two/ }).count(), 0);
+  await p.keyboard.press("Tab");
+  await p.keyboard.type("train it longer");
+  await p.keyboard.press("Enter");
+  await look.getByText("Sent: train it longer").waitFor();
+  assert.deepEqual(sent, [[true, "train it longer"]]);
+  assert.ok(p.url().endsWith(two.id), "still in the chat you were in");
+  await p.keyboard.press("Escape"); // back to the list
+  await p.keyboard.press("Enter");
+  await until(() => p.url().endsWith(one.id));
   await p.close();
 });
