@@ -141,7 +141,7 @@ export default function App() {
         </div>
       )}
       <div className={`workspace ${menu ? "menu-open" : ""} ${sideOpen ? "" : "side-closed"}`}>
-        <Boundary resetKey="side"><Sidebar side={side} route={route} onPick={() => setMenu(false)} onSearch={() => setSearching(true)} /></Boundary>
+        <Boundary resetKey="side"><Sidebar shown={sideOpen && !narrow} side={side} route={route} onPick={() => setMenu(false)} onSearch={() => setSearching(true)} /></Boundary>
         <Workspace key={visit} route={route} top={top} name={side.here?.name} sideShown={narrow ? menu : sideOpen}
           toggleSide={toggleSide} onAuthError={() => setAuthError(true)} />
       </div>

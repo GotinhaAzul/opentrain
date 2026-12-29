@@ -605,3 +605,29 @@ test("the model picker shows what a model holds and sets how hard it thinks in t
   await until(async () => (await pop.count()) === 0); // nothing to pick for it: one click, as before
   await p.close();
 });
+
+test("the sidebar is the open chat's menu: Live, then the conversation; the other chats are one click away", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "Has a page" });
+  const empty = await api(A, "POST", "/api/session", { title: "Nothing yet" });
+  const p = await browser.newPage({ storageState });
+  await p.route("**/api/artifacts", (r) => r.fulfill({ json: [{ id: "known", session_id: s.id, title: "What we know", version: 1, kind: "report", links: [], summary: "",
+    created: new Date().toISOString() }] }));
+  await p.goto(page(A, `#/c/${s.id}`));
+  const menu = p.getByRole("navigation", { name: "This chat" }), side = p.getByRole("complementary", { name: "Chats" });
+  await side.getByRole("navigation", { name: "This chat" }).getByRole("link", { name: /Notes/ }).waitFor();
+  const x = async (l) => (await p.locator(l).boundingBox()).x;
+  assert.ok((await x(".panel-col")) < (await x(".chat-col")), "Live is beside its menu");
+  assert.equal(await side.locator(".side-group").count(), 0);
+  await p.getByRole("button", { name: "Hide Live" }).click();
+  await menu.getByRole("link", { name: /Overview/ }).click(); // the menu brings Live back
+  await p.locator(".panel-col").waitFor();
+  await p.keyboard.press("ControlOrMeta+b"); // no sidebar: the menu is on top of Live
+  await p.locator(".panel-col").getByRole("navigation", { name: "This chat" }).waitFor();
+  await p.keyboard.press("ControlOrMeta+b");
+  await side.getByRole("button", { name: /Has a page/ }).click();
+  await side.getByRole("link", { name: /Nothing yet/ }).click();
+  await until(() => p.url().endsWith(empty.id));
+  await side.locator(".side-group").first().waitFor(); // nothing in Live yet: the chats stay listed
+  await until(async () => (await menu.count()) === 0 || !(await menu.isVisible()));
+  await p.close();
+});

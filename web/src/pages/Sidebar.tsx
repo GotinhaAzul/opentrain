@@ -3,6 +3,7 @@ import { api, apiAt, ApiError } from "../api";
 import { mostPressing, type SideChat, standing, STANDING_TEXT, standingWord } from "../chatStanding";
 import { go, openProject, placeHref, type Route, stillHere } from "../place";
 import type { SidebarData, SideProject } from "../sidebarData";
+import { offerMenuSlot, useMenuSlot } from "../menuSlot";
 import { ago, toastError } from "../ui";
 import { ProjectMark, StandingMark } from "./Mark";
 import { displayTitle } from "./names";
@@ -43,11 +44,17 @@ export function visit(side: SidebarData, root: string, hash: string) {
   else openProject(root, hash);
 }
 
-export default function Sidebar({ side, route, onPick, onSearch }: {
-  side: SidebarData; route: Route; onPick: () => void; onSearch: () => void;
+export default function Sidebar({ shown, side, route, onPick, onSearch }: {
+  shown: boolean; side: SidebarData; route: Route; onPick: () => void; onSearch: () => void;
 }) {
   const { projects = [], here } = side;
   const page = route.page;
+  const { filled } = useMenuSlot();
+  const focused = page === "c" && shown && filled;  // in a chat the sidebar is that chat's
+  const [chats, setChats] = useState(false);
+  useEffect(() => { setChats(false); }, [side.open]);
+  const open = here?.recent.find((c) => c.id === side.open);
+  const others = projects.flatMap((p) => p.recent).filter((c) => c.id !== side.open && standing(c, side.seen) === "need").length;
   const [adding, setAdding] = useState(false);
   const [pickNote, setPickNote] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -128,6 +135,13 @@ export default function Sidebar({ side, route, onPick, onSearch }: {
           <kbd>{mac ? "⌘K" : "Ctrl K"}</kbd></button>
       </div>
 
+      {focused && <>
+        <button className="side-switch" aria-expanded={chats} onClick={() => setChats(!chats)} title="Switch chat">
+          <span>{open ? displayTitle(open.title, "This chat") : "This chat"}</span>{others > 0 && !chats && <i title="Another chat needs you" />}
+          <svg viewBox="0 0 10 14" width="9" height="13" aria-hidden="true"><path d="M2 5 5 2l3 3 M2 9l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg></button>
+        <div className="side-menu" hidden={chats} ref={offerMenuSlot} />
+      </>}
+      {(!focused || chats) && <>
       <div className="side-k">Projects
         <button className="side-act" title="Add a project" aria-label="Add a project" onClick={() => void pick()}>+</button></div>
       {adding && <AddFolder note={pickNote} onClose={() => { setAdding(false); setPickNote(null); }} />}
@@ -137,6 +151,7 @@ export default function Sidebar({ side, route, onPick, onSearch }: {
           {showHidden ? "Hide these again" : `Show ${hidden.length} hidden project${hidden.length > 1 ? "s" : ""}`}</button>
       )}
       {showHidden && <div className="side-hidden">{hidden.map((p) => group(p, hidden))}</div>}
+      </>}
 
       <div className="side-foot">
         <a className="side-row" aria-current={page === "settings" ? "page" : undefined} href="#/settings" onClick={onPick}>

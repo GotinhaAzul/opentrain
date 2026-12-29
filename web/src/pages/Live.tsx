@@ -18,6 +18,8 @@ import { NoteRows, Page, RunRow, WorkRows } from "./RunRows";
 import TrainingPage from "./Training";
 import { bestRun, isLive, useTraining } from "../training";
 import { chatHref } from "../place";
+import { createPortal } from "react-dom";
+import { fillMenu, useMenuSlot } from "../menuSlot";
 import { PageIcon } from "./Sidebar";
 import { JobDetail } from "./Jobs";
 import { ended, isWork, openFailures, Spot, spotOf, written } from "./liveOrder";
@@ -45,7 +47,7 @@ const ACTION: Record<string, string> = {
 /** The chat's recent steps, live: loaded per chat (and again on reconnect), then kept up by part events. With
  *  them, how the chat's latest agent turn ended (the message's `finish`, e.g. "interrupted"), so a turn cut off
  *  mid-step is known from the record, not guessed from an error's wording. */
-export function useSteps(sid: string, keep = 10): { steps: Step[]; finish?: string } {
+export function useSteps(sid: string, keep = 10): { steps: Step[]; finish?: string; loaded: boolean } {
   const history = useResource<Message[]>(`/api/session/${sid}/message`);
   const [steps, setSteps] = useState<{ sid: string; list: Step[] }>({ sid, list: [] });
   const [finish, setFinish] = useState<{ sid: string; v?: string }>({ sid });
@@ -85,7 +87,7 @@ export function useSteps(sid: string, keep = 10): { steps: Step[]; finish?: stri
       return { sid, list: [...ss, toStep(d.id, d.tool, e.time)].slice(-keep) };
     });
   }), [sid, keep]);
-  return { steps: steps.sid === sid ? steps.list : [], finish: finish.sid === sid ? finish.v : undefined };
+  return { steps: steps.sid === sid ? steps.list : [], finish: finish.sid === sid ? finish.v : undefined, loaded: !!history.data };
 }
 
 type ChatAsks = { q: Question[]; p: Proposal[]; perms: Permission[] };
@@ -146,9 +148,9 @@ const ICON = {
 };
 
 /** The chat's own menu: a page is on it once the chat has something for it. */
-function Nav({ sid, items, at }: { sid: string; items: NavItem[]; at: string }) {
+function Nav({ sid, items, at, onPick }: { sid: string; items: NavItem[]; at: string; onPick?: () => void }) {
   return <nav className="pf-nav" aria-label="This chat">{items.filter((x) => x.on || x.page === at).map((x) => (
-    <a key={x.page} href={chatHref(sid, x.page)} aria-current={x.page === at ? "page" : undefined}>
+    <a key={x.page} href={chatHref(sid, x.page)} onClick={onPick} aria-current={x.page === at ? "page" : undefined}>
       <PageIcon d={x.icon} /><span>{x.label}</span>
       {x.mark ? <i className={`pf-mark is-${x.mark}`} title={x.mark === "warn" ? "Waiting for you" : "Running"} /> : x.n ? <small>{x.n}</small> : null}
     </a>))}</nav>;
@@ -158,10 +160,11 @@ function Nav({ sid, items, at }: { sid: string; items: NavItem[]; at: string }) 
  *  button all work. The overview is what matters this minute, top to bottom: what waits on you, the plan drawn as a board,
  *  what is broken, what runs, the last result and the newest page about it. Every fact in it comes from the app's own
  *  records (`liveOrder`), so it is right even when the agent writes nothing. `pages`: pages the agent put nowhere in
- *  particular. `onContent` hears whether there is anything to show; the panel stays away until there is. */
-export function ChatLive({ sid, page = "", arg, pages = [], onContent }: { sid: string; page?: string; arg?: string; pages?: Artifact[]; onContent?: (any: boolean) => void }) {
+ *  particular. `onContent` hears whether there is anything to show; the panel stays away until there is. `onShow`: its menu,
+ *  which can be in the sidebar while Live is hidden, was used. */
+export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }: { sid: string; page?: string; arg?: string; pages?: Artifact[]; onContent?: (any: boolean) => void; onShow?: () => void }) {
   const { jobs, busy, open, asks: all, artifacts, sessions } = useApp();
-  const { steps, finish } = useSteps(sid);
+  const { steps, finish, loaded } = useSteps(sid);
   const asks: ChatAsks = {
     q: all.questions.filter((q) => q.session_id === sid),
     p: all.proposals.filter((p) => p.session_id === sid),
@@ -237,11 +240,14 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent }: { sid: 
     window.addEventListener("opentrain:open-live", f);
     return () => window.removeEventListener("opentrain:open-live", f);
   }, []);
+  const { slot } = useMenuSlot();
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { body.current?.scrollTo({ top: 0 }); }, [page, arg]);
 
   const any = !!plan || mine.length > 0 || decisions.length > 0 || !!main || !!page || earlier.length > 0 || hasData || hasScores || runPages.length > 0 || pages.length > 0 || cut || !!designing || !!researching;
   useEffect(() => { onContent?.(any); }, [any, onContent]);
+  const known = any || loaded;
+  useEffect(() => { if (known) fillMenu(any); }, [any, known]);
 
   // What the agent is doing, above what runs. A turn cut off says so, with a way to carry on.
   let status: ReactNode = null;
@@ -299,9 +305,10 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent }: { sid: 
     : here.page === "notes" ? <Page title="Notes">{noted.length ? <NoteRows notes={noted} /> : <p className="rv-muted">No notes yet.</p>}</Page>
     : arg ? one(<JobDetail id={arg} />) : <Logs jobs={mine} />;
 
+  const nav = <Nav sid={sid} items={items} at={here.page} onPick={onShow} />;
   return (
     <div className="pf">
-      <Nav sid={sid} items={items} at={here.page} />
+      {slot ? createPortal(nav, slot) : nav}
       <div className="panel-body" ref={body}><div className={`now live-view live-panel${here.page ? " is-page" : ""}`} ref={root}>{shown}</div></div>
     </div>
   );

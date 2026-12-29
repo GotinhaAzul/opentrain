@@ -36,6 +36,7 @@ export default function ChatView({ sid, page, arg }: { sid: string; page: string
   const onPages = useCallback((ids: string[]) => {
     setFromChat((cur) => (cur.join(" ") === ids.join(" ") ? cur : ids));
   }, []);
+  const showLive = useCallback(() => { setPane("panel"); setCollapsed(false); }, []); // picking from its menu
   const hidden = narrow ? pane === "chat" : collapsed;
   const hiddenNow = useRef(hidden);
   useEffect(() => {
@@ -88,7 +89,7 @@ export default function ChatView({ sid, page, arg }: { sid: string; page: string
         title="Drag to resize; double-click to reset" {...split.handle} />
       <section id="pane-panel-body" className="panel-col" {...(narrow ? { role: "tabpanel", "aria-labelledby": "pane-panel" } : { "aria-label": "Live" })}>
         <div className="live-top"><h2>Live</h2><UsageStrip sid={sid} /></div>
-        <ChatLive sid={sid} page={page} arg={arg} pages={pages} onContent={setAny} />
+        <ChatLive sid={sid} page={page} arg={arg} pages={pages} onContent={setAny} onShow={showLive} />
       </section>
     </div>
   );
@@ -133,7 +134,7 @@ function useSplit() {
     return Math.round(Math.max(MIN, Math.min(w, total - MIN - HANDLE)));
   };
   const save = (w: number | null) => store(KEY, w ? String(w) : null);
-  const left = () => ref.current?.getBoundingClientRect().left ?? 0;
+  const widthAt = (x: number) => { const b = ref.current!.getBoundingClientRect(); return clamp(b.right - x); };
   const current = () => width ?? (ref.current?.querySelector<HTMLElement>(".chat-col")?.offsetWidth || MIN);
 
   const handle = {
@@ -146,12 +147,12 @@ function useSplit() {
     },
     onPointerMove: (e: PointerEvent<HTMLDivElement>) => {
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-      setWidth(clamp(e.clientX - left()));
+      setWidth(widthAt(e.clientX));
     },
     onPointerUp: (e: PointerEvent<HTMLDivElement>) => {
       if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
       e.currentTarget.releasePointerCapture(e.pointerId);
-      const w = clamp(e.clientX - left());
+      const w = widthAt(e.clientX);
       setWidth(w);
       save(w);
     },
@@ -163,7 +164,7 @@ function useSplit() {
     onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
       e.preventDefault();
-      const w = clamp(current() + (e.key === "ArrowLeft" ? -32 : 32));
+      const w = clamp(current() + (e.key === "ArrowLeft" ? 32 : -32));
       setWidth(w);
       save(w);
     },

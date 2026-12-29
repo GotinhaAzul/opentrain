@@ -1,5 +1,5 @@
 @media (min-width:1101px) {
-  .chat-split:not(.sized) { grid-template-columns:minmax(320px,.7fr) 6px minmax(320px,1.3fr); }
+  .chat-split:not(.sized) { grid-template-columns:minmax(320px,1.3fr) 6px minmax(320px,.7fr); }
 }
 .chat-col .agent { container-type:inline-size; }
 .chat-col .agent-head {
