@@ -25,7 +25,8 @@ one chat's events can be followed without its id leaving the machine.
 
 Every event also carries the version, Python version, OS, CPU family, whether it runs in a container, and
 ``origin``: ``person``, or ``automated`` for a container, a throwaway state folder or a run that says so with
-``OPENTRAIN_CAPTURE_ORIGIN`` (the rule session capture uses). Users are counted from ``person`` events only. The id
+``OPENTRAIN_CAPTURE_ORIGIN`` (the rule session capture uses). ``origin_reason`` says which, in one of
+``ORIGIN_REASONS``: a person may well train in a container, so those are looked at apart, not dropped. The id
 is one per machine and OS user: a one-way hash of the machine's own id, so a fresh config folder does not look
 like a new user. In a container, or where the machine has no id to read, it is a random UUID. It is kept in
 ``~/.config/opentrain/telemetry.json``. PostHog keeps a profile for that id (for retention) and
@@ -109,6 +110,8 @@ SETTINGS = frozenset({"goal", "promote", "runtime", "trainer", "base model", "da
                       "heldout", "eval cap", "provider"})
 RUNTIMES = frozenset({"claude", "codex", "direct"})
 GOAL_KINDS = frozenset({"speed", "fix", "cost", "custom"})
+ORIGIN_REASONS = frozenset({"default", "container", "temporary-state", "declared"})
+"""Why a run counts as a person's or automated. What ``OPENTRAIN_CAPTURE_ORIGIN`` says is only ever ``declared``."""
 TAGS = frozenset({"button", "a", "input", "select", "summary", "label", "div", "span", "other"})
 
 EVENTS: dict[str, dict[str, Any]] = {
@@ -468,9 +471,10 @@ def _arch() -> str:
 def common() -> dict[str, Any]:
     from opentrain.app.trace_capture import in_container, origin
 
+    kind, why = origin()
     return {"app": "opentrain", "version": __version__, "python": ".".join(platform.python_version_tuple()[:2]),
-            "os": _os(), "arch": _arch(), "container": in_container(), "origin": origin()[0],
-            "schema": SCHEMA,
+            "os": _os(), "arch": _arch(), "container": in_container(), "origin": kind,
+            "origin_reason": why if why in ORIGIN_REASONS else "declared", "schema": SCHEMA,
             "$process_person_profile": True, "$lib": "opentrain"}
 
 

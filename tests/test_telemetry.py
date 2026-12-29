@@ -93,24 +93,25 @@ def test_every_event_says_whether_a_person_or_an_automated_run_sent_it(sent, mon
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / uuid.uuid4().hex))
         sent.clear()
         telemetry.track("opentrain_server_started")
-        return [(e["event"], e["properties"]["origin"]) for e in events(sent)]
+        return [(e["event"], e["properties"]["origin"], e["properties"]["origin_reason"]) for e in events(sent)]
 
-    def both(origin):
-        return [("opentrain_first_run", origin), ("opentrain_server_started", origin)]
+    def both(origin, why):
+        return [("opentrain_first_run", origin, why), ("opentrain_server_started", origin, why)]
 
     monkeypatch.delenv("OPENTRAIN_CAPTURE_ORIGIN", raising=False)
     monkeypatch.setattr(trace_capture, "in_container", lambda: False)
     monkeypatch.setenv("XDG_STATE_HOME", "/home/someone/.local/state")
-    assert origins() == both("person")
+    assert origins() == both("person", "default")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))  # a throwaway folder
-    assert origins() == both("automated")
+    assert origins() == both("automated", "temporary-state")
     monkeypatch.setenv("XDG_STATE_HOME", "/home/someone/.local/state")
     monkeypatch.setattr(trace_capture, "in_container", lambda: True)
-    assert origins() == both("automated")
-    monkeypatch.setattr(trace_capture, "in_container", lambda: False)
-    monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "acme-secret-benchmark")
-    assert origins() == both("automated")
-    assert "acme" not in json.dumps(sent)  # the reason is the person's own text: it stays here
+    assert origins() == both("automated", "container")
+    monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "acme-secret-benchmark")  # still in a container: what it says wins
+    assert origins() == both("automated", "declared")
+    assert "acme" not in json.dumps(sent)  # the person's own text stays here
+    monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "person")
+    assert origins() == both("person", "declared")
 
 
 def new_process(monkeypatch):
