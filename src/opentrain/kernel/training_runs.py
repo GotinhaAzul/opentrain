@@ -26,8 +26,11 @@ import logging
 import math
 import re
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from opentrain.kernel.trained_with import by_script, by_trainer
 
 log = logging.getLogger("opentrain.training_runs")
 
@@ -276,9 +279,12 @@ def stamp(project: Any, job_id: str) -> None:
         links = [{"run": r["id"], "why": x["why"], **({"parent": r["parent"]} if r["parent"] and x["trains"] else {})}
                  for r in found for x in r["jobs"] if x["id"] == job_id]
         said = with_declared(j).get("declared")
-        if links or said:
+        # what a script imports is read now: tomorrow the file may say something else
+        used = by_script(j) if j.get("kind") == "command" and trains(j) else None
+        if links or said or used:
             project.store.update("job", job_id, {**({"run_links": links} if links else {}),
-                                                 **({"declared": said} if said else {})})
+                                                 **({"declared": said} if said else {}),
+                                                 **({"trained_with": used} if used else {})})
     except Exception:  # noqa: BLE001
         log.exception("job %s could not be put in a training run", job_id)
 
@@ -453,6 +459,91 @@ def _title(j: dict[str, Any]) -> str:
     return f"{model} on {j['dataset']}" if j.get("dataset") else str(j.get("title") or model)
 
 
+def _record(project: Any, job: dict[str, Any]) -> dict[str, Any]:
+    """The trainer's own file on a job it ran: what really happened there. Empty for a script, or with no such file."""
+    from opentrain.recipes.backends import JobStore
+
+    if job.get("kind") != "train" or not job.get("backend_job"):
+        return {}
+    try:
+        return _dict(JobStore(project.state).load(str(job["backend_job"])))
+    except (OSError, KeyError, ValueError):
+        return {}
+
+
+def _rows(path: Any) -> int | None:
+    """How many examples a training file holds. A run's copy is never written again, so each is counted once."""
+    f = Path(str(path or ""))
+    if f.suffix != ".jsonl" or not _there(f):
+        return None
+    try:
+        at = f.stat()
+        return _count(str(f), at.st_mtime, at.st_size)
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=1024)
+def _count(path: str, changed: float, size: int) -> int:
+    with open(path, "rb") as fh:
+        return sum(1 for line in fh if line.strip())
+
+
+def _steps(job: dict[str, Any], seen: dict[str, Any], part: dict[str, Any]) -> dict[str, Any] | None:
+    """How far it trained. A trainer reports only some steps, so its last report can be short of a run that did finish."""
+    if job.get("kind") != "train" and not (seen.get("declared") and re.search("train|tune", str(seen.get("phase") or ""))):
+        return None  # a script's count is of training only when it said so: it may be rows prepared, or answers scored
+    of = part.get("of") or seen.get("total")
+    done = part.get("step") or (seen.get("last") or [0, None])[1]
+    if job.get("kind") == "train" and job.get("state") == "succeeded" and not part:
+        done = of or done
+    return {"done": done, "of": of} if done or of else None
+
+
+TREND = 40
+"""Points of a run's small curve in a list."""
+
+
+def _trend(job: dict[str, Any]) -> dict[str, Any] | None:
+    """The run's main curve, small: its reward if it learns from one, else its loss. A step done twice (a resume)
+    counts as it went the last time."""
+    name = "reward" if job.get("reward_curve") else "loss"
+    pts = job.get("reward_curve") or job.get("curve") or []
+    kept: list[tuple[float, float]] = []
+    steps = [_dict(p[2]).get("step") if len(p) > 2 else None for p in pts]
+    by_step = all(x is not None for x in steps)  # one scale for the whole curve: steps, else the share of training done
+    for p, step in zip(pts, steps, strict=True):
+        try:
+            x, y = float(step if by_step else p[0]), float(p[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if not math.isfinite(y):
+            continue
+        while kept and kept[-1][0] >= x:
+            kept.pop()
+        kept.append((x, y))
+    if len(kept) < 2:
+        return None
+    ys = [y for _, y in kept]
+    size = max(1.0, len(ys) / TREND)
+    small = [part for i in range(min(TREND, len(ys))) if (part := ys[int(i * size):max(int(i * size) + 1, int((i + 1) * size))])]
+    return {"of": name, "first": ys[0], "last": ys[-1], "points": [round(sum(b) / len(b), 5) for b in small]}
+
+
+def _settings(main: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+    """The settings it trained with. The recipe's resolved values (a rate or a rank the call left to the default) are
+    under those the call named."""
+    chosen, spec = _dict(main.get("recipe")), _dict(record.get("spec"))
+    out = {k: v for k in ("learning_rate", "epochs", "batch_size", "lora_rank")
+           if (v := chosen.get(k) if chosen.get(k) is not None else spec.get(k)) is not None}
+    out |= {k: main[k] for k in ("epochs", "batch_size") if main.get(k) is not None}
+    out |= {**_dict(_dict(main.get("shape")).get("extra")), **_dict(main.get("settings"))}
+    ran = _dict(_dict(record.get("runtime")).get("settings"))
+    out |= {k: ran[k] for k in ("optim", "packing", "gradient_checkpointing", "max_length") if ran.get(k) is not None}
+    skip = ("framework", "spend_limit_usd", "gpu", "own_loop", "framework_default")
+    return {k: v for k, v in out.items() if k not in skip and isinstance(v, (str, int, float, bool)) and v != ""}
+
+
 def shown(project: Any, chat: str, raw: dict[str, Any], by_job: dict[str, dict[str, Any]], shares: dict[str, int],
           scores: dict[str, Any], versions: list[dict[str, Any]], candidates: list[dict[str, Any]]) -> dict[str, Any]:
     """One run as the app and the agent read it: every fact from a record."""
@@ -494,6 +585,9 @@ def shown(project: Any, chat: str, raw: dict[str, Any], by_job: dict[str, dict[s
 
     costs = [(own_cost(j, by_job.values()) / max(1, shares.get(j["id"], 1)), j.get("cost_source")) for j, _ in mine]
     live = [j for j in train if j.get("state") not in ENDED]
+    record = _record(project, main)
+    part = _dict(record.get("partial"))
+    seen = _dict(main.get("steps_seen"))
     state = _state(train, rest, bool(checked))
     return {
         "id": raw["id"], "chat": chat, "title": _title(main), "parent": raw["parent"], "state": state,
@@ -508,9 +602,10 @@ def shown(project: Any, chat: str, raw: dict[str, Any], by_job: dict[str, dict[s
         "cost_estimated": any(c and s in (None, "estimate", "quote", "accrued", "metered") for c, s in costs),
         "models": models, "data": data, "score": checked[0] if checked else None, "scores": checked, "own_scores": own,
         "main_job": main.get("id"),
-        "settings": {k: main[k] for k in ("epochs", "batch_size", "framework") if main.get(k) is not None}
-        | {k: v for k, v in {**_dict(_dict(main.get("shape")).get("extra")), **_dict(main.get("settings"))}.items()
-           if isinstance(v, (str, int, float, bool))},
+        "settings": _settings(main, record), "trend": _trend(main),
+        "framework": by_trainer(record, main) if main.get("kind") == "train" else main.get("trained_with") or by_script(main),
+        "steps": _steps(main, seen, part),
+        "stopped_early": bool(part), "examples": _rows(_dict(record.get("spec")).get("data")),
         "jobs": [{"id": j["id"], "title": j.get("title"), "kind": j.get("kind"), "state": j.get("state"),
                   "trains": x["trains"], "smoke": _smoke(j), "why": x["why"], "time": j.get("time"),
                   "cost_usd": j.get("cost_usd"), "shared": shares.get(j["id"], 1) > 1} for j, x in mine],
@@ -529,7 +624,11 @@ def said(r: dict[str, Any]) -> str:
         score = ", ".join(f"{x['metric']} {x['value']:.4g}" for x in own[:3]) + ", not checked by OpenTrain"
     else:
         score = "not scored"
-    return (f"{r['id']} · {r['title']} · {r['state']} · {score} · model: "
+    how = (r.get("framework") or {}).get("name")
+    steps = r.get("steps") or {}
+    at = f" at step {steps['done']} of {steps['of']}" if steps.get("done") and steps.get("of") else ""
+    state = f"stopped early{at}" if r.get("stopped_early") else r["state"]
+    return (f"{r['id']} · {r['title']} · {state}{f' · with {how}' if how else ''} · {score} · model: "
             f"{', '.join(m['name'] for m in r['models']) or 'none recorded'} · ${r['cost_usd']:.2f} · jobs: "
             f"{', '.join(j['id'] for j in r['jobs'])}")
 

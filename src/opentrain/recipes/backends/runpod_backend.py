@@ -505,8 +505,14 @@ def run(store: JobStore, job: dict[str, Any]) -> None:
                     keep = True
                     patch = {"rounds": ev["rounds"]} if ev.get("rounds") else {}
                     capped = f"{cap_note(ev.get('step') or 0)} · " if ev.get("stopped_at_cap") else ""
+                    from opentrain.recipes.backends.modal_backend import partial_run
+
+                    clock = (store.load(jid).get("runtime") or {}).get("clock") or {}
+                    part = partial_run(ev, {"last_step": (clock.get("last") or [0, 0])[1], "total_steps": clock.get("total")})
+                    if part:
+                        patch["partial"] = {k: part[k] for k in ("step", "of", "why")}
                     idle_min = round(idle_seconds() / 60, 1)
-                    store.update(jid, state="succeeded", progress=1.0, checkpoint=f"runpod://{jid}", cost_usd=cost,
+                    store.update(jid, state="succeeded", progress=part["progress"] if part else 1.0, checkpoint=f"runpod://{jid}", cost_usd=cost,
                                  adapter_rank=spec.lora_rank, **patch,
                                  release=release_record("not_needed", f"pod {pod['id']} was handed to serving the "
                                                         f"adapter; it deletes itself after {idle_min:g} idle minutes"),

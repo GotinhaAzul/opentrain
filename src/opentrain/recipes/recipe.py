@@ -133,6 +133,8 @@ def used(project: Any, sid: str | None, part: str, fields: dict[str, Any]) -> No
         return
     try:
         cur = get(project, sid)[part].get("used") or {}
+        if fields.get("job_id") and fields["job_id"] != cur.get("job_id"):
+            cur = {}  # another launch: a setting it does not name was not set, whatever the last one had
         _save(project, sid, part, {"used": {**cur, **{k: v for k, v in fields.items() if v is not None},
                                             "at": time.time()}}, "tool")
     except Exception:  # noqa: BLE001 - recording the recipe must never break building or training

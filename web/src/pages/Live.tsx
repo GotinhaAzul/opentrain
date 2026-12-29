@@ -14,7 +14,9 @@ import { EvalDetail } from "./Evals";
 import Evaluations, { useTests } from "./Evaluations";
 import { DatasetView } from "./Data";
 import GridPage from "./Grid";
-import { NoteRows, Page, RunRow, WorkRows } from "./RunRows";
+import Logs from "./Logs";
+import NotesPage from "./Notes";
+import { NoteRows, Page, RunRow } from "./RunRows";
 import TrainingPage from "./Training";
 import { bestRun, isLive, useTraining } from "../training";
 import { chatHref } from "../place";
@@ -24,7 +26,7 @@ import { PageIcon } from "./Sidebar";
 import { JobDetail } from "./Jobs";
 import { ended, isWork, openFailures, Spot, spotOf, written } from "./liveOrder";
 import { doneOf, planPending, PlanView, Station, stationOf, stepsOf, usePlan } from "./Plan";
-import { ThisRun } from "./Recipes";
+import { RecipeTable, ThisRun } from "./Recipes";
 import { RecipeDesignLive } from "./RecipeLive";
 import { isResearch, ResearchLive, runningResearch } from "./Research";
 
@@ -218,13 +220,13 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const scored = mine.filter((j) => j.kind === "eval" || j.kind === "sample").sort((a, b) => startedAt(b) - startedAt(a));
   const metrics = useResource<Metrics>(started ? `/api/session/${sid}/metrics` : null, { events: jobEnded, poll: 30_000 }).data;
   const tests = useTests(sid, started) ?? [];
-  const used = new Map<string, number>();
-  for (const d of (training?.runs ?? []).flatMap((x) => x.data)) if (d.kind === "dataset") used.set(d.name, (used.get(d.name) ?? 0) + 1);
-  const hasData = started || used.size > 0;
+  const runs = training?.runs ?? [];
+  const hasData = started || runs.some((x) => x.data.some((d) => d.kind === "dataset"));
   const hasScores = scorePages.length > 0 || scored.length > 0 || tests.length > 0 || !!metrics?.attempts.length;
   const latest = mine.filter((j) => ended(j) && isWork(j)).sort((a, b) => (b.time?.ended || 0) - (a.time?.ended || 0))[0];
-  const noted = [...(notes ? [notes] : []), ...runPages, ...pages, ...earlier].filter((a) => a.kind !== "experiment").sort((a, b) => written(b) - written(a));
-  const best = bestRun(training?.runs ?? []);
+  // every page the agent wrote here, those with a page of their own as well: Notes is where nothing is missing
+  const noted = (artifacts || []).filter((a) => a.session_id === sid && !["experiment", "canonical_plan"].includes(a.kind)).sort((a, b) => written(b) - written(a));
+  const best = bestRun(runs);
 
   // a page the chat points at opens here
   const show = useRef<(id?: string) => void>(() => {});
@@ -296,14 +298,15 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const here = items.find((x) => x.page === marked) ?? items[0];
   const back = { label: here.label, href: chatHref(sid, here.page) };
   const one = (what: ReactNode) => <Page back={back}>{what}</Page>;
+  const recipePage = (doc: ReactNode) => <Page title="Recipe"><RecipeTable sid={sid} runs={runs} /><section className="kt-doc">{doc}</section></Page>;
   const shown = here.page === "" ? overview
-    : opened || (page === "notes" && arg) ? here.page === "recipe" ? <Page title="Recipe"><Artifacts id={arg} /></Page> : one(<Artifacts id={arg} />)
+    : opened || (page === "notes" && arg) ? here.page === "recipe" ? recipePage(<Artifacts id={arg} />) : one(<Artifacts id={arg} />)
     : here.page === "training" ? <TrainingPage sid={sid} id={arg} data={training} />
-    : here.page === "evaluations" ? arg?.startsWith("rows/") ? one(<GridPage dataset={arg.slice(5)} />) : arg ? one(<EvalDetail id={arg} />) : <Evaluations sid={sid} tests={tests} pages={scorePages} work={scored} />
-    : here.page === "data" ? arg ? one(<DatasetView name={arg} />) : <ChatData sid={sid} pages={dataPages} used={[...used].map(([name, runs]) => ({ name, runs }))} />
-    : here.page === "recipe" ? <Page title="Recipe">{recipe ? <Artifacts id={recipe.id} /> : <p className="rv-muted">No recipe yet.</p>}</Page>
-    : here.page === "notes" ? <Page title="Notes">{noted.length ? <NoteRows notes={noted} /> : <p className="rv-muted">No notes yet.</p>}</Page>
-    : arg ? one(<JobDetail id={arg} />) : <Logs jobs={mine} />;
+    : here.page === "evaluations" ? arg?.startsWith("rows/") ? one(<GridPage dataset={arg.slice(5)} />) : arg ? one(<EvalDetail id={arg} />) : <Evaluations sid={sid} tests={tests} pages={scorePages} work={scored} runs={runs} />
+    : here.page === "data" ? arg ? one(<DatasetView name={arg} />) : <ChatData sid={sid} pages={dataPages} runs={runs} />
+    : here.page === "recipe" ? recipe ? recipePage(<Artifacts id={recipe.id} />) : <Page title="Recipe"><p className="rv-muted">No recipe yet.</p></Page>
+    : here.page === "notes" ? <NotesPage notes={noted} />
+    : arg ? one(<JobDetail id={arg} />) : <Logs jobs={mine} runs={runs} />;
 
   const nav = <Nav sid={sid} items={items} at={here.page} onPick={onShow} />;
   return (
@@ -315,24 +318,6 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
 }
 
 const startedAt = (j: Job) => j.time?.started || j.time?.created || 0;
-
-/** Every piece of work the chat ran, newest first; one opens to its log. A finished one whose GPU may still be billing
- *  is said first. */
-function Logs({ jobs }: { jobs: Job[] }) {
-  const [show, setShow] = useState("All");
-  const work = [...jobs].sort((a, b) => startedAt(b) - startedAt(a));
-  const kinds = [["All", work], ["Running", work.filter((j) => !ended(j))], ["Failed", work.filter((j) => j.state === "failed")]] as const;
-  const holding = work.filter((j) => ended(j) && ["failed", "pending"].includes(releaseOf(j)?.state ?? ""));
-  return (
-    <Page title="Logs">
-      {holding.length > 0 && <p className="cmp-limits" role="status">{holding.length === 1 ? `The GPU of “${holding[0].title}”` : `The GPUs of ${holding.length} pieces of work`} may
-        still be on and billing: the provider has not confirmed the stop.</p>}
-      {work.length > 3 && <div className="rv-filters">{kinds.map(([k, js]) => (k === "All" || js.length > 0 || k === show) &&
-        <button key={k} className={`rv-chip ${show === k ? "on" : ""}`} aria-pressed={show === k} onClick={() => setShow(k)}>{k} {js.length}</button>)}</div>}
-      <WorkRows work={kinds.find(([k]) => k === show)![1]} />
-    </Page>
-  );
-}
 
 const jobEnded = (e: ServerEvent) => e.type === "job.updated" && !!e.data?.state && e.data.state !== "running";
 

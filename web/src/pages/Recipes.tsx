@@ -1,5 +1,7 @@
 import { Fragment } from "react";
+import { frameworkText, runHref, settingName, settingText, type TrainingRun } from "../training";
 import { useResource } from "../useResource";
+import { METHOD } from "./Climb";
 
 // A run's two recipes, as the agent means them and as the tools actually used them: the data recipe on the
 // Data tab, the training recipe on the Runs tab, both at the top of Live as "this run".
@@ -69,4 +71,30 @@ export function ThisRun({ sid }: { sid: string }) {
       <RecipeCard title="Training recipe" part={r.training} empty="Not chosen yet." />
     </div>
   );
+}
+
+const SAME: Record<string, string> = { lr: "learning_rate", num_epochs: "epochs", rank: "lora_rank", lora_r: "lora_rank", lr_schedule: "lr_scheduler", warmup_ratio: "warmup" };
+const flat = (part: Record<string, unknown>): Record<string, unknown> => {
+  const all = { ...part, ...((part.settings as Record<string, unknown>) ?? {}) };
+  return Object.fromEntries(Object.entries(all).map(([k, v]) => [SAME[k] ?? k, v]));
+};
+const FIRST = ["base_model", "method", "learning_rate", "epochs", "batch_size", "lora_rank", "lora_alpha", "lora_target", "lr_scheduler", "warmup", "packing", "max_tokens", "precision", "thinking"];
+
+/** The recipe in one table: what it says beside what the last run really did, each difference marked. */
+export function RecipeTable({ sid, runs }: { sid: string; runs: TrainingRun[] }) {
+  const r = useRecipes(sid);
+  if (!r?.training || !Object.keys(r.training).length) return null;
+  const said = flat(r.training), used = r.training.used;
+  // the run the record is of, which also knows what the trainer itself reported
+  const run = runs.find((x) => x.jobs.some((j) => j.id === used?.job_id));
+  const did = used ? { ...flat(used), ...run?.settings } : {};
+  const keys = FIRST.filter((k) => show(said[k]) || show(did[k]));
+  if (!keys.length) return null;
+  const text = (k: string, v: unknown) => (k === "method" ? METHOD[String(v)] || show(v) : k === "base_model" ? String(v ?? "").split("/").pop()! : ["number", "boolean", "string"].includes(typeof v) ? settingText(v) : show(v));
+  const off = keys.filter((k) => show(said[k]) && show(did[k]) && text(k, said[k]) !== text(k, did[k])).length;
+  return <section><div className="tr-head"><h2>Settings</h2>{used && <span className="rv-muted rv-small">{off ? `The last run changed ${off} of them` : "The last run followed it"}</span>}</div>
+    <div className="rv-card kt-table"><table><thead><tr><th>Setting</th><th>Recipe</th>{used && <th>{run ? <a href={runHref(run)}>Last run</a> : "Last run"}</th>}</tr></thead>
+      <tbody>{keys.map((k) => { const a = text(k, said[k]), b = text(k, did[k]), moved = !!a && !!b && a !== b; const n = k === "base_model" ? "base model" : settingName(k);
+        return <tr key={k}><th scope="row">{n[0].toUpperCase() + n.slice(1)}</th><td>{a || <span className="faint">not set</span>}</td>{used && <td className={moved ? "is-moved" : ""}>{b || <span className="faint">not recorded</span>}</td>}</tr>; })}
+        {run?.framework && <tr><th scope="row">Framework</th><td>{show(said.framework) || <span className="faint">not set</span>}</td><td>{frameworkText(run.framework)}</td></tr>}</tbody></table></div></section>;
 }

@@ -256,7 +256,8 @@ test("Live stays away from a chat with nothing to show, and has no tabs once it 
 });
 
 const RUN = { id: "run_1", chat: "", title: "Qwen on helpdesk", parent: null, state: "scored", method: "sft", base_model: "Qwen/Q", script: false,
-  where: "modal", gpu: "A100", started: 1, ended: 3601, cost_usd: 3, cost_estimated: false, settings: { epochs: 2 }, data: [{ name: "rows", kind: "dataset" }],
+  where: "modal", gpu: "A100", started: 1, ended: 3601, cost_usd: 3, cost_estimated: false, settings: { epochs: 2, learning_rate: 0.0001 }, steps: { done: 40, of: 40 },
+  framework: { name: "TRL", version: "1.19.0", by: "opentrain", libs: { peft: "0.22.0" }, instead_of: { name: "Unsloth", why: "ValueError: no turn 2" } }, data: [{ name: "rows", kind: "dataset" }],
   models: [{ name: "v2", kind: "version", decision: "proposed" }], own_scores: [],
   score: { eval: "e1", model: "v2", test: "e1", on: "test", metric: "accuracy", value: 0.8, base: 0.5, final: true, at: 3600, graded: 100, higher_is_better: true, verdict: "better" },
   jobs: [{ id: "j1", title: "train it", kind: "train", state: "succeeded", trains: true, smoke: false, why: "started this run", cost_usd: 3, shared: false }] };
@@ -264,7 +265,7 @@ const RUN = { id: "run_1", chat: "", title: "Qwen on helpdesk", parent: null, st
 test("a chat's training runs open beside it, each with its own link, and nothing of another chat is there", async () => {
   const s = await api(A, "POST", "/api/session", { title: "A better helpdesk" });
   const better = { ...RUN, chat: s.id, scores: [RUN.score] };
-  const own = { ...better, id: "run_2", title: "A script", score: null, scores: [], models: [],
+  const own = { ...better, id: "run_2", title: "A script", score: null, scores: [], models: [], jobs: [],
     own_scores: [{ metric: "accuracy", value: 0.9, base: null, job: "j2" }] };
   const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 950 } });
   const errors = [], asked = [];
@@ -272,7 +273,8 @@ test("a chat's training runs open beside it, each with its own link, and nothing
   await p.route("**/api/training*", (r) => { asked.push(r.request().url()); return r.fulfill({ json: { runs: [own, better], other: [], at: 0 } }); });
   await p.route("**/api/job", (r) => r.fulfill({ json: [{ id: "j1", session_id: s.id, title: "train it", kind: "train", state: "succeeded", cost_usd: 3, time: { started: 1, ended: 3601 } },
     { id: "jx", session_id: "ses_other", title: "another chat's work", kind: "train", state: "succeeded", time: { started: 1, ended: 2 } }] }));
-  await p.route("**/api/job/j1?*", (r) => r.fulfill({ json: { id: "j1", session_id: s.id, title: "train it", kind: "train", state: "succeeded", cost_usd: 3, time: { started: 1, ended: 3601 } } }));
+  await p.route(/\/api\/job\/j1(\?|$)/, (r) => r.fulfill({ json: { id: "j1", session_id: s.id, title: "train it", kind: "train", state: "succeeded", cost_usd: 3, time: { started: 1, ended: 3601 } } }));
+  await p.route("**/api/job/j1/logs*", (r) => r.fulfill({ json: { lines: ["step 1 loss 0.5", "step 2 loss 0.4", "0 errors", "ValueError: bad row"] } }));
   await p.goto(page(A, `#/c/${s.id}`));
   const live = p.locator(".live-panel"), menu = p.getByRole("navigation", { name: "This chat" });
   await live.getByRole("region", { name: "Best so far" }).getByText("Qwen on helpdesk").waitFor();
@@ -283,16 +285,29 @@ test("a chat's training runs open beside it, each with its own link, and nothing
   assert.match(await rows.nth(1).innerText(), /80\.0%[\s\S]*base 50\.0%[\s\S]*Better/);
   await rows.nth(1).click();
   await live.getByRole("heading", { name: "Qwen on helpdesk" }).waitFor();
-  assert.match(await live.locator(".pf-facts").innerText(), /Better[\s\S]*\$3\.00/);
+  assert.match(await live.locator(".pf-head").innerText(), /Better than the base[\s\S]*Framework[\s\S]*TRL 1\.19\.0/);
+  assert.match(await live.locator(".kt-stats").innerText(), /Cost[\s\S]*\$3\.00/);
+  await live.getByText("Unsloth failed before the first step").waitFor(); // what trained it is not what was asked for: said
   assert.match(p.url(), new RegExp(`#/c/${s.id}/training/run_1$`));
   await p.reload();
   await live.getByRole("heading", { name: "Qwen on helpdesk" }).waitFor();
+  const tabs = live.getByRole("navigation", { name: "This run" });
+  await tabs.getByRole("link", { name: "Config" }).click(); // every tab has its own address
+  await p.waitForURL(new RegExp(`#/c/${s.id}/training/run_1/config$`));
+  await p.reload();
+  assert.match(await live.getByRole("heading", { name: "Training", level: 2 }).locator("..").innerText(), /Learning rate\s+1e-4/);
+  await tabs.getByRole("link", { name: /Logs/ }).click();
+  await live.getByRole("searchbox", { name: "Search the log" }).fill("STEP 2");
+  await until(async () => (await live.getByRole("log").innerText()).trim() === "step 2 loss 0.4");
+  await live.getByRole("searchbox", { name: "Search the log" }).fill("");
+  await live.getByRole("button", { name: "Errors 1" }).click(); // "0 errors" is not one
+  await until(async () => (await live.getByRole("log").innerText()).trim() === "ValueError: bad row");
+  await menu.getByRole("link", { name: /Logs/ }).click();
   await live.getByRole("link", { name: /train it/ }).click(); // a log opens here too: nobody leaves the chat
   await p.waitForURL(new RegExp(`#/c/${s.id}/logs/j1$`));
   assert.ok(await p.locator("#composer").isVisible());
+  await live.getByRole("link", { name: "Qwen on helpdesk" }).waitFor(); // and says which run it was for
   await p.goBack();
-  await live.getByRole("heading", { name: "Qwen on helpdesk" }).waitFor();
-  await menu.getByRole("link", { name: /Logs/ }).click();
   await live.getByRole("link", { name: /train it/ }).waitFor();
   assert.equal(await live.getByText("another chat's work").count(), 0);
   assert.ok(asked.length && asked.every((u) => u.includes(`session=${s.id}`)), "only this chat's runs are ever asked for");

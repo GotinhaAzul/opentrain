@@ -229,3 +229,92 @@ def test_a_chats_evaluations_are_its_own_and_the_base_it_is_measured_against(pro
     score(project, "eval_4", "theirs", 36, session_id="ses_elsewhere", heldout_sha="other rows")
     assert [[m["name"] for m in t["models"]] for t in _evaluations(project, "ses_here")] == [["mine", "org/base"]]
     assert len(_evaluations(project)) == 2
+
+
+def trainers_file(p, j, **fields):
+    from opentrain.recipes.backends import JobStore
+
+    JobStore(p.state).save({"job_id": j["backend_job"], "created_at": "now", **fields})
+
+
+def test_the_framework_shown_is_the_one_that_trained_not_the_one_asked_for(project):
+    pins = {"framework": "unsloth", "pip": ["unsloth @ https://x/archive/" + "a1b2c3d4" * 5 + ".tar.gz", "trl[vllm,peft]==1.19.0"]}
+    ok = job(project, framework="unsloth", runtime={"versions": pins})
+    trainers_file(project, ok, framework="unsloth", runtime={"versions": pins})
+    fell = job(project, framework="unsloth", dataset="other", runtime={"versions": pins})
+    trainers_file(project, fell, framework="own", runtime={"versions": {"torch": "2.14.0", "trl": "1.19.0"}},
+                  framework_fallback={"from": "unsloth", "to": "own", "error": "ValueError: no turn 2"})
+    by = {r["main_job"]: r["framework"] for r in tr.runs(project)["runs"]}
+    assert (by[ok["id"]]["name"], by[ok["id"]]["version"], by[ok["id"]]["libs"]) == ("Unsloth", "a1b2c3d4", {"trl": "1.19.0"})
+    assert (by[fell["id"]]["name"], by[fell["id"]]["version"]) == ("TRL", "1.19.0")
+    assert by[fell["id"]]["instead_of"] == {"name": "Unsloth", "why": "ValueError: no turn 2"}
+
+
+def test_a_scripts_framework_is_what_it_imports_unless_the_file_changed_since(project, tmp_path):
+    import os
+
+    (tmp_path / "go.sh").write_text("# python old_verl.py\npython train.py --lr 1\n")
+    (tmp_path / "train.py").write_text("import helper\nimport torch\n")
+    (tmp_path / "helper.py").write_text("def f():\n    import tinker\n")
+    (tmp_path / "old_verl.py").write_text("import verl\n")
+    (tmp_path / "art.py").write_text("x = 1\n")
+    (tmp_path / "mine.py").write_text("import art\n")
+    for f in tmp_path.glob("*.*"):
+        if f.is_file():
+            os.utime(f, (500, 500))
+    a = job(project, "command", method="rl", command="bash go.sh", workdir=str(tmp_path))
+    own = job(project, "command", method="rl", command="python mine.py", workdir=str(tmp_path))
+    names = lambda: {r["main_job"]: (r["framework"] or {}).get("name") for r in tr.runs(project)["runs"]}  # noqa: E731
+    assert names() == {a["id"]: "Tinker", own["id"]: None}  # its own art.py is not the ART framework
+    tr.stamp(project, a["id"])
+    os.utime(tmp_path / "helper.py", (9e9, 9e9))
+    assert names()[a["id"]] == "Tinker"  # kept from when it ended
+    b = job(project, "command", method="rl", command="python helper.py", workdir=str(tmp_path))
+    assert names()[b["id"]] is None  # changed since it ran: not known
+
+
+def test_a_run_that_stopped_early_says_so_and_a_finished_one_did_all_its_steps(project):
+    seen = {"last": [1, 236], "total": 237}
+    done = job(project, steps_seen=seen)
+    cut = job(project, dataset="other", steps_seen={"last": [1, 1], "total": 339})
+    trainers_file(project, cut, partial={"step": 1, "of": 339, "why": "stopped"})
+    by = {r["main_job"]: r for r in tr.runs(project)["runs"]}
+    assert by[done["id"]]["steps"] == {"done": 237, "of": 237} and not by[done["id"]]["stopped_early"]
+    assert by[cut["id"]]["steps"] == {"done": 1, "of": 339} and by[cut["id"]]["stopped_early"]
+    assert "stopped early at step 1 of 339" in tr.said(by[cut["id"]])
+
+
+def test_the_small_curve_counts_a_repeated_step_once_and_never_mixes_two_scales(project):
+    job(project, curve=[[0.1, 5.0, {"step": 1}], [0.2, 4.0, {"step": 2}], [0.1, 9.0, {"step": 1}], [0.3, 3.0, {"step": 2}]])
+    job(project, dataset="other", curve=[[0.1, 5.0, {"step": 10}], [0.2, 4.0], [1.0, 3.0]])
+    a, b = (r["trend"] for r in reversed(tr.runs(project)["runs"]))
+    assert a["points"] == [9.0, 3.0] and b["points"] == [5.0, 4.0, 3.0]
+
+
+@pytest.mark.parametrize("command, name", [
+    ("pip install unsloth && python t.py", "TRL"), ("cd ../unsloth; python t.py --out runs/unsloth", "TRL"),
+    ("CUDA_VISIBLE_DEVICES=0 axolotl train c.yml", "Axolotl"), ("python -m axolotl.cli.train c.yml", "Axolotl")])
+def test_a_framework_only_named_in_a_command_did_not_train_it(tmp_path, command, name):
+    from opentrain.kernel.trained_with import by_script
+
+    (tmp_path / "t.py").write_text("from trl import SFTTrainer\n")
+    assert by_script({"command": command, "workdir": str(tmp_path)})["name"] == name
+
+
+def test_sft_on_this_computer_is_trl_and_its_rate_comes_from_the_spec(project):
+    a = job(project)
+    trainers_file(project, a, backend="local", framework="own", trained_with="own loop", spec={"learning_rate": 0.0002, "lora_rank": 8})
+    run = tr.runs(project)["runs"][0]
+    assert run["framework"]["name"] == "TRL" and (run["settings"]["learning_rate"], run["settings"]["lora_rank"]) == (0.0002, 8)
+
+
+def test_a_scripts_count_is_its_training_only_when_it_said_so(project):
+    for phase, declared, want in (("eval", True, None), ("train", True, {"done": 9, "of": 9}), (None, False, None)):
+        j = job(project, "command", method="sft", steps_seen={"last": [1, 9], "total": 9, "phase": phase, "declared": declared})
+        assert next(r for r in tr.runs(project)["runs"] if r["main_job"] == j["id"])["steps"] == want
+
+
+def test_stopped_before_any_step_was_reported_names_no_step(project):
+    j = job(project)
+    trainers_file(project, j, partial={"step": None, "of": None, "why": None})
+    assert "stopped early ·" in tr.said(tr.runs(project)["runs"][0])

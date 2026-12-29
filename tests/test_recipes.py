@@ -70,3 +70,11 @@ def test_a_message_typed_in_the_chat_answers_the_open_decision_on_its_pages(tmp_
     assert art.approval(art.get(state, mine["id"])) is None  # their words approve nothing
     assert not art.get(state, theirs["id"])["decision"].get("chosen")
     assert art.answer_in_words(state, "ses_a", "again") == []
+
+
+def test_another_launch_keeps_no_setting_of_the_last_one(tmp_path):
+    p, a, _ = _chat(tmp_path)
+    recipes.used(p, a, "training", {"job_id": "j1", "epochs": 1, "settings": {"warmup": 0.1}})
+    recipes.used(p, a, "training", {"job_id": "j2", "epochs": 2})
+    used = recipes.get(p, a)["training"]["used"]
+    assert used["epochs"] == 2 and "settings" not in used

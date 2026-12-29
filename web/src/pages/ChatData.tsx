@@ -7,7 +7,7 @@ import { chatHref } from "../place";
 import { useResource } from "../useResource";
 import { Histogram } from "./charts";
 import type { Artifact } from "./Artifacts";
-import { plural } from "../training";
+import { plural, type TrainingRun } from "../training";
 import { NoteRows, Page } from "./RunRows";
 import { RecipeCard, useRecipes } from "./Recipes";
 import { Manifest } from "../evidence";
@@ -21,6 +21,7 @@ export type ChatDataRows = {
     models: Record<string, number>; skipped: unknown[]; bytes: number; sizes: number[] };
   /** The built training set's manifest in full (`web.api.chat_manifest`). */
   manifest?: Manifest;
+  datasets?: { name: string; description?: string; counts?: { train?: number; heldout?: number } }[];
 };
 type RowShape = { index: number; ask: string; turns: number; tool_calls: number; chars: number; approx_tokens: number; source: string };
 type FullRow = RowShape & { messages: { role: string; content: unknown; tool_calls?: { function?: { name?: string; arguments?: string } }[]; name?: string }[]; tools: string[] };
@@ -34,7 +35,7 @@ type TaskDetail = {
 
 const model = (m: string) => m.replace(/^teacher:/, "").replace(/^base:/, "base · ").replace(/^.*\//, (x) => (m.startsWith("base:") ? "" : x));
 
-export function ChatData({ sid, pages, used }: { sid: string; pages: Artifact[]; used: { name: string; runs: number }[] }) {
+export function ChatData({ sid, pages, runs }: { sid: string; pages: Artifact[]; runs: TrainingRun[] }) {
   const { jobs } = useApp();
   const sampling = jobs.filter((j) => j.session_id === sid && j.kind === "sample" && j.experiment);
   const { data, error } = useResource<ChatDataRows>(`/api/session/${sid}/data`, {
@@ -42,12 +43,18 @@ export function ChatData({ sid, pages, used }: { sid: string; pages: Artifact[];
   });
   const recipes = useRecipes(sid);
   const [row, setRow] = useState<number | null>(null);
+  // every dataset this chat trained on, the last used first, with the runs that used it
+  const used = new Map<string, TrainingRun[]>();
+  for (const r of runs) for (const d of r.data) if (d.kind === "dataset") used.set(d.name, [...(used.get(d.name) ?? []), r]);
   // what Live already knows shows at once; the set itself takes a moment to read
   const known = <>
+      {used.size > 0 && <section><h2>Used in training</h2><div className="rv-card tr-list">{[...used].map(([name, by]) => {
+        const d = data?.datasets?.find((x) => x.name === name), rows = d?.counts?.train;
+        return <a key={name} className="tr-row is-note" href={chatHref(sid, "data", name)}>
+          <span className="tr-what"><strong>{name}</strong>{d?.description && <small className="is-two">{d.description}</small>}
+            <small>{by.length === 1 ? `Trained ${by[0].title}` : `Trained ${plural(by.length, "run")}, last ${by[0].title}`}</small></span>
+          <span className="tr-cost">{rows ? `${rows.toLocaleString()} rows` : ""}</span></a>; })}</div></section>}
       {pages.length > 0 && <section><h2>Reports</h2><NoteRows notes={pages} /></section>}
-      {used.length > 0 && <section><h2>Used in training</h2><div className="rv-card tr-list">{used.map((d) => (
-        <a key={d.name} className="tr-row is-note" href={chatHref(sid, "data", d.name)}>
-          <span className="tr-what"><strong>{d.name}</strong></span><span className="tr-cost">{plural(d.runs, "run")}</span></a>))}</div></section>}
   </>;
   if (error && !data) return <div className="pf-page"><Empty title="Could not load the data">{error.message}</Empty></div>;
   if (!data) return <Page title="Data">{known}<p className="faint"><span className="spinner" /> Reading the training set…</p></Page>;
@@ -58,9 +65,9 @@ export function ChatData({ sid, pages, used }: { sid: string; pages: Artifact[];
   </section>);
   return (
     <Page title="Data">
-      {m ? <p className="ev-answer">{dataAnswer(m)}</p> : ts && <p className="ev-answer">{ts.examples} training examples</p>}
       {known}
-      {!m && !ts && !pages.length && !used.length && !sampling.length && <p className="rv-muted">No data yet.</p>}
+      {(m || ts) && <p className="ev-answer">{m ? dataAnswer(m) : `${ts!.examples.toLocaleString()} training examples`}</p>}
+      {!m && !ts && !pages.length && !used.size && !sampling.length && <p className="rv-muted">No data yet.</p>}
       {recipes?.data && Object.keys(recipes.data).length > 0 && <RecipeCard title="Data recipe" part={recipes.data} empty="" />}
       {sampleCards}
       {m && <>
