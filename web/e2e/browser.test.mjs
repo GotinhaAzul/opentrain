@@ -485,7 +485,12 @@ test("the plan is approved in Live, then stays as a list that follows the work; 
   const doc = live.getByRole("article", { name: "What your data is" });
   await doc.waitFor(); // nothing runs yet: back to the newest thing
   await live.frameLocator("iframe").getByText("rows").waitFor();
-  await p.locator(".panel-body").evaluate((el) => { el.scrollTop = 900; });
+  let at = 0; // the page inside takes its height a moment after its words are there
+  for (let i = 0; i < 50 && at < 400; i++) {
+    at = await p.locator(".panel-body").evaluate((el) => { el.scrollTop = 900; return el.scrollTop; });
+    if (at < 400) await p.waitForTimeout(100);
+  }
+  assert.ok(at >= 400, `the page never grew: scrolled to ${at}`);
   plan.steps[0] = { ...plan.steps[0], state: "succeeded", job_id: "e" };
   jobs = [{ id: "e", session_id: s.id, plan_step_id: "s1", title: "Score the base", kind: "eval", state: "succeeded",
     result: { passed: 2, tasks: 9, ungraded: 0 }, time: { started: now() - 5, ended: now() } }];
