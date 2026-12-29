@@ -29,8 +29,7 @@ test("approval becomes live evidence and outcomes agree across artifacts and rel
   page.on("pageerror", (error) => errors.push(String(error)));
   await signIn(page, process.env.OT_E2E_SIGNIN);
   const panel = page.locator(".panel-body");
-  const part = (id) => panel.locator(`#live-${id}`);
-  const openPart = async (id) => { if (await part(id).getAttribute("open") === null) await part(id).locator(":scope > summary").click(); };
+  const openPart = (name) => page.getByRole("navigation", { name: "This chat" }).getByRole("link", { name: new RegExp(`^${name}`) }).click();
   try {
     const board = page.waitForRequest((r) => new URL(r.url()).searchParams.get("session_id") === url.split("/").at(-1) && r.url().includes("/api/board?"));
     await page.goto(url);
@@ -49,8 +48,10 @@ test("approval becomes live evidence and outcomes agree across artifacts and rel
     const current = panel.getByRole("region", { name: "Current work" });
     const planMap = panel.getByRole("region", { name: "Plan progress" });
     await planMap.getByText("Try two tasks").waitFor();
-    await openPart("notes");
-    await doc.frameLocator("iframe").getByText("Check imports").waitFor();
+    // while it runs, the agent's page is one line; it opens beside the chat
+    await panel.getByRole("link", { name: /Testing import fixes/ }).click();
+    await panel.frameLocator("iframe").getByText("Check imports").waitFor();
+    await openPart("Overview");
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 844 });
       if (width === 390) await page.getByRole("tab", { name: /^Live/ }).click();
@@ -60,7 +61,6 @@ test("approval becomes live evidence and outcomes agree across artifacts and rel
         await el.ownerDocument.fonts.ready;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       });
-      assert.ok((await current.boundingBox()).y < (await doc.boundingBox()).y);
       const [content, viewport] = await panel.evaluate(el => [el.scrollWidth, el.clientWidth]);
       assert.ok(content <= viewport, `Live at ${width}px: ${content}px content overflows ${viewport}px panel`);
       const top = (await usage.boundingBox()).y;
@@ -80,15 +80,13 @@ test("approval becomes live evidence and outcomes agree across artifacts and rel
     // the app's own result leads; the agent's page, written before it, says it is older
     assert.ok((await panel.locator(".live-results").boundingBox()).y < (await doc.boundingBox()).y);
     await doc.getByText("Written before the latest result.").waitFor();
-    await openPart("runs");
+    await openPart("Evaluations");
     await panel.getByText(outcome(0, 2)).first().waitFor({ timeout: 10000 });
     await page.reload();
-    // An experiment already has a result in Runs. One tab per job crowds out the main navigation.
-    await planMap.waitFor();
-    await openPart("runs");
+    // the page is in the address, so a reload comes back to it
     await panel.getByText(outcome(0, 2)).first().waitFor();
     await panel.locator('a[href^="#/jobs/"]').first().click();
-    await page.waitForURL(/#\/jobs\//);
+    await page.waitForURL(/#\/c\/[^/]+\/logs\//); // its log opens beside the chat
     // the job's own page: the same outcome, as the experiment's "graded passed" figure
     await page.getByRole("group", { name: outcome(0, 2) }).or(page.getByText(outcome(0, 2))).first().waitFor();
     await page.goto(process.env.OT_HISTORY_URL);
@@ -112,7 +110,8 @@ test("approval becomes live evidence and outcomes agree across artifacts and rel
       ],
     }}));
     await page.reload();
-    await openPart("data");
+    await openPart("Data");
+    await panel.getByText("Everything in this project").click();
     await panel.getByText("Fix pagination").waitFor();
     assert.equal(await panel.locator(".tx-row").count(), 1);
     assert.equal(await panel.locator(".tx-strip").isVisible(), false);

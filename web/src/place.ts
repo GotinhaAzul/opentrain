@@ -66,6 +66,16 @@ export function placeHref(directory: string, hash = "#/"): string {
   return `/?directory=${encodeURIComponent(directory)}${hash}`;
 }
 
+/** A chat's address and the page of its platform beside it: `#/c/<chat>/<page>/<what>`. */
+export function chatHref(sid: string, page?: string, arg?: string): string {
+  return ["#/c", sid, ...(page ? [page, ...(arg ? [arg] : [])] : [])].map((x, i) => (i ? encodeURIComponent(x) : x)).join("/");
+}
+export function inChat(route: Route): { sid: string; page: string; arg?: string } | null {
+  if (route.page !== "c" || !route.arg) return null;
+  const [sid, page = "", ...rest] = route.arg.split("/");
+  return { sid, page, arg: rest.join("/") || undefined };
+}
+
 /** Go to a page of this project. */
 export function go(page: string, arg?: string) {
   window.location.hash = `#/${page}${arg ? "/" + encodeURIComponent(arg) : ""}`;

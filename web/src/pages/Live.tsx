@@ -1,18 +1,24 @@
 import { measured } from "./Experiment";
-import { ReactNode, RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
 import { api, events, Job, Message, Permission, Plan, Proposal, Question, ServerEvent } from "../api";
 import { useApp } from "../App";
-import { ago, dur, money, toastError, useNow } from "../ui";
+import { ago, dur, toastError, useNow } from "../ui";
 import { useResource } from "../useResource";
 import { LiveLog } from "./LiveLog";
 import { JobGraphs } from "./JobGraphs";
 import { LiveRun } from "./LiveRun";
-import Artifacts, { Artifact, EarlierPages, LiveDocument, livePages } from "./Artifacts";
-import { ChatData, ChatDataRows } from "./ChatData";
-import { answer, ChatMetrics, Metrics } from "./ChatMetrics";
-import { ChatRuns } from "./ChatRuns";
-import { GoalAnswers, RunList } from "./RunRows";
-import { plural, useTraining } from "../training";
+import Artifacts, { Artifact, LiveDocument, livePages } from "./Artifacts";
+import { ChatData } from "./ChatData";
+import type { Metrics } from "./ChatMetrics";
+import { EvalDetail } from "./Evals";
+import Evaluations, { useTests } from "./Evaluations";
+import { DatasetView } from "./Data";
+import GridPage from "./Grid";
+import { NoteRows, Page, RunRow, WorkRows } from "./RunRows";
+import TrainingPage from "./Training";
+import { bestRun, isLive, useTraining } from "../training";
+import { chatHref } from "../place";
+import { PageIcon } from "./Sidebar";
 import { JobDetail } from "./Jobs";
 import { ended, isWork, openFailures, Spot, spotOf, written } from "./liveOrder";
 import { doneOf, planPending, PlanView, Station, stationOf, stepsOf, usePlan } from "./Plan";
@@ -21,7 +27,8 @@ import { RecipeDesignLive } from "./RecipeLive";
 import { isResearch, ResearchLive, runningResearch } from "./Research";
 
 // Live views, so nobody has to ask the agent "how is it going". Everything here updates from server events.
-//   ChatLive       one chat: what it is doing this minute, its jobs with live curves, what waits for you
+//   ChatLive       one chat's platform: an overview of what it is doing this minute, and a page each for its training
+//                  runs, evaluations, data, recipe, notes and logs. Only this chat's work is ever on it.
 
 export type Step = { id: string; name: string; title: string; label?: string; error?: string; state: string; at: number; output?: string };
 
@@ -108,60 +115,52 @@ function useHeldDoc(latest: Artifact | null, root: RefObject<HTMLElement | null>
   return { shown, pending, apply: () => setShown(want.current) };
 }
 
-/** How many training runs Live lists before "All". */
-const RUNS_SHOWN = 4;
-
 type Release = { state: string; at?: number; evidence?: string };
 const releaseOf = (j: Job) => (j as Job & { release?: Release }).release;
-
-/** A finished section, one line until it is the thing to look at (or the person opens it). Its body is only there
- *  while it is open, so a folded one costs nothing. */
-function Section({ id, label, summary, open, onToggle, onUse, children }: { id: string; label: string; summary?: ReactNode; open: boolean;
-  onToggle: () => void; onUse: () => void; children: ReactNode }) {
-  return (
-    <details className="live-disclosure live-section" id={`live-${id}`} open={open} aria-label={label}>
-      <summary onClick={(e) => { e.preventDefault(); onToggle(); }}>
-        <span className="live-caption">{label}</span>
-        <span className="live-action"><span>Show</span><span>Hide</span></span>
-        {summary && <span className="live-preview">{summary}</span>}
-      </summary>
-      {open && <div className="live-section-body" onClickCapture={onUse}>{children}</div>}
-    </details>
-  );
-}
 
 const NEWS: Partial<Record<Spot, string>> = { plan: "A plan needs your approval", decision: "A decision is waiting",
   scores: "Scores are in", data: "Your data is explained", failed: "Something failed", result: "New result", notes: "New findings", recipe: "The recipe is ready" };
 
-/** Which section is open. It follows `spot` on its own, but not while the person is reading further down: then the
- *  change waits behind one button (`news`). A section they opened, closed or clicked in themselves stays as they left it. */
+/** What the overview has at its foot. It follows `spot` on its own, but not while the person is reading further down:
+ *  then the change waits behind one button (`news`). */
 function useSpot(spot: Spot | null, root: RefObject<HTMLElement | null>) {
   const [shown, setShown] = useState(spot);
-  const [mine, setMine] = useState<Record<string, boolean>>({});
-  const move = useCallback((to: Spot | null) => {
-    setShown(to);
-    if (to) setMine((m) => { const n = { ...m }; delete n[to]; return n; });
-  }, []);
   useEffect(() => {
     if (spot === shown) return;
     const el = root.current?.closest(".panel-body");
-    if (!el || el.scrollTop <= 48 || !shown) { move(spot); return; }
-    const onScroll = () => { if (el.scrollTop <= 48) move(spot); };
+    if (!el || el.scrollTop <= 48 || !shown) { setShown(spot); return; }
+    const onScroll = () => { if (el.scrollTop <= 48) setShown(spot); };
     el.addEventListener("scroll", onScroll, { passive: true });
     return () => el.removeEventListener("scroll", onScroll);
-  }, [spot, shown, root, move]);
-  const isOpen = (id: string) => mine[id] ?? id === shown;
-  return { news: spot !== shown && spot ? NEWS[spot] : undefined, apply: () => move(spot), isOpen,
-    toggle: (id: string) => setMine((m) => ({ ...m, [id]: !(m[id] ?? id === shown) })), show: (id: string) => setMine((m) => ({ ...m, [id]: true })) };
+  }, [spot, shown, root]);
+  return { shown, news: spot !== shown && spot ? NEWS[spot] : undefined, apply: () => setShown(spot) };
 }
 
-/** One chat, live: the one view beside its conversation. Everything about the work shows here at the moment it matters
- *  and folds to a line afterwards. Which thing is in full, and every fact in it, comes from the app's own records
- *  (`liveOrder`), so it is right even when the agent writes nothing. Top to bottom: what waits on you, the plan
- *  drawn as a board, what is broken, what runs, then each finished part. `pages`: pages the agent put nowhere in particular.
- *  `onContent` hears whether there is anything to show; the panel stays away until there is. */
-export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: Artifact[]; onContent?: (any: boolean) => void }) {
-  const { jobs, busy, open, asks: all, artifacts, sessions, spent } = useApp();
+type NavItem = { page: string; label: string; icon: string; n?: number; on: boolean; mark?: "busy" | "warn" };
+const ICON = {
+  overview: "M2.5 2.5h5v6h-5z M10.5 2.5h5v3h-5z M10.5 8.5h5v7h-5z M2.5 11.5h5v4h-5z",
+  training: "M1 10h3.5l2.5-7 4 13 2.5-6H17", evaluations: "M2 5l1.5 1.5L6 3 M9 5h7 M2 13l1.5 1.5L6 11 M9 13h7",
+  data: "M3 5a6 2.5 0 1 0 12 0 6 2.5 0 1 0-12 0v9c0 3.4 12 3.4 12 0V5 M3 9.5c0 3.4 12 3.4 12 0",
+  recipe: "M4 2h10v14H4z M2 5h4 M2 9h4 M2 13h4 M9 6h2", notes: "M4 1.5h7l3.5 3.5v11.5H4z M11 1.5V5h3.5 M6.5 9h5 M6.5 12.5h5",
+  logs: "M2 3h14v12H2z M5 7l2.5 2L5 11 M9.5 11.5h3.5",
+};
+
+/** The chat's own menu: a page is on it once the chat has something for it. */
+function Nav({ sid, items, at }: { sid: string; items: NavItem[]; at: string }) {
+  return <nav className="pf-nav" aria-label="This chat">{items.filter((x) => x.on || x.page === at).map((x) => (
+    <a key={x.page} href={chatHref(sid, x.page)} aria-current={x.page === at ? "page" : undefined}>
+      <PageIcon d={x.icon} /><span>{x.label}</span>
+      {x.mark ? <i className={`pf-mark is-${x.mark}`} title={x.mark === "warn" ? "Waiting for you" : "Running"} /> : x.n ? <small>{x.n}</small> : null}
+    </a>))}</nav>;
+}
+
+/** One chat's platform, beside its conversation. `page` and `arg` are in the address, so a link, a reload and the back
+ *  button all work. The overview is what matters this minute, top to bottom: what waits on you, the plan drawn as a board,
+ *  what is broken, what runs, the last result and the newest page about it. Every fact in it comes from the app's own
+ *  records (`liveOrder`), so it is right even when the agent writes nothing. `pages`: pages the agent put nowhere in
+ *  particular. `onContent` hears whether there is anything to show; the panel stays away until there is. */
+export function ChatLive({ sid, page = "", arg, pages = [], onContent }: { sid: string; page?: string; arg?: string; pages?: Artifact[]; onContent?: (any: boolean) => void }) {
+  const { jobs, busy, open, asks: all, artifacts, sessions } = useApp();
   const { steps, finish } = useSteps(sid);
   const asks: ChatAsks = {
     q: all.questions.filter((q) => q.session_id === sid),
@@ -186,7 +185,7 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
   const researching = runningResearch(mine, sid);
 
   const inTab = (tab: string) => (artifacts || []).filter((a) => a.session_id === sid && a.tab === tab);
-  const dataPages = inTab("data").sort((a, b) => written(b) - written(a)), scorePages = inTab("metrics"), runPages = inTab("runs");
+  const dataPages = inTab("data").sort((a, b) => written(b) - written(a)), scorePages = inTab("metrics").sort((a, b) => written(b) - written(a)), runPages = inTab("runs");
   const { main, recipe: filed, earlier } = livePages(artifacts, sid);
   const recipe = filed ?? (main?.kind === "recipe_design" ? main : null);
   const failures = openFailures(mine, plan);
@@ -194,48 +193,43 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
     notes: main === recipe ? null : main, recipe });
 
   const root = useRef<HTMLDivElement>(null);
-  const doc = useHeldDoc(main === recipe ? null : main, root);
-  const head = useRef<HTMLHeadingElement>(null);
   const at = useSpot(spot, root);
+  // The newest page, in full under the work, unless something runs or waits: then that is the thing to look at and the
+  // page is a line. The recipe has a page of its own, so here it is only ever a line that leads there.
+  const notes = main === recipe ? null : main;
+  const newest = [notes, dataPages[0], scorePages[0]].filter((a): a is Artifact => !!a).sort((a, b) => written(b) - written(a))[0] ?? null;
+  const lead = at.shown && ["plan", "decision", "running"].includes(at.shown) ? null : newest;
+  const doc = useHeldDoc(lead, root);
+  const head = useRef<HTMLHeadingElement>(null);
   const [fullPlan, setFullPlan] = useState(false);
-  const [allRuns, setAllRuns] = useState(false);
   const training = useTraining(sid, mine.length > 0).data;
-  const news = at.news ?? (doc.pending && at.isOpen("notes") ? "New findings" : undefined);
+  const news = at.news ?? (doc.pending ? "New findings" : undefined);
   const showNew = () => {
     doc.apply();
     at.apply();
     requestAnimationFrame(() => root.current?.closest(".panel-body")?.scrollTo({ top: 0 }));
   };
 
-  // what the two folded parts say on their one line; read only once there is something to say
+  // the other pages' records, read only once there can be something in them
   const started = mine.some(isWork) || !!plan || dataPages.length > 0;
-  const data = useResource<ChatDataRows>(started ? `/api/session/${sid}/data` : null, { events: jobEnded, poll: 30_000 }).data;
-  const scored = mine.filter((j) => j.kind === "eval" || j.kind === "sample" || j.kind === "train");
-  const metrics = useResource<Metrics>(scored.length ? `/api/session/${sid}/metrics` : null, { events: jobEnded, poll: 30_000 }).data;
-  const hasData = dataPages.length > 0 || !!data?.training_set
-    || (!!data?.chat?.started && data.tasks.training + data.tasks.sealed + data.traces.imported + data.datasets.length > 0);
-  const hasScores = scorePages.length > 0 || scored.length > 0;
-  const comparing = !!metrics?.comparison?.candidate;
-  const cost = mine.reduce((n, j) => n + (j.cost_usd || 0), 0), failed = mine.filter((j) => j.state === "failed").length;
-  const lastScore = mine.filter((j) => j.kind === "eval" && j.state === "succeeded" && measured(j)?.graded)
-    .sort((a, b) => (b.time?.ended || 0) - (a.time?.ended || 0))[0];
+  const scored = mine.filter((j) => j.kind === "eval" || j.kind === "sample").sort((a, b) => startedAt(b) - startedAt(a));
+  const metrics = useResource<Metrics>(started ? `/api/session/${sid}/metrics` : null, { events: jobEnded, poll: 30_000 }).data;
+  const tests = useTests(sid, started) ?? [];
+  const used = new Map<string, number>();
+  for (const d of (training?.runs ?? []).flatMap((x) => x.data)) if (d.kind === "dataset") used.set(d.name, (used.get(d.name) ?? 0) + 1);
+  const hasData = started || used.size > 0;
+  const hasScores = scorePages.length > 0 || scored.length > 0 || tests.length > 0 || !!metrics?.attempts.length;
   const latest = mine.filter((j) => ended(j) && isWork(j)).sort((a, b) => (b.time?.ended || 0) - (a.time?.ended || 0))[0];
+  const noted = [...(notes ? [notes] : []), ...runPages, ...pages, ...earlier].filter((a) => a.kind !== "experiment").sort((a, b) => written(b) - written(a));
+  const best = bestRun(training?.runs ?? []);
 
-  // a page the chat points at opens here, in its section
+  // a page the chat points at opens here
   const show = useRef<(id?: string) => void>(() => {});
   useEffect(() => {
     show.current = (id) => {
       const a = (artifacts || []).find((x) => x.id === id);
-      if (!a) { if (id) location.hash = `#/a/${encodeURIComponent(id)}`; return; }
-      if (a.kind === "canonical_plan") { setFullPlan(true); return; }
-      const section = a.tab === "data" ? "data" : a.tab === "metrics" ? "scores" : a.tab === "runs" || a.kind === "experiment" ? "runs"
-        : a.id === recipe?.id ? "recipe" : a.id === main?.id ? "notes" : a.tab === "live" ? "earlier" : a.id;
-      at.show(section);
-      requestAnimationFrame(() => {
-        const el = document.getElementById(`live-${section}`);
-        if (el) el.scrollIntoView({ block: "start", behavior: "smooth" });
-        else location.hash = `#/a/${encodeURIComponent(a.id)}`; // Live has no place for it: its own page
-      });
+      if (a?.kind === "canonical_plan") setFullPlan(true);
+      location.hash = !id || a?.kind === "canonical_plan" ? chatHref(sid) : chatHref(sid, "notes", id);
     };
   });
   useEffect(() => {
@@ -243,8 +237,10 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
     window.addEventListener("opentrain:open-live", f);
     return () => window.removeEventListener("opentrain:open-live", f);
   }, []);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { body.current?.scrollTo({ top: 0 }); }, [page, arg]);
 
-  const any = !!plan || mine.length > 0 || decisions.length > 0 || !!main || earlier.length > 0 || hasData || hasScores || runPages.length > 0 || pages.length > 0 || cut || !!designing || !!researching;
+  const any = !!plan || mine.length > 0 || decisions.length > 0 || !!main || !!page || earlier.length > 0 || hasData || hasScores || runPages.length > 0 || pages.length > 0 || cut || !!designing || !!researching;
   useEffect(() => { onContent?.(any); }, [any, onContent]);
 
   // What the agent is doing, above what runs. A turn cut off says so, with a way to carry on.
@@ -252,50 +248,82 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
   if (researching) status = <>{<ResearchLive job={researching} />}{designing && <RecipeDesignLive sid={designing.id} />}</>;
   else if (designing) status = <RecipeDesignLive sid={designing.id} />;
   else if (cut || (working && !running.length && !asked && !pendingPlan)) status = <DoingNow sid={sid} steps={steps} working={working} cut={cut} />;
-  const section = (id: string, label: string, summary: ReactNode, body: ReactNode) =>
-    <Section key={id} id={id} label={label} summary={summary} open={at.isOpen(id)} onToggle={() => at.toggle(id)} onUse={() => at.show(id)}>{body}</Section>;
+
+  const waiting = asked > 0 || pendingPlan || decisions.length > 0;
+  const overview = <>
+    {news && <div className="live-new-wrap"><button className="live-new" onClick={showNew}>{news} ↑</button></div>}
+    {(asked > 0 || spot === "decision") && <Waiting page={asked ? undefined : decisions[0]} />}
+    {plan && plan.steps.length > 0 && <PlanBoard sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
+    {pendingPlan && <PlanView sid={sid} />}
+    {status}
+    {running.some((j) => !isResearch(j)) && <section className="live-evidence" aria-label="Current work">
+      {running.filter((j) => !isResearch(j)).map((j) => <LiveRun key={j.id} job={j} />)}
+    </section>}
+    {failures.length > 0 && <section className="live-results" aria-label="Not fixed yet">
+      <h3 className="live-k">{failures.length === 1 ? "Failed, not fixed yet" : `${failures.length} failed, not fixed yet`}</h3>
+      {failures.map((j) => <ResultRow key={j.id} job={j} />)}
+    </section>}
+    {running.length > 0 && <LiveLog jobs={mine}><ThisRun sid={sid} /></LiveLog>}
+    {!running.length && latest && !failures.includes(latest) && <section className="live-results" aria-label="Latest result">
+      <h3 className="live-k">Latest result</h3>
+      <ResultRow job={latest} />
+    </section>}
+    {best && <section aria-label="Best so far"><h3 className="live-k">Best so far</h3><div className="rv-card tr-list"><RunRow run={best} /></div></section>}
+    {doc.shown && <LiveDocument shown={doc.shown} headRef={head} behind={endedAfter(mine, written(doc.shown))} />}
+    {at.shown === "recipe" && recipe && <section aria-label="Recipe"><h3 className="live-k">Recipe</h3><NoteRows notes={[recipe]} /></section>}
+    {!doc.shown && newest && <section aria-label="Newest page"><h3 className="live-k">Newest page</h3><NoteRows notes={[newest]} /></section>}
+    {!any && <p className="live-empty">No activity yet.</p>}
+  </>;
+
+  const items: NavItem[] = [
+    { page: "", label: "Overview", icon: ICON.overview, on: true, mark: waiting ? "warn" : undefined },
+    { page: "training", label: "Training", icon: ICON.training, on: !!training?.runs.length, n: training?.runs.length, mark: training?.runs.some(isLive) ? "busy" : undefined },
+    { page: "evaluations", label: "Evaluations", icon: ICON.evaluations, on: hasScores },
+    { page: "data", label: "Data", icon: ICON.data, on: hasData },
+    { page: "recipe", label: "Recipe", icon: ICON.recipe, on: !!recipe },
+    { page: "notes", label: "Notes", icon: ICON.notes, on: noted.length > 0, n: noted.length },
+    { page: "logs", label: "Logs", icon: ICON.logs, on: mine.length > 0, n: mine.length, mark: running.length ? "busy" : undefined },
+  ];
+  // one page is reached from the list it is in, so that is what the menu marks and where Back goes
+  const opened = page === "notes" && arg ? (artifacts || []).find((a) => a.id === arg.split("?")[0]) : undefined;
+  const marked = opened?.tab === "data" ? "data" : opened?.tab === "metrics" ? "evaluations" : opened && opened.id === recipe?.id ? "recipe" : page;
+  const here = items.find((x) => x.page === marked) ?? items[0];
+  const back = { label: here.label, href: chatHref(sid, here.page) };
+  const one = (what: ReactNode) => <Page back={back}>{what}</Page>;
+  const shown = here.page === "" ? overview
+    : opened || (page === "notes" && arg) ? here.page === "recipe" ? <Page title="Recipe"><Artifacts id={arg} /></Page> : one(<Artifacts id={arg} />)
+    : here.page === "training" ? <TrainingPage sid={sid} id={arg} data={training} />
+    : here.page === "evaluations" ? arg?.startsWith("rows/") ? one(<GridPage dataset={arg.slice(5)} />) : arg ? one(<EvalDetail id={arg} />) : <Evaluations sid={sid} tests={tests} pages={scorePages} work={scored} />
+    : here.page === "data" ? arg ? one(<DatasetView name={arg} />) : <ChatData sid={sid} pages={dataPages} used={[...used].map(([name, runs]) => ({ name, runs }))} />
+    : here.page === "recipe" ? <Page title="Recipe">{recipe ? <Artifacts id={recipe.id} /> : <p className="rv-muted">No recipe yet.</p>}</Page>
+    : here.page === "notes" ? <Page title="Notes">{noted.length ? <NoteRows notes={noted} /> : <p className="rv-muted">No notes yet.</p>}</Page>
+    : arg ? one(<JobDetail id={arg} />) : <Logs jobs={mine} />;
 
   return (
-    <div className="now live-view live-panel" ref={root}>
-      {news && <div className="live-new-wrap"><button className="live-new" onClick={showNew}>{news} ↑</button></div>}
-      {(asked > 0 || spot === "decision") && <Waiting page={asked ? undefined : decisions[0]} />}
-      {training && <GoalAnswers data={training} spent={spent} waiting={asked > 0 || pendingPlan || decisions.length > 0}
-        now={running.length ? `${running.length} running` : working || designing || researching ? "Agent working" : undefined} />}
-      {plan && plan.steps.length > 0 && <PlanBoard sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
-      {pendingPlan && <PlanView sid={sid} />}
-      {status}
-      {running.some((j) => !isResearch(j)) && <section className="live-evidence" aria-label="Current work">
-        {running.filter((j) => !isResearch(j)).map((j) => <LiveRun key={j.id} job={j} />)}
-      </section>}
-      {failures.length > 0 && <section className="live-results" aria-label="Not fixed yet">
-        <h3 className="live-k">{failures.length === 1 ? "Failed, not fixed yet" : `${failures.length} failed, not fixed yet`}</h3>
-        {failures.map((j) => <ResultRow key={j.id} job={j} />)}
-      </section>}
-      {running.length > 0 && <LiveLog jobs={mine}><ThisRun sid={sid} /></LiveLog>}
-      {!running.length && latest && !failures.includes(latest) && <section className="live-results" aria-label="Latest result">
-        <h3 className="live-k">Latest result</h3>
-        <ResultRow job={latest} />
-      </section>}
-      {!!training?.runs.length && <section aria-label="Training runs">
-        <div className="live-runs-head"><h3 className="live-k">Training runs</h3>
-          {training.runs.length > RUNS_SHOWN && <button className="link-ish" aria-expanded={allRuns} onClick={() => setAllRuns(!allRuns)}>
-            {allRuns ? "Show fewer" : `All ${training.runs.length}`}</button>}</div>
-        <RunList runs={allRuns ? training.runs : training.runs.slice(0, RUNS_SHOWN)} />
-      </section>}
-      {hasScores && section("scores", "Scores", comparing ? answer(metrics?.comparison)
-        : lastScore ? `${lastScore.title}: ${outcomeOf(lastScore, measured(lastScore))}` : "Attempts and training curves", <ChatMetrics sid={sid} />)}
-      {hasData && section("data", "Your data", dataPages[0]?.title ?? (data?.training_set ? `${data.training_set.examples} training examples`
-        : data && !(data.tasks.training + data.tasks.sealed) && data.traces.imported ? `${data.traces.imported} imported traces`
-        : data ? `${data.tasks.training} training tasks · ${data.tasks.sealed} sealed` : null), <ChatData sid={sid} />)}
-      {doc.shown && section("notes", "The agent's notes", doc.shown.title,
-        <LiveDocument shown={doc.shown} headRef={head} behind={endedAfter(mine, written(doc.shown))} />)}
-      {recipe && section("recipe", running.length ? "Recipe in use" : "Recipe", recipe.title, <LiveDocument shown={recipe} />)}
-      {pages.map((a) => section(a.id, a.title, a.summary, <Artifacts id={a.id} />))}
-      {(mine.length > 0 || runPages.length > 0) && section("runs", "Runs and logs", [mine.length > 0 ? `${plural(mine.length, "piece")} of work` : runPages[0].title, failed > 0 && `${failed} failed`,
-        cost > 0 && money(cost)].filter(Boolean).join(" · "), <ChatRuns sid={sid} />)}
-      {earlier.length > 0 && section("earlier", "Earlier pages", `${earlier.length}`, <EarlierPages pages={earlier} />)}
-      {!any && <p className="live-empty">No activity yet.</p>}
+    <div className="pf">
+      <Nav sid={sid} items={items} at={here.page} />
+      <div className="panel-body" ref={body}><div className={`now live-view live-panel${here.page ? " is-page" : ""}`} ref={root}>{shown}</div></div>
     </div>
+  );
+}
+
+const startedAt = (j: Job) => j.time?.started || j.time?.created || 0;
+
+/** Every piece of work the chat ran, newest first; one opens to its log. A finished one whose GPU may still be billing
+ *  is said first. */
+function Logs({ jobs }: { jobs: Job[] }) {
+  const [show, setShow] = useState("All");
+  const work = [...jobs].sort((a, b) => startedAt(b) - startedAt(a));
+  const kinds = [["All", work], ["Running", work.filter((j) => !ended(j))], ["Failed", work.filter((j) => j.state === "failed")]] as const;
+  const holding = work.filter((j) => ended(j) && ["failed", "pending"].includes(releaseOf(j)?.state ?? ""));
+  return (
+    <Page title="Logs">
+      {holding.length > 0 && <p className="cmp-limits" role="status">{holding.length === 1 ? `The GPU of “${holding[0].title}”` : `The GPUs of ${holding.length} pieces of work`} may
+        still be on and billing: the provider has not confirmed the stop.</p>}
+      {work.length > 3 && <div className="rv-filters">{kinds.map(([k, js]) => (k === "All" || js.length > 0 || k === show) &&
+        <button key={k} className={`rv-chip ${show === k ? "on" : ""}`} aria-pressed={show === k} onClick={() => setShow(k)}>{k} {js.length}</button>)}</div>}
+      <WorkRows work={kinds.find(([k]) => k === show)![1]} />
+    </Page>
   );
 }
 
@@ -378,7 +406,7 @@ function ResultRow({ job: j }: { job: Job }) {
   const mark = j.state === "failed" ? "failed" : j.state === "cancelled" ? "skipped" : "done";
   const pct = m && m.graded ? m.passed / m.graded : null;
   const r = releaseOf(j);
-  const rel = !r || r.state === "not_needed" ? null : r.state === "released" ? { text: "machine released", warn: false }
+  const rel = !r || r.state === "not_needed" || r.state === "unknown" ? null : r.state === "released" ? { text: "machine released", warn: false }
     : r.state === "failed" ? { text: "machine may still be running", warn: true } : { text: "release unconfirmed", warn: true };
   return (
     <div className="live-result-item">

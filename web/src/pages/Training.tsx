@@ -1,68 +1,44 @@
 import { useState } from "react";
 import type { Job } from "../api";
 import { useApp } from "../App";
-import { isLive, metricName, modelOf, ownWord, plural, RunJob, runHref, scoreText, TrainingRun, useTraining, verdictOf } from "../training";
-import { ago, dur, Empty, money } from "../ui";
+import { chatHref } from "../place";
+import { isLive, metricName, RunJob, runHref, scoreText, type Training, TrainingRun, verdictOf } from "../training";
+import { ago, dur, money } from "../ui";
 import { useResource } from "../useResource";
+import { fillComposer } from "./Composer";
 import { LiveRun } from "./LiveRun";
-import { displayTitle } from "./names";
-import { Answer, how, Notes, OtherRows, RunList, RunRow } from "./RunRows";
+import { how, Notes, Page, RunList, RunRow } from "./RunRows";
 import { hasCharts, TrainCharts } from "./trainCharts";
 
-// Every training run of the project (#/training), and one run in full (#/training/<id>): did it get better, what it
-// made, from what, for how much, and each piece of work it took with why it belongs.
+// The chat's training runs, and one of them in full: did it get better, how it trained, what it was made from and each
+// piece of work it took with why it belongs.
 
-type Show = "all" | "better" | "live" | "unscored" | "failed";
-const SHOWS: [Show, string, (r: TrainingRun) => boolean][] = [
-  ["all", "All", () => true], ["live", "Running", isLive], ["better", "Better", (r) => r.score?.verdict === "better"],
-  ["unscored", "No score", (r) => !isLive(r) && !r.score && r.state !== "failed"], ["failed", "Failed", (r) => r.state === "failed"],
-];
+const SHOWS: [string, (r: TrainingRun) => boolean][] = [
+  ["All", () => true], ["Running", isLive], ["Better", (r) => r.score?.verdict === "better"], ["Scored", (r) => !!r.score || r.own_scores.length > 0],
+  ["Failed", (r) => r.state === "failed"]];
 
-export default function TrainingPage({ id }: { id?: string }) {
-  const { data, error, reload } = useTraining();
-  if (!data) return <div className="rv-page"><div className="rv-wrap">{error
-    ? <p role="alert">Couldn’t load the training runs. <button className="rv-btn" onClick={reload}>Retry</button></p>
-    : <p role="status" className="rv-muted">Loading training runs…</p>}</div></div>;
-  if (!id) return <List runs={data.runs} other={data.other} />;
-  const run = data.runs.find((r) => r.id === id);
-  return run ? <RunPage key={id} run={run} all={data.runs} /> : <div className="rv-page"><div className="rv-wrap">
-    <a className="rv-back" href="#/training">← Training</a><h1>No such training run</h1></div></div>;
-}
-
-/** What each goal is called: its chat's title. */
-export function useGoals() {
-  const { sessions } = useApp();
-  return (chat: string) => { const s = sessions.find((x) => x.id === chat); return s ? displayTitle(s.title, "Untitled chat") : undefined; };
-}
-
-function List({ runs, other }: { runs: TrainingRun[]; other: Parameters<typeof OtherRows>[0]["work"] }) {
-  const goalOf = useGoals();
-  const [show, setShow] = useState<Show>("all");
-  const [goal, setGoal] = useState("");
-  const [rest, setRest] = useState(false);
-  const goals = [...new Set(runs.map((r) => r.chat))];
-  const inGoal = runs.filter((r) => !goal || r.chat === goal);
-  const shown = inGoal.filter(SHOWS.find(([k]) => k === show)![2]);
-  const work = other.filter((o) => !goal || o.chat === goal);
+export default function TrainingPage({ sid, id, data }: { sid: string; id?: string; data?: Training }) {
+  const [show, setShow] = useState("All");
+  if (!data) return <Page title="Training"><p role="status" className="rv-muted">Loading…</p></Page>;
+  const { runs } = data;
+  if (id) {
+    const run = runs.find((r) => r.id === id);
+    return run ? <RunPage key={id} run={run} all={runs} />
+      : <Page title="No such training run" back={{ label: "Training", href: chatHref(sid, "training") }}><p className="rv-muted">It may have been removed.</p></Page>;
+  }
+  const kinds = SHOWS.map(([k, test]) => ({ k, test, n: runs.filter(test).length })).filter((x) => x.k === "All" || x.n > 0 || x.k === show);
+  const unscored = runs.filter((r) => r.state === "trained" && !r.own_scores.length).length;
   return (
-    <div className="rv-page"><div className="rv-wrap">
-      <header className="rv-head tr-head"><h1>Training</h1>
-        {runs.length > 1 && <a className="rv-btn" href="#/experiments">Compare settings</a>}</header>
-      {!runs.length ? <div className="rv-card"><Empty title="No training runs yet">Tell the agent what your model should get better at. Each attempt shows here, with whether it helped and what it cost.</Empty></div> : <>
-        <div className="rv-filters">
-          {SHOWS.map(([k, label, test]) => { const n = inGoal.filter(test).length; return (k === "all" || n > 0 || k === show) &&
-            <button key={k} className={`rv-chip ${show === k ? "on" : ""}`} aria-pressed={show === k} onClick={() => setShow(k)}>{label} {n}</button>; })}
-          {goals.length > 1 && <select className="rv-chip tr-goal" value={goal} onChange={(e) => setGoal(e.target.value)} aria-label="Goal">
-            <option value="">Every goal</option>{goals.map((g) => <option key={g} value={g}>{goalOf(g) || "A removed chat"}</option>)}</select>}
-        </div>
-        {shown.length ? <RunList runs={shown} goalOf={goal ? undefined : goalOf} /> : <p className="rv-muted">No training run matches.</p>}
-      </>}
-      {work.length > 0 && <section>
-        <div className="tr-head"><h2>Other work</h2><button className="link-ish" aria-expanded={rest} onClick={() => setRest(!rest)}>{rest ? "Hide" : "Show"}</button></div>
-        <p className="rv-muted rv-small">{plural(work.length, "piece")} of work in no training run: building data, scoring base models, checks. {money(work.reduce((n, o) => n + (o.cost_usd || 0), 0))}</p>
-        {rest && <OtherRows work={work} />}
-      </section>}
-    </div></div>
+    <Page title="Training">
+      {!runs.length && <p className="rv-muted">No training run yet.</p>}
+      {unscored > 0 && <p className="pf-tell">{unscored === runs.length ? "No run here has a recorded score" : `${unscored} finished without a recorded score`}, so nothing says whether {unscored === 1 ? "it" : "they"} helped.{" "}
+        <button className="link-ish" onClick={() => fillComposer(
+          "Record what each finished training run in this chat scored: write outputs.json beside its results, with the model, the metric, the base's score on the same test, and which way is better. Use only numbers already in its logs or results, and say which runs were never scored.")}>
+          Ask the agent to record them</button></p>}
+      {kinds.length > 1 && runs.length > 3 && <div className="rv-filters">{kinds.map(({ k, n }) =>
+        <button key={k} className={`rv-chip ${show === k ? "on" : ""}`} aria-pressed={show === k} onClick={() => setShow(k)}>{k} {n}</button>)}</div>}
+      {runs.length > 0 && <RunList runs={runs.filter(SHOWS.find(([k]) => k === show)![1])} />}
+    </Page>
   );
 }
 
@@ -70,34 +46,24 @@ const SIDE: Record<string, string> = { better: "Better than the base", worse: "W
 
 function RunPage({ run: r, all }: { run: TrainingRun; all: TrainingRun[] }) {
   const { artifacts } = useApp();
-  const goalOf = useGoals();
   const job = useResource<Job>(r.main_job ? `/api/job/${encodeURIComponent(r.main_job)}` : null, {
     events: (e) => e.type === "job.updated" && e.data?.id === r.main_job && !!e.data?.state, poll: isLive(r) ? 5000 : false }).data;
-  const v = verdictOf(r), model = modelOf(r), s = r.score;
-  const parent = all.find((x) => x.id === r.parent), next = all.filter((x) => x.parent === r.id);
+  const v = verdictOf(r), parent = all.find((x) => x.id === r.parent), next = all.filter((x) => x.parent === r.id);
   const gpu = Array.isArray(r.gpu) ? r.gpu.join(" or ") : r.gpu;
   const took = r.started && r.ended ? dur(r.ended - r.started) : null;
+  const state = { training: "Training", scoring: "Scoring", scored: "Finished", trained: "Finished", failed: "Failed", stopped: "Stopped" }[r.state];
   const compared = (artifacts || []).filter((a) => a.kind === "eval_comparison" && a.session_id === r.chat && r.models.some((m) => a.title.startsWith(`${m.name} vs `)));
   const settings: [string, string][] = [["Method", r.script ? "The agent's own script" : how(r)], ["Started from", r.base_model || ""],
-    ["Ran on", [gpu, r.where].filter(Boolean).join(", ")], ...Object.entries(r.settings).map(([k, x]): [string, string] => [k.replace(/_/g, " "), String(x)])];
+    ["Made", r.models.map((m) => m.name).join(", ")], ["Ran on", [gpu, r.where].filter(Boolean).join(", ")],
+    ...Object.entries(r.settings).map(([k, x]): [string, string] => [k.replace(/_/g, " "), String(x)])];
   return (
-    <div className="rv-page"><div className="rv-wrap">
-      <header className="rv-head">
-        <a className="rv-back" href="#/training">← Training</a>
-        <h1>{r.title}</h1>
-        <p className="rv-small"><a href={`#/c/${encodeURIComponent(r.chat)}`}>{goalOf(r.chat) || "Its chat"}</a>
-          {parent && <> · continues <a href={runHref(parent.id)}>{parent.title}</a></>}</p>
-      </header>
-      <section className="answers" aria-label="Where this run stands">
-        <Answer q="State" a={{ training: "Training", scoring: "Scoring", scored: "Finished", trained: "Finished", failed: "Failed", stopped: "Stopped" }[r.state]}
-          tone={isLive(r) ? "busy" : r.state === "failed" ? "bad" : ""} note={isLive(r) ? r.detail || undefined : [took, ago(r.ended)].filter(Boolean).join(" · ")} />
-        <Answer q="Is it better?" a={s ? v.text : r.own_scores.length ? ownWord(r.own_scores[0]) : "Not known"} tone={s ? v.tone : ""}
-          note={s ? `${scoreText(s.value, s.metric)} ${metricName(s.metric)}${s.base != null ? `, base ${scoreText(s.base, s.metric)}` : ""}` : r.own_scores.length ? "By its own script, not checked" : "No score recorded"} />
-        <Answer q="Model" a={model || "None recorded"} note={r.models.find((m) => m.decision)?.decision || undefined} />
-        <Answer q="Cost" a={money(r.cost_usd)} note={r.cost_estimated ? "part of it still an estimate" : "as billed"} />
-      </section>
-      {r.error && <pre className="err small tr-error">{r.error}</pre>}
-      {job?.state === "running" ? <LiveRun job={job} /> : job && hasCharts(job) && <section><h2>How it trained</h2><TrainCharts job={job} /></section>}
+    <Page title={r.title} back={{ label: "Training", href: chatHref(r.chat, "training") }}>
+      <p className="pf-facts">
+        <b className={`tr-verdict is-${r.score || isLive(r) || r.state === "failed" ? v.tone : "none"}`}>{r.score ? v.text : state}</b>
+        {isLive(r) ? r.detail && <span>{r.detail}</span> : <><span>{ago(r.ended)}</span>{took && <span>took {took}</span>}</>}
+        <span>{money(r.cost_usd)}{r.cost_estimated ? ", part of it an estimate" : ""}</span>
+        {parent && <span>continues <a href={runHref(parent)}>{parent.title}</a></span>}
+      </p>
       {(r.scores.length > 0 || r.own_scores.length > 0) && <section><h2>Scores</h2>
         <div className="rv-card tr-list">
           {r.scores.map((x, i) => { const body = <>
@@ -108,17 +74,18 @@ function RunPage({ run: r, all }: { run: TrainingRun; all: TrainingRun[] }) {
             <span className="tr-what"><strong>{metricName(x.metric)}</strong><small>Reported by its own script; OpenTrain did not check it{x.rows ? ` · ${x.rows} rows` : ""}</small></span>
             <Bars value={x.value} base={x.base ?? null} metric={x.metric} /></div>)}
         </div></section>}
+      {!r.scores.length && !r.own_scores.length && r.state === "trained" && <p className="rv-muted">No score was recorded for this run.</p>}
+      {r.error && <pre className="err small tr-error">{r.error}</pre>}
+      {job?.state === "running" ? <LiveRun job={job} /> : job && hasCharts(job) && <section><h2>How it trained</h2><TrainCharts job={job} /></section>}
       <Notes about={[{ kind: "run", id: r.id }, ...r.models.map((m) => ({ kind: "model" as const, id: m.name }))]} also={compared} />
-      <div className="tr-cols">
         <section><h2>Made from</h2><div className="rv-card tr-facts"><dl>
           {r.data.length === 0 && <><dt>Data</dt><dd className="rv-muted">Not recorded</dd></>}
-          {r.data.map((d) => <Fact key={d.name} k="Data">{d.kind === "dataset" ? <a href={`#/grid/${encodeURIComponent(d.name)}`}>{d.name}</a> : <span className="mono">{d.name}</span>}</Fact>)}
+          {r.data.map((d) => <Fact key={d.name} k="Data">{d.kind === "dataset" ? <a href={chatHref(r.chat, "data", d.name)}>{d.name}</a> : <span className="mono">{d.name}</span>}</Fact>)}
           {settings.filter(([, x]) => x).map(([k, x]) => <Fact key={k} k={k}>{x}</Fact>)}
         </dl></div></section>
         <section><h2>What it took</h2><div className="rv-card tr-list">{r.jobs.map((j) => <Work key={j.id} job={j} />)}</div></section>
-      </div>
       {next.length > 0 && <section><h2>Continued by</h2><div className="rv-card tr-list">{next.map((x) => <RunRow key={x.id} run={x} />)}</div></section>}
-    </div></div>
+    </Page>
   );
 }
 

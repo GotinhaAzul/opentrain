@@ -58,7 +58,7 @@ export function UsageStrip({ sid }: { sid: string }) {
       <button type="button" className={`usage-pill${hot ? " hot" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}
         title="This chat's spend and context: click for the detail">
         {b && <span>{spentText}</span>}
-        {full != null && <><span className="usage-sep" aria-hidden>·</span><Ring fraction={full} /><span>{ctxText}</span></>}
+        {full != null && <>{b && <span className="usage-sep" aria-hidden>·</span>}<Ring fraction={full} /><span>{ctxText}</span></>}
       </button>
       {open && (
         <div className="usage-pop chat-usage" role="group" aria-label="Context and spend">

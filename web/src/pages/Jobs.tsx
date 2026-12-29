@@ -55,6 +55,7 @@ function result(j: Job) {
 }
 
 export function JobDetail({ id, job }: { id: string; job?: Job }) {
+  const { sid } = useApp();
   // The job and its log, refreshed every 2 s while it runs and on its events, so the log follows along.
   const fetched = useResource<Job>(`/api/job/${encodeURIComponent(id)}`, { events: (e) => ofJob(e, id) });
   const j = job ?? fetched.data;
@@ -68,13 +69,16 @@ export function JobDetail({ id, job }: { id: string; job?: Job }) {
   return (
     <div className="page"><div className="page-inner">
       <div className="page-head">
-        <div className="grow"><div className="small muted"><a href="#/training">Training</a> /</div><h1>{j.title}</h1><p className="mono small">{j.id}</p></div>
+        <div className="grow">{!sid && <div className="small muted"><a href="#/jobs">All work</a> /</div>}<h1>{j.title}</h1><p className="mono small">{j.id}</p></div>
         <div className="actions">
-          {j.session_id && <button className="btn" onClick={() => go("chat", j.session_id!)}>open conversation</button>}
+          {j.session_id && !sid && <button className="btn" onClick={() => go("chat", j.session_id!)}>open conversation</button>}
           {j.state === "running" && <button className="btn danger" onClick={() => api.post(`/api/job/${j.id}/cancel`).catch(toastError)}>Cancel</button>}
         </div>
       </div>
-      <div style={{ marginBottom: 16 }}>{["sample", "eval"].includes(j.kind) ? <ExperimentCard job={j} /> : <JobCard job={j} />}</div>
+      {["sample", "eval"].includes(j.kind) || j.state === "running" ? <div style={{ marginBottom: 16 }}>{["sample", "eval"].includes(j.kind) ? <ExperimentCard job={j} /> : <JobCard job={j} />}</div>
+        : <p className="pf-facts" style={{ margin: "0 0 16px" }}><b className={j.state === "failed" ? "err" : ""}>{{ succeeded: "Done", failed: "Failed", cancelled: "Stopped" }[j.state] ?? j.state}</b>
+          <span>{ago(j.time?.ended || j.time?.created)}</span>{j.time?.started && j.time.ended && <span>took {dur(j.time.ended - j.time.started)}</span>}<span>{money(j.cost_usd)}</span></p>}
+      {j.state === "failed" && j.error && <pre className="err small tr-error" style={{ marginBottom: 16 }}>{j.error}</pre>}
       {!!j.views?.length && <div style={{ marginBottom: 16 }}><JobGraphs job={j} /></div>}
       {j.result && !["sample", "eval"].includes(j.kind) && <div className="card card-pad" style={{ marginBottom: 16 }}>
         <h3 style={{ marginBottom: 8 }}>Result</h3>

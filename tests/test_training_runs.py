@@ -217,3 +217,15 @@ def test_a_full_run_joins_the_smoke_run_with_its_own_settings_and_scripts_that_s
     a = job(project, "command", method="grpo", smoke=True, plan_step_id="s1")
     b = job(project, "command", method="grpo", plan_step_id="s9")
     assert shape(project) == [[s1["id"], f1["id"]], [s2["id"], f2["id"]], [a["id"]], [b["id"]]]
+
+
+def test_a_chats_evaluations_are_its_own_and_the_base_it_is_measured_against(project):
+    from opentrain.server.training_routes import _evaluations
+
+    job(project, declared={"model": "mine"})
+    score(project, "eval_1", "org/base", 20, session_id="ses_elsewhere")
+    score(project, "eval_2", "mine", 30, session_id="ses_here")
+    score(project, "eval_3", "theirs", 36, session_id="ses_elsewhere")
+    score(project, "eval_4", "theirs", 36, session_id="ses_elsewhere", heldout_sha="other rows")
+    assert [[m["name"] for m in t["models"]] for t in _evaluations(project, "ses_here")] == [["mine", "org/base"]]
+    assert len(_evaluations(project)) == 2

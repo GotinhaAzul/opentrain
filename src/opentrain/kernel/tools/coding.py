@@ -14,6 +14,7 @@ import json
 import re
 from collections import Counter
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -700,6 +701,19 @@ def public_examples(state: Path) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------- training data from traces
 
 
+@lru_cache(maxsize=4096)
+def _work_of(repo: str, base: str, reference: str) -> tuple[frozenset[str], float]:
+    """The files a commit range changes and its base commit's time. Commits never change, so git is asked once; when it
+    cannot say (the repo is gone) this raises, and nothing is remembered."""
+    import subprocess
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=30, check=True).stdout
+
+    return (frozenset(f for f in git("diff", "--name-only", base, reference).splitlines() if f),
+            float(git("show", "-s", "--format=%ct", base).strip() or 0))
+
+
 def sealed_footprints(state: Path) -> list[tuple[str, set[str], float]]:
     """For each sealed task: its repo, the files its answer and tests change, and when its work started (the
     base commit's time). Work on those files from then on may be the sealed answer itself."""
@@ -707,17 +721,13 @@ def sealed_footprints(state: Path) -> list[tuple[str, set[str], float]]:
 
     from opentrain.data.tasks import HeldoutStore, repo_identity
 
-    out = []
+    out: list[tuple[str, set[str], float]] = []
     for t in HeldoutStore(state):
         files: set[str] = set()
         since = 0.0
         try:
-            r = subprocess.run(["git", "-C", t.repo, "diff", "--name-only", t.base_commit, t.reference_commit],
-                               capture_output=True, text=True, timeout=30)
-            files = {f for f in r.stdout.splitlines() if f}
-            c = subprocess.run(["git", "-C", t.repo, "show", "-s", "--format=%ct", t.base_commit],
-                               capture_output=True, text=True, timeout=30)
-            since = float(c.stdout.strip() or 0)
+            changed, since = _work_of(t.repo, t.base_commit, t.reference_commit)
+            files = set(changed)
         except (OSError, subprocess.SubprocessError, ValueError):
             pass
         if not files and t.created_at:  # the repo is gone: hold back its whole repo from the task's date on

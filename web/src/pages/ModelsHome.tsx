@@ -69,56 +69,8 @@ function ModelTile({ m, version, href, shader }: {
 // cards whose hill is drawn by the shader (a WebGL canvas each, and a browser keeps only so many); the rest draw it in SVG
 const SHADED = 8;
 
-/** What waits on the person: a decision a chat's page asks (answered in that chat, where its card is), then the chats
- *  waiting on a reply or a plan. */
-export function useAttention() {
-  const { sessions, needsYou, plans, open, asks } = useApp();
-  const decisionChats = new Set(open.map(a => a.session_id));
-  const otherAsks = new Set([...asks.questions, ...asks.permissions, ...asks.proposals].map(a => a.session_id));
-  const decisions = open.filter(a => a.session_id && a.decision && !a.decision.chosen);
-  const chats = sessions.filter(s => !s.parent_id && needsYou.has(s.id) &&
-    (!decisionChats.has(s.id) || otherAsks.has(s.id) || planPending(plans[s.id]))).slice(0, 4);
-  return { decisions, chats };
-}
-
-/** The list of it, on Home: it links to each; it does not carry the decision cards themselves. */
-export function Attention({ decisions, chats }: ReturnType<typeof useAttention>) {
-  const { sessions, plans } = useApp();
-  if (!decisions.length && !chats.length) return null;
-  return (
-    <section className="attention" aria-label="Needs attention">
-    <h2>Needs attention</h2>
-    {decisions.map(a => {
-      const chat = displayTitle(sessions.find(s => s.id === a.session_id)?.title, "Open chat");
-      return <a key={a.id} className="attention-row" href={`#/c/${encodeURIComponent(a.session_id || "")}`}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M12 3 3 7.5l9 4.5 9-4.5L12 3Z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" />
-        </svg>
-        <span title={chat}><b>{a.decision!.question || a.title}</b> <small>{chat}</small></span>
-        <strong>Decide →</strong>
-      </a>;
-    })}
-    {chats.map(s => {
-      const plan = plans[s.id];
-      const review = planPending(plan);
-      const title = displayTitle(s.title, "Untitled chat");
-      return <a key={s.id} className="attention-row" href={`#/c/${encodeURIComponent(s.id)}`}>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
-          <path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z" />
-          <path d="M7 9h10M7 13h6" />
-        </svg>
-        <span title={title}>{title}</span>
-        {review && <small>Est. {money(plan!.estimate_usd)}</small>}
-        <strong>{review ? "Review plan" : "Reply"} →</strong>
-      </a>;
-    })}
-  </section>
-  );
-}
-
-/** The Models page. `start`: a project where nothing has run yet, whose home is the ways to start. */
-export default function ModelsHome({ start: starting = false }: { start?: boolean }) {
-  const { sessions, needsYou, jobs, open } = useApp();
+export default function ModelsHome() {
+  const { sessions, needsYou, plans, jobs, open, asks } = useApp();
   const running = jobs.filter((j) => j.state === "running");
   const res = useModels();
   const all = res.data?.models ?? [];
@@ -138,7 +90,13 @@ export default function ModelsHome({ start: starting = false }: { start?: boolea
     return match ? [{m, version: match}] : [];
   });
   const recent = sessions.filter(s => !s.parent_id && !needsYou.has(s.id)).slice(0, 5);
-  const { decisions, chats: waiting } = useAttention();
+  const decisionChats = new Set(open.map(a => a.session_id));
+  const otherAsks = new Set([...asks.questions, ...asks.permissions, ...asks.proposals].map(a => a.session_id));
+  // what waits on the person: a decision a chat's page asks (answered in that chat, where its card is), then the chats
+  // waiting on a reply or a plan. Home lists them; it does not carry the decision cards themselves.
+  const decisions = open.filter(a => a.session_id && a.decision && !a.decision.chosen);
+  const waiting = sessions.filter(s => !s.parent_id && needsYou.has(s.id) &&
+    (!decisionChats.has(s.id) || otherAsks.has(s.id) || planPending(plans[s.id]))).slice(0, 4);
   // the three start cards are the whole page only when there is nothing else on it; once there are models, sealed
   // tasks, chats or jobs to get back to, one wide "Describe a model" card under the hill stands in for them
   const bare = empty && !ready.length && !recent.length && !waiting.length && !running.length && !open.length;
@@ -147,10 +105,10 @@ export default function ModelsHome({ start: starting = false }: { start?: boolea
   return (
     <div className={"rv-page rv-home" + (bare ? " is-empty" : "")}>
       <div className="rv-wrap">
-        {starting || empty ? <div className="home-hero">
+        <div className="home-hero">
           <h1>What should your model<br />get better at?</h1>
           <ClimbDither />
-        </div> : <header className="rv-head"><h1>Models</h1></header>}
+        </div>
         {bare && <section className="home-bento" aria-label="Start a model">
           {TEMPLATES.map(({ key, ...t }, i) => <StartCard key={key} {...t} tall={i === 0}
             onPick={() => { setAbout(""); fillComposer(t.text); }} />)}
@@ -158,7 +116,35 @@ export default function ModelsHome({ start: starting = false }: { start?: boolea
         {res.error && <div role="alert">Couldn’t load models. <button className="rv-btn" onClick={res.reload}>Retry</button></div>}
         {!res.data && !res.error && <p role="status">Loading models…</p>}
 
-        {starting && <Attention decisions={decisions} chats={waiting} />}
+        {(decisions.length > 0 || waiting.length > 0) && (
+          <section className="attention" aria-label="Needs attention">
+            <h2>Needs attention</h2>
+            {decisions.map(a => {
+              const chat = displayTitle(sessions.find(s => s.id === a.session_id)?.title, "Open chat");
+              return <a key={a.id} className="attention-row" href={`#/c/${encodeURIComponent(a.session_id || "")}`}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 3 3 7.5l9 4.5 9-4.5L12 3Z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" />
+                </svg>
+                <span title={chat}><b>{a.decision!.question || a.title}</b> <small>{chat}</small></span>
+                <strong>Decide →</strong>
+              </a>;
+            })}
+            {waiting.map(s => {
+              const plan = plans[s.id];
+              const review = planPending(plan);
+              const title = displayTitle(s.title, "Untitled chat");
+              return <a key={s.id} className="attention-row" href={`#/c/${encodeURIComponent(s.id)}`}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z" />
+                  <path d="M7 9h10M7 13h6" />
+                </svg>
+                <span title={title}>{title}</span>
+                {review && <small>Est. {money(plan!.estimate_usd)}</small>}
+                <strong>{review ? "Review plan" : "Reply"} →</strong>
+              </a>;
+            })}
+          </section>
+        )}
 
         {!!models.length && <section className="home-models" aria-label="Your models">
           <div className="home-models-head">
@@ -195,15 +181,15 @@ export default function ModelsHome({ start: starting = false }: { start?: boolea
           <StartCard {...describe} tall={false} onPick={() => { setAbout(""); fillComposer(describe.text); }} />
         </section>}
 
-        {starting && running.length > 0 && (
+        {running.length > 0 && (
           <a className="rv-running" href={running.length === 1 ? `#/jobs/${encodeURIComponent(running[0].id)}` : "#/jobs"}>
             <span className="dot busy" aria-hidden="true" />
-            <span className="rv-grow">{running.length === 1 ? running[0].title || "1 running" : `${running.length} running`}</span>
-            <span className="rv-muted rv-small">Watch it →</span>
+            <span className="rv-grow">{running.length === 1 ? running[0].title || "1 job running" : `${running.length} jobs running`}</span>
+            <span className="rv-muted rv-small">Watch it in Jobs →</span>
           </a>
         )}
 
-        {starting && !!recent.length && <section>
+        {!!recent.length && <section>
           <h2>Recent chats</h2>
           {recent.map(s => <a key={s.id} className="home-item" href={`#/c/${encodeURIComponent(s.id)}`}>
             <span>{displayTitle(s.title, "Untitled chat")}</span>

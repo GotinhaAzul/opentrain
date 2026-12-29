@@ -1,16 +1,13 @@
 import { Outcome } from "./Experiment";
 import { useApp } from "../App";
-import { money, pct } from "../ui";
+import { pct } from "../ui";
 import { useResource } from "../useResource";
 import { BarList } from "./charts";
-import { hasCharts, TrainCharts } from "./trainCharts";
-import { TabPages } from "./Artifacts";
-import { Attempts, Change, Comparison, CostStatus, costText, modelName as name, plural } from "../evidence";
+import { Attempts, Change, Comparison, modelName as name, plural } from "../evidence";
 import "./data.css";
 
-// A chat's Metrics tab: did it work, on the same evaluation. First the paired comparison of baseline and
-// candidate on matched held-out tasks (losses first, every denominator named, provisional while an eval runs),
-// then practice numbers (training tasks, curves) kept apart from it, then spend as billed or estimated.
+// The numbers of a chat's coding tasks: the paired comparison of baseline and candidate on matched tasks (losses first,
+// every denominator named, provisional while an eval runs), then practice kept apart from it.
 
 export type Metrics = {
   scores: { name: string; pass_rate: number | null; tasks: number | null; passed: number | null; ungraded: number; median_seconds: number | null; mean_tokens: number | null }[];
@@ -20,28 +17,18 @@ export type Metrics = {
 };
 
 export function ChatMetrics({ sid }: { sid: string }) {
-  const { jobs, plans } = useApp();
+  const { jobs } = useApp();
   const { data } = useResource<Metrics>(`/api/session/${sid}/metrics`, {
     events: (e) => e.type === "job.updated" && e.data?.state && e.data.state !== "running", poll: 30000,
   });
   const mine = jobs.filter((j) => j.session_id === sid);
-  const curves = mine.filter((j) => hasCharts(j));
-  const costs = mine.filter((j) => j.cost_usd != null && j.cost_usd > 0);
-  const plan = plans[sid];
-  const spent = costs.reduce((a, j) => a + (j.cost_usd || 0), 0);
-  const estimate = plan ? plan.steps.filter((s) => !s.skipped).reduce((a, s) => a + (s.estimate_usd || 0), 0) : 0;
   const cmp = data?.comparison;
   const inCmp = new Set([cmp?.baseline?.name, cmp?.candidate?.name].filter(Boolean));
   const otherScores = (data?.scores || []).filter((s) => !(cmp?.available && inCmp.has(s.name)) && s.pass_rate != null);
 
   return (
-    <div className="now tabpage">
-      <header className="now-head">
-        <h1>Metrics</h1>
-        {data && <p className="ev-answer">{answer(cmp)}</p>}
-      </header>
-      <TabPages sid={sid} tab="metrics" />
-      {!data && <p className="faint"><span className="spinner" /> loading…</p>}
+    <>
+      {cmp?.candidate && <p className="ev-answer">{answer(cmp)}</p>}
       {cmp?.candidate && <PairedComparison c={cmp} />}
       {mine.filter((j) => j.state === "running" && j.experiment).map((j) => <section className="now-card" key={j.id}>
         <h2>{j.title} · provisional</h2><Outcome job={j} />
@@ -59,7 +46,7 @@ export function ChatMetrics({ sid }: { sid: string }) {
         </section>
       )}
 
-      {data && (data.attempts.length > 0 || curves.length > 0) && <h2 className="cmp-h">Practice · training tasks</h2>}
+      {data && data.attempts.length > 0 && <h2 className="cmp-h">Practice · training tasks</h2>}
       {data && data.attempts.length > 0 && (
         <section className="now-card">
           <p className="small muted">Training scores alone cannot establish improvement.</p>
@@ -80,25 +67,7 @@ export function ChatMetrics({ sid }: { sid: string }) {
         </section>
       )}
 
-      {curves.map((j) => (
-        <section key={j.id} className="now-card">
-          <h2 className="label">{j.title}</h2>
-          <TrainCharts job={j} />
-        </section>
-      ))}
-
-      {costs.length > 0 && (
-        <section className="now-card">
-          <h2 className="label">Spend</h2>
-          <p className="small muted">{money(spent)} recorded{estimate ? ` of about ${money(estimate)} planned` : ""}. Costs are estimates until billed.</p>
-          <BarList bars={costs.map((j) => {
-            const cs = (j as { cost_status?: CostStatus }).cost_status;
-            return { key: j.id, label: j.title, value: j.cost_usd || 0, text: money(j.cost_usd),
-              note: cs ? costText(cs, money) : j.cost_source && j.cost_source !== "estimate" ? `${j.cost_source} bill` : "estimate" };
-          })} />
-        </section>
-      )}
-    </div>
+    </>
   );
 }
 

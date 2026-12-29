@@ -142,11 +142,23 @@ function epochMarks(j: Job, a: Axis): Spec["marks"] {
   return Array.from({ length: n - 1 }, (_, i) => i + 1).flatMap((k) => { const x = at(k); return x == null ? [] : [{ x, label: `epoch ${k + 1}` }]; });
 }
 
+/** The curve as training really went: a run that resumed, or began again, does some steps twice, and only the last time
+ *  counts. Drawn as logged, the line would run back across the chart. */
+function asItWent(pts: Pts, at: (p: Pt) => number): Pts {
+  const out: Pts = [];
+  for (const p of pts) {
+    while (out.length && at(out[out.length - 1]) > at(p)) out.pop();
+    out.push(p);
+  }
+  return out;
+}
+
 function chartsFor(j: Job, where: "live" | "metrics" = "metrics"): Spec[] {
   const have = seriesOf(j);
   const c = choiceOf(j as Job & JobCharts, have);
   const m = methodOf(j);
   const a = axisOf(j as Job & JobCharts, have), key = AT_KEY[a];
+  for (const n of Object.keys(have)) have[n] = asItWent(have[n], (p) => (key ? p[2]![key]! : p[0]));
   const onX = (pts: Pts): Pts => (key ? pts.map((p) => [p[2]![key]!, p[1], p[2]] as Pt) : pts);
   const x = xAxis(a, j, have);
   const at = (p: Pt) => (a === "progress" ? `${Math.round(p[0] * 100)}% through` : `${x.label} ${x.format(p[0])}`);

@@ -9,7 +9,7 @@ import { SEALED_NOTE } from "../useResource";
 // and the answers to them are sealed: the server sends them only to the person's own browser (`opentrain web`).
 
 export default function GridPage({ dataset }: { dataset: string }) {
-  const { board } = useApp();
+  const { board, sid } = useApp();
   const [reveal, setReveal] = useState(stored("ot.reveal") === "1");
   const [grid, setGrid] = useState<Grid | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,7 +55,7 @@ export default function GridPage({ dataset }: { dataset: string }) {
           <p>{grid.rows.length} held-out rows × {cols.length} models. Click a row to see each model's answer and why it passed or failed.
             {grid.revealed && <b> {SEALED_NOTE}</b>}</p>
         </div>
-        <div className="actions"><button className="btn" onClick={() => go("s", "baseline")}>← scoreboard</button></div>
+        {!sid && <div className="actions"><button className="btn" onClick={() => go("s", "baseline")}>← scoreboard</button></div>}
       </div>
       {!cols.length ? <Empty title="No scores yet">Evaluate a model on this dataset first.</Empty> : (
         <>

@@ -184,14 +184,6 @@ function useArtifact(id: string): { artifact: Artifact | null; error: string | n
 const newest = (a: Artifact, b: Artifact) =>
   (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0) || b.version - a.version || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0);
 
-/** The pages this chat's agent put in one of its tabs, newest first, each kept current in place. */
-export function TabPages({ sid, tab }: { sid: string; tab: string }) {
-  const { artifacts } = useApp();
-  const mine = (artifacts || []).filter((a) => a.session_id === sid && a.tab === tab).sort(newest);
-  if (!mine.length) return null;
-  return <>{mine.map((a) => <section key={a.id} className="now-card tab-page"><ArtifactView key={a.id} id={a.id} /></section>)}</>;
-}
-
 /** Live's pages: the agent's notes (its newest page in the Live tab that is not a decision), the recipe, and the
  *  rest, older pages and decision pages, listed under them. The recipe is filed again whenever a run differs from
  *  it, so it takes the main place only while the agent has written nothing else: saving it never hides the notes. */
@@ -214,24 +206,6 @@ export function LiveDocument({ shown, headRef, behind = 0 }: { shown: Artifact; 
       {behind > 0 && <p className="live-behind" role="note">Written before {behind === 1 ? "the latest result" : `the latest ${behind} results`}.</p>}
       <ArtifactFrame id={shown.id} version={shown.version} title={shown.title} />
     </article>
-  );
-}
-
-/** Older pages of this chat's Live tab, one line each: title and when it last changed. */
-export function EarlierPages({ pages }: { pages: Artifact[] }) {
-  if (!pages.length) return null;
-  return (
-    <section className="live-earlier" aria-label="Earlier pages">
-      <ul>
-        {pages.map((a) => (
-          <li key={a.id}><a href={`#/a/${encodeURIComponent(a.id)}`}>
-            <span className="live-earlier-t">{a.title}</span>
-            {a.decision && !a.decision.chosen && !PLAN_PAGES.has(a.kind) && <span className="live-earlier-ask">Needs your decision</span>}
-            <span className="live-earlier-at">{ago(a.created)}</span>
-          </a></li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

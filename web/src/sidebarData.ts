@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, events, type ServerEvent } from "./api";
 import { type SideChat, type Seen } from "./chatStanding";
-import { settle, usePlace } from "./place";
+import { settle, usePlace, inChat } from "./place";
 import { pageHidden, throttle, toastError } from "./ui";
 import { useResource } from "./useResource";
 
@@ -89,7 +89,7 @@ export function useSidebar() {
     return () => document.removeEventListener("visibilitychange", f);
   }, []);
   useEffect(() => setSeen((s) => ({ ...s })), [setSeen]);  // the first visit is written down
-  const open = route.page === "c" ? route.arg : undefined;
+  const open = inChat(route)?.sid;
   const replied = open ? here?.recent.find((c) => c.id === open)?.replied ?? 0 : 0;
   useEffect(() => {
     if (!open || !shown) return;

@@ -3,9 +3,12 @@ import { measured } from "./Experiment";
 import { useMemo, useState } from "react";
 import { api } from "../api";
 import { Empty, Markdown, Modal, tokens, useAsync } from "../ui";
+import { chatHref } from "../place";
 import { useResource } from "../useResource";
 import { BarList, Histogram } from "./charts";
-import { TabPages } from "./Artifacts";
+import type { Artifact } from "./Artifacts";
+import { plural } from "../training";
+import { NoteRows, Page } from "./RunRows";
 import { RecipeCard, useRecipes } from "./Recipes";
 import { TraceExamples } from "./TraceExamples";
 import { Manifest } from "../evidence";
@@ -43,9 +46,8 @@ type TaskDetail = {
 
 const model = (m: string) => m.replace(/^teacher:/, "").replace(/^base:/, "base · ").replace(/^.*\//, (x) => (m.startsWith("base:") ? "" : x));
 
-export function ChatData({ sid }: { sid: string }) {
-  const { jobs, artifacts } = useApp();
-  const explained = (artifacts || []).some((a) => a.session_id === sid && a.tab === "data"); // a page already shows some
+export function ChatData({ sid, pages, used }: { sid: string; pages: Artifact[]; used: { name: string; runs: number }[] }) {
+  const { jobs } = useApp();
   const sampling = jobs.filter((j) => j.session_id === sid && j.kind === "sample" && j.experiment);
   const { data, error } = useResource<ChatDataRows>(`/api/session/${sid}/data`, {
     events: (e) => e.type === "job.updated" && e.data?.state && e.data.state !== "running", poll: 30000,
@@ -53,8 +55,15 @@ export function ChatData({ sid }: { sid: string }) {
   const recipes = useRecipes(sid);
   const [task, setTask] = useState<string | null>(null);
   const [row, setRow] = useState<number | null>(null);
-  if (error && !data) return <div className="now"><Empty title="Could not load the data">{error.message}</Empty></div>;
-  if (!data) return <div className="now"><p className="faint"><span className="spinner" /> reading the data…</p></div>;
+  // what Live already knows shows at once; the set itself takes a moment to read
+  const known = <>
+      {pages.length > 0 && <section><h2>Reports</h2><NoteRows notes={pages} /></section>}
+      {used.length > 0 && <section><h2>Used in training</h2><div className="rv-card tr-list">{used.map((d) => (
+        <a key={d.name} className="tr-row is-note" href={chatHref(sid, "data", d.name)}>
+          <span className="tr-what"><strong>{d.name}</strong></span><span className="tr-cost">{plural(d.runs, "run")}</span></a>))}</div></section>}
+  </>;
+  if (error && !data) return <div className="pf-page"><Empty title="Could not load the data">{error.message}</Empty></div>;
+  if (!data) return <Page title="Data">{known}<p className="faint"><span className="spinner" /> Reading the training set…</p></Page>;
   const t = data.tasks, ts = data.training_set, tr = data.traces;
   const nothing = !t.training && !t.sealed && !ts && !tr.imported && !data.datasets.length;
   const m = data.manifest?.available && data.manifest.output ? data.manifest : null;
@@ -62,15 +71,11 @@ export function ChatData({ sid }: { sid: string }) {
     <p>{measured(j)?.passed ?? 0} verified passing attempts</p>
   </section>);
   return (
-    <div className="now tabpage chat-data">
-      <header className="now-head">
-        <h1>{m || ts ? "Training data" : "Data"}</h1>
-        {m && <p className="ev-answer">{dataAnswer(m)}</p>}
-        {!m && ts && <p className="ev-answer">{ts.examples} training examples</p>}
-        {!m && nothing && !explained && !sampling.length && <p className="rv-muted">No data yet.</p>}
-      </header>
+    <Page title="Data">
+      {m ? <p className="ev-answer">{dataAnswer(m)}</p> : ts && <p className="ev-answer">{ts.examples} training examples</p>}
+      {known}
+      {!m && !ts && nothing && !pages.length && !used.length && !sampling.length && <p className="rv-muted">No data yet.</p>}
       {recipes?.data && Object.keys(recipes.data).length > 0 && <RecipeCard title="Data recipe" part={recipes.data} empty="" />}
-      <TabPages sid={sid} tab="data" />
       {sampleCards}
       {m && <>
         <DataFlow m={m} />
@@ -85,7 +90,7 @@ export function ChatData({ sid }: { sid: string }) {
       {data.chat && !data.chat.started ? (
         !nothing && <a className="rv-btn" href="#/traces">Browse project data →</a>
       ) : !nothing && (
-        <>
+        <details className="df-sec df-details" id="project-data"><summary><h2>Everything in this project</h2><span className="disclosure-caret" aria-hidden="true">▸</span></summary>
           {tr.imported > 0 && <TraceExamples />}
 
           {t.items.length > 0 && <Tasks data={t} onOpen={setTask} />}
@@ -101,11 +106,11 @@ export function ChatData({ sid }: { sid: string }) {
               </tbody></table>
             </section>
           )}
-        </>
+        </details>
       )}
       {task && <TaskModal id={task} onClose={() => setTask(null)} />}
       {row !== null && <RowModal sid={sid} index={row} onClose={() => setRow(null)} />}
-    </div>
+    </Page>
   );
 }
 

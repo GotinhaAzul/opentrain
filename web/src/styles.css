@@ -785,7 +785,7 @@ tr.g-open td { background: var(--sunken); }
 .home .traces { max-width: none; margin: 0 0 14px; border-radius: 0; background: var(--raised); }
 
 /* one chat: conversation | live panel with a tab per page */
-.chat-split { display: grid; grid-template-columns: minmax(320px, 0.85fr) 6px minmax(320px, 1.15fr); height: 100%; min-height: 0; }
+.chat-split { display: grid; grid-template-columns: minmax(320px, .7fr) 6px minmax(320px, 1.3fr); height: 100%; min-height: 0; }
 .chat-split.sized { grid-template-columns: minmax(320px, var(--chat-w)) 6px minmax(320px, 1fr); }
 .chat-split > section { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 /* the divider between the chat and the live panel: a hairline that can be dragged */
@@ -1118,8 +1118,6 @@ svg.px { width: 12px; height: 12px; flex: none; }
 .tag.trace { color: var(--accent); border: 0; }
 .needs-t { font: 600 13px var(--sans); border: 0; padding: 0; color: var(--warn); }
 .needs-t:hover { background: none; text-decoration: underline; }
-.chat-spend { color: var(--text); font-variant-numeric: tabular-nums; font-size: 13px; }
-.chat-spend:hover { text-decoration: none; }
 
 /* ---------------------------------------------------------------- one face: headlines set large, medium, tracked in */
 .brand { font-weight: 600; font-size: 18px; letter-spacing: -0.03em; }
@@ -1699,13 +1697,6 @@ header.plan-card .plan-top:first-child { display: grid; gap: 10px; padding: 18px
 /* the detail, folded: usage, the job's log, the recipes */
 
 
-.live-earlier { display: grid; gap: var(--sp-2); }
-.live-earlier ul { list-style: none; margin: 0; padding: 0; display: grid; }
-.live-earlier li a { display: flex; align-items: baseline; gap: var(--sp-3); min-height: 40px; padding: var(--sp-2) 0; border-top: 1px solid var(--line); color: var(--text); font: var(--t-label); }
-.live-earlier li a:hover { text-decoration: none; color: var(--link); }
-.live-earlier-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.live-earlier-ask { flex: none; color: var(--warn); font: 500 12px/18px var(--sans); }
-.live-earlier-at { flex: none; color: var(--faint); font: var(--t-meta); font-variant-numeric: tabular-nums; }
 
 /* decisions on pages, and the quiet "new" mark on a tab that got a page while you read another */
 .art-stale { color: var(--warn); margin: var(--sp-2) 0 0; }
@@ -1758,12 +1749,8 @@ header.plan-card .plan-top:first-child { display: grid; gap: 10px; padding: 18px
 .board-step { display: grid; gap: var(--sp-1); }
 .board-step p { margin: 0; }
 /* a finished part of the work, folded to its line or open in place */
-.live-section > summary .live-preview { -webkit-line-clamp: 1; }
 .live-section-body { min-width: 0; padding: 0 var(--sp-4) var(--sp-4); }
 .panel-body .live-section-body .now, .panel-body .live-section-body .artifact { padding: 0; }
-.live-section-body .now-head h1, .live-section-body .now-head:not(:has(> :not(h1))) { display: none; }
-.live-section-body .now-card.tab-page { padding: 0; border: 0; background: none; box-shadow: none; }
-.live-section + .live-section { margin-top: calc(var(--sp-2) - var(--sp-6)); }
 .live-result-item { min-width: 0; }
 button.live-result { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .activity-steps details + details { border-top: 1px solid var(--line); }

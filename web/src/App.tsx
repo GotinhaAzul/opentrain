@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, Board, events, Job, ModelRow, Permission, Plan, Proposal, Question, ServerEvent, Session, Status } from "./api";
-import { currentDirectory, go, Route, usePlace } from "./place";
+import { currentDirectory, go, Route, usePlace, chatHref, inChat } from "./place";
 import { useResource } from "./useResource";
 import Search from "./pages/Search";
 import Sidebar from "./pages/Sidebar";
@@ -15,9 +15,6 @@ import { Boundary, Icon, money, onVisible, OpenTrainMark, pageHidden, same, thro
 import BoardPage, { DropZone } from "./pages/Board";
 import GridPage from "./pages/Grid";
 import { EvalDetail } from "./pages/Evals";
-import Evaluations from "./pages/Evaluations";
-import Home from "./pages/Home";
-import TrainingPage from "./pages/Training";
 import Jobs from "./pages/Jobs";
 import Artifacts, { Artifact } from "./pages/Artifacts";
 import Settings from "./pages/Settings";
@@ -171,7 +168,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   refused.current = onAuthError;
 
   // the open chat is the one in the link
-  const sid = route.page === "c" && route.arg ? route.arg : null;
+  const chat = inChat(route), sid = chat?.sid ?? null;
   const query = new URLSearchParams();
   if (dataset) query.set("dataset", dataset);
   if (sid) query.set("session_id", sid);
@@ -340,7 +337,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   // Usage counts. Everything goes to this machine's own server, which keeps only names it knows (a page, a stage,
   // a button's own label) and turns a chat's id into a stand-in before anything leaves.
   useEffect(() => {
-    const arg = route.page === "s" || route.page === "c" ? route.arg : route.arg ? "1" : undefined;
+    const arg = sid ? sid : route.page === "s" ? route.arg : route.arg ? "1" : undefined;
     api.post("/api/telemetry", { page: route.page, arg }).catch(() => {});
     const onClick = (e: MouseEvent) => {
       const el = (e.target as Element | null)?.closest?.("button, a, [role=button], [role=tab], input, select, summary, label");
@@ -351,7 +348,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
-  }, [route.page, route.arg]);
+  }, [route.page, route.arg, sid]);
   // the tab says which chat it is on
   const chatTitle = sid ? sessions.find((s) => s.id === sid)?.title : null;
   useEffect(() => { document.title = chatTitle || "OpenTrain"; }, [chatTitle]);
@@ -363,7 +360,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
 
   // What fills the main area. Nothing picked: home.
   let main: React.ReactNode;
-  if (sid) main = <ChatView key={sid} sid={sid} />;
+  if (sid) main = <ChatView key={sid} sid={sid} page={chat!.page} arg={chat!.arg} />;
   else if (route.page === "s") main = <BoardPage stage={route.arg || undefined} />;
   else if (route.page === "a") main = <Artifacts id={route.arg} />;
   else if (route.page === "grid") main = <GridPage dataset={route.arg || board?.dataset || ""} />;
@@ -383,8 +380,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
     );
   }
   else if (route.page === "evals" && route.arg) main = <EvalDetail id={route.arg} />;
-  else if (route.page === "evals") main = <Evaluations />;
-  else if (route.page === "training") main = <TrainingPage id={route.arg} />;
+  else if (route.page === "evals") main = <BoardPage stage="baseline" />;
   else if (route.page === "models") main = <BoardPage stage="ship" />;
   else if (route.page === "jobs") main = <Jobs id={route.arg} />;
   else if (route.page === "settings") main = <Settings />;
@@ -395,8 +391,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   }
   else if (route.page === "tasks") main = <TasksPage key={route.arg || ""} model={route.arg} />;
   else if (route.page === "recipes") main = <RecipesPage />;
-  else if (route.page === "m") main = <ModelsHome />;
-  else main = <Home />;
+  else main = <ModelsHome />;
 
   return (
     <Ctx.Provider value={state}>
@@ -408,20 +403,15 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
           <ProjectName root={board?.project.directory || status?.project?.directory} folder={status?.project?.folder} fallback={status?.project?.name || name} />
           {board?.dataset && <span className="ds" title="the dataset in focus">{board.dataset}</span>}
           <span className="grow" />
-          {running.length > 0 && <a className="busy-t" href="#/training"><span className="dot busy" /> {running.length} running</a>}
+          {running.length > 0 && <a className="busy-t" href={sid ? chatHref(sid) : "#/jobs"}><span className="dot busy" /> {running.length} running</a>}
           {needs.length > 0 && <a className="needs-t" href={needsHref} title={[
             ...Object.values(plans).filter((p) => p && !p.approved && needsYou.has(p.session_id)).map((p) => `a plan to approve (${sessions.find((x) => x.id === p!.session_id)?.title || "a chat"})`),
             ...open.map((a) => a.decision?.question || a.title),
           ].join(" · ")}>{needs.length > 1 ? `${needs.length} pending chats` : "1 pending chat"}</a>}
-          {chatSpend && (
-            <a className="chat-spend" href={`#/c/${encodeURIComponent(sid!)}`} title={chatSpend.title}>
-              {money(chatSpend.usd)} <span className="faint">spent in this chat{chatSpend.running ? `, ${chatSpend.running} running` : ""}</span>
-            </a>
-          )}
           <span className={`conn ${connected ? "" : "off"}`} title={connected ? "connected" : "reconnecting…"}><i /></span>
         </header>
       </>, top)}
-      <main className={`main ${sid ? "is-chat" : ""}`}><Boundary resetKey={`${route.page}/${route.arg || ""}`}>{main}</Boundary></main>
+      <main className={`main ${sid ? "is-chat" : ""}`}><Boundary resetKey={sid ?? `${route.page}/${route.arg || ""}`}>{main}</Boundary></main>
       <DropZone />
       {terms && route.page !== "terms" && <TermsPrompt status={terms} onAnswer={reloadTerms} />}
     </Ctx.Provider>

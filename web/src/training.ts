@@ -1,4 +1,5 @@
 import type { Job } from "./api";
+import { chatHref } from "./place";
 import { pct } from "./ui";
 import { useResource } from "./useResource";
 
@@ -78,7 +79,5 @@ export function bestRun(runs: TrainingRun[]): TrainingRun | null {
 
 /** The run's model: the one its score is of, else the last it made. */
 export const modelOf = (r: TrainingRun) => (r.score?.model || r.models[r.models.length - 1]?.name)?.replace(/\/+$/, "").split("/").pop() || null;
-export const costOf = (t: Training | undefined) =>
-  t ? t.runs.reduce((n, r) => n + r.cost_usd, 0) + t.other.reduce((n, o) => n + (o.cost_usd || 0), 0) : 0;
-export const runHref = (id: string) => `#/training/${encodeURIComponent(id)}`;
+export const runHref = (r: { chat: string; id: string }) => chatHref(r.chat, "training", r.id);
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
