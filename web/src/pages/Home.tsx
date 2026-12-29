@@ -37,7 +37,7 @@ export default function Home() {
       <section className="answers" aria-label="This project at a glance">
         <Answer q="Running" a={running || "Nothing"} tone={running ? "busy" : ""} note={live.length ? plural(live.length, "training run") : running ? "no training run" : undefined} href={running ? "#/training" : undefined} />
         <Answer q="Got better" a={scored.length ? `${better.length} of ${scored.length}` : "Not known"} tone={better.length ? "good" : ""}
-          note={scored.length ? "scored training runs" : `${plural(data.runs.length, "training run")}, none with a score`} href="#/training" />
+          note={scored.length ? "scored training runs" : `${plural(data.runs.length, "training run")}, none with a checked score`} href="#/training" />
         <Answer q="Needs you" a={needs || "Nothing"} tone={needs ? "warn" : ""} />
         <Answer q="Cost so far" a={money(costOf(data))} note={`${money(data.runs.reduce((n, r) => n + r.cost_usd, 0))} on training runs`} />
       </section>
