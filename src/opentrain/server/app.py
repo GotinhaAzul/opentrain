@@ -681,6 +681,22 @@ async def session_messages(request: web.Request):
     return ok(p.messages(request.match_info["sid"]))
 
 
+def last_said(messages: list[dict[str, Any]]) -> str:
+    """The last thing the agent said in a chat, in its own words: what a glance at the chat shows."""
+    for m in reversed(messages):
+        said = [x["text"] for x in m.get("parts") or [] if x.get("type") == "text" and (x.get("text") or "").strip()]
+        if m.get("role") == "assistant" and said:
+            return said[-1][:4000]
+    return ""
+
+
+@routes.get("/api/session/{sid}/last")
+async def session_last(request: web.Request):
+    p, sid = project_of(request), request.match_info["sid"]
+    p.session(sid)
+    return ok({"text": await asyncio.to_thread(lambda: last_said(p.messages(sid)))})
+
+
 @routes.get("/api/session/{sid}/part/{pid}/output")
 async def part_output(request: web.Request):
     """The whole output of a tool call too long to show inline (``kernel/tool.py`` saved it), for the chat's
