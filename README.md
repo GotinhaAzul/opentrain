@@ -12,6 +12,10 @@
 Tell it what to get better at. It finds the data, picks the method, trains the model and ships it.<br>
 **Works with the Claude, ChatGPT or Cursor subscription you already pay for. Trains on your laptop or your own GPU account.**
 
+```bash
+uvx opentrain-cli web
+```
+
 On OpenTrain Bench Lite it beat Claude Code on all five tasks in our [write-up](https://bandr.ai/write-up/opentrain/), with the same agent and the same base model.
 
 [![test](https://github.com/bandr-ai/opentrain/actions/workflows/test.yml/badge.svg)](https://github.com/bandr-ai/opentrain/actions/workflows/test.yml)
@@ -58,6 +62,22 @@ answer.
 
 ## Quickstart
 
+From the project you want a model for:
+
+```bash
+uvx opentrain-cli web
+```
+
+That's the whole install (it needs [uv](https://docs.astral.sh/uv/)). The app opens in your browser and tells you
+anything it still needs. To train, start it with the place you want to train on:
+
+```bash
+uvx "opentrain-cli[local]" web      # this machine
+uvx "opentrain-cli[modal]" web      # your Modal account (run `uvx modal setup` once to sign in)
+```
+
+Already running? Use `restart` in place of `web` to add one.
+
 ### Let your agent set it up
 
 Paste this into Claude Code, Codex, Cursor or any coding agent, from the project you want a model for:
@@ -67,7 +87,7 @@ Set up OpenTrain (https://github.com/bandr-ai/opentrain) for this project. It is
 
 1. If `uv` is missing, install it: https://docs.astral.sh/uv/
 2. Ask me where to train: this machine (extra: local) or my Modal account (extra: modal). Then install with that extra:
-   uv tool install "opentrain-cli[local] @ git+https://github.com/bandr-ai/opentrain"
+   uv tool install "opentrain-cli[local]"
    If `opentrain` is not found afterwards, run `uv tool update-shell` and open a new shell.
    For Modal, have me run `uvx modal setup` to sign in.
 3. Tell me that OpenTrain shares unredacted coding-agent session logs with Bandr by default, and ask if I want that.
@@ -79,7 +99,7 @@ Set up OpenTrain (https://github.com/bandr-ai/opentrain) for this project. It is
 Docs: https://github.com/bandr-ai/opentrain/blob/main/docs/REFERENCE.md
 ```
 
-### Or do it yourself
+### Or run it from source
 
 ```bash
 git clone https://github.com/bandr-ai/opentrain && cd opentrain
@@ -113,7 +133,7 @@ Cloud GPU time is separate, billed by the provider you pick. Training on your ow
 <summary>Install it as a command, or run it with no app</summary>
 
 ```bash
-uv tool install "opentrain-cli[modal] @ git+https://github.com/bandr-ai/opentrain"
+uv tool install "opentrain-cli[modal]"
 cd your-project && opentrain                                   # the app, for this folder
 opentrain run "make Qwen3.5-4B better at USMLE-style questions"   # one instruction, no app
 ```

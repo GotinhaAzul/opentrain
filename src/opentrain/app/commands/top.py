@@ -441,10 +441,17 @@ def first_run_checks(directory: Path) -> tuple[list[Check], list[Check]]:
               "curl -LsSf https://astral.sh/uv/install.sh | sh")]
     if _trainer(directory) == "modal":
         optional.append(Check("the modal package in this OpenTrain install (the Trainfile trains on Modal)",
-                              modal_installed(), "`uv pip install modal` in OpenTrain's environment, or reinstall "
-                              "with the modal extra: `uv tool install --force \"opentrain-cli[modal]\"`; then "
-                              "restart the server"))
+                              modal_installed(), _add_modal()))
     return required, optional
+
+
+def _add_modal() -> str:
+    from opentrain import install
+
+    if install.method() in ("uvx", "uv"):
+        return f"`{install.add_extra('modal')}`"
+    return ("`uv pip install modal` in OpenTrain's environment, or reinstall with the modal extra: "
+            "`uv tool install --force \"opentrain-cli[modal]\"`; then restart the server")
 
 
 def print_checks(directory: Path) -> None:

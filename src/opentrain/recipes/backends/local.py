@@ -35,6 +35,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from opentrain.install import add_extra
 from opentrain.kernel.plugs import JobStatus, TrainSpec
 from opentrain.recipes.backends import JobStore, check, missing_modules, spec_from_dict, worker_main
 
@@ -100,7 +101,7 @@ class LocalBackend:
     def available(self) -> tuple[bool, str]:
         missing = missing_modules(*DEPS)
         if missing:
-            return False, f"missing {', '.join(missing)}: pip install 'opentrain-cli[local]'"
+            return False, f"missing {', '.join(missing)}: {add_extra('local')}"
         dev = device()
         if dev == "cpu":
             return True, "ready on CPU only: torch finds no GPU on this machine"
