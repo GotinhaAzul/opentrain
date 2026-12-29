@@ -27,6 +27,8 @@ export type Artifact = {
   source: string; links: string[]; decision: Decision | null; blocks?: unknown[]; session_id?: string;
   /** The chat tab the page lives in (live, data, metrics, runs); none: a tab of its own. */
   tab?: string | null;
+  /** The one thing the page is on, when the agent named it: it shows on that thing's page too. */
+  about?: { kind: "run" | "model" | "dataset"; id: string } | null;
 };
 
 const KIND: Record<string, string> = {
@@ -258,7 +260,8 @@ export default function Artifacts({ id }: { id?: string }) {
 }
 
 function ArtifactList() {
-  const { artifacts: list } = useApp();
+  const { artifacts } = useApp();
+  const list = artifacts && artifacts.filter((a) => a.kind !== "canonical_plan"); // a plan is drawn in its own chat
   const [busy, setBusy] = useState(false);
 
   const makeCard = async () => {
@@ -271,7 +274,7 @@ function ArtifactList() {
   return (
     <div className="artifacts">
       <div className="row art-list-head">
-        <h2>Artifacts</h2>
+        <h2>Notes</h2>
         <span className="grow" />
         <button className="btn" disabled={busy} onClick={makeCard}>{busy ? "Reading your data…" : "Make the data card"}</button>
       </div>

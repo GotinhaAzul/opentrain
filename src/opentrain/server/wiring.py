@@ -61,8 +61,9 @@ def extra_routes() -> list[web.RouteTableDef]:
     from opentrain.server.routes import routes
     from opentrain.server.sealed_routes import routes as sealed_routes
     from opentrain.server.sidebar import routes as sidebar_routes
+    from opentrain.server.training_routes import routes as training_routes
 
-    return [routes, data_routes, web_routes, sealed_routes, sidebar_routes]
+    return [routes, data_routes, web_routes, sealed_routes, sidebar_routes, training_routes]
 
 
 def configure_app(app: web.Application) -> None:

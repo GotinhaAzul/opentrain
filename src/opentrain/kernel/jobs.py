@@ -35,6 +35,7 @@ from opentrain.kernel.failures import (
     warnings,
 )
 from opentrain.kernel.failures import note as failure_note
+from opentrain.kernel.training_runs import stamp, unrecorded
 
 log = logging.getLogger("opentrain.jobs")
 
@@ -589,12 +590,6 @@ class Jobs:
                                             "state": "running", "progress": None, "detail": "", "run_id": run_id,
                                             **({"fingerprint": fingerprint} if fingerprint else {}), **_under(),
                                             "time": {"created": _now(), "started": _now()}})
-        if not job_id and kind in ("sample", "eval", "train"):
-            from opentrain.app import artifacts
-
-            artifacts.save(self.project.state, id=f"experiment-{job['id']}".lower(), kind="experiment", title=title,
-                           source=f"job:{job['id']}", session_id=session_id,
-                           blocks=[{"type": "text", "text": "Live execution evidence and measured outcomes."}])
         ctx = JobContext(self, job["id"])
         self.contexts[job["id"]] = ctx
         self.moved[job["id"]] = time.time()
@@ -697,6 +692,7 @@ class Jobs:
                 except Exception:  # noqa: BLE001 - a result that cannot be stored never leaves its job running
                     log.exception("the result of job %s could not be stored", job["id"])
                     self.store.update("job", job["id"], end)
+                stamp(self.project, job["id"])
                 summary = None
                 if summarize and state == "succeeded":
                     try:
@@ -734,11 +730,6 @@ class Jobs:
                                         "estimate_usd": estimate, "cost_usd": 0.0, "progress": None, "detail": "",
                                         **({"smoke": True} if smoke else {}), **_under(),
                                         "time": {"created": _now(), "started": _now()}})
-        from opentrain.app import artifacts
-
-        artifacts.save(self.project.state, id=f"experiment-{job['id']}".lower(), kind="experiment", title=title,
-                       source=f"job:{job['id']}", session_id=session_id,
-                       blocks=[{"type": "text", "text": "Training progress and output; improvement requires evaluation."}])
         self._schedule_poll(job["id"])
         return job
 
@@ -872,6 +863,7 @@ class Jobs:
                 measured.record({**j, **patch})
             except (OSError, ValueError, TypeError) as exc:
                 log.warning("could not keep %s's measurement: %s", job_id, exc)
+        stamp(self.project, job_id)
         v = st.get("version")
         if j.get("smoke"):  # a smoke run is a check, not a version to score
             self._tell_end(job_id, smoke_note(patch["smoke_result"]))
@@ -1042,7 +1034,7 @@ class Jobs:
         # that it ended is the news; every other part is a help, and one that cannot be written is left out
         lines = [f"Job {job_id} ({j.get('kind')}: {j.get('title')}) {j['state']}."]
         for part in (self._error_lines, self._measured_lines, lambda _: [summary] if summary else [],
-                     self.left_lines, self._weights_lines, self._spent_lines, self._cost_lines, self._graph_lines):
+                     self.left_lines, self._weights_lines, self._run_lines, self._spent_lines, self._cost_lines, self._graph_lines):
             try:
                 lines += part(j)
             except Exception:  # noqa: BLE001
@@ -1105,6 +1097,9 @@ class Jobs:
     def _weights_lines(self, j: dict[str, Any]) -> list[str]:
         where = weights_line(self.project.state, j.get("result"), j.get("version")) if j["state"] == "succeeded" else None
         return [where] if where else []
+
+    def _run_lines(self, j: dict[str, Any]) -> list[str]:
+        return [x] if (x := unrecorded(j)) else []
 
     def _spent_lines(self, j: dict[str, Any]) -> list[str]:
         if not j.get("cost_usd"):

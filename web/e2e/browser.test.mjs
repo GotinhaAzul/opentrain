@@ -255,6 +255,40 @@ test("Live stays away from a chat with nothing to show, and has no tabs once it 
   await p.close();
 });
 
+const RUN = { id: "run_1", chat: "", title: "Qwen on helpdesk", parent: null, state: "scored", method: "sft", base_model: "Qwen/Q", script: false,
+  where: "modal", gpu: "A100", started: 1, ended: 3601, cost_usd: 3, cost_estimated: false, settings: { epochs: 2 }, data: [{ name: "rows", kind: "dataset" }],
+  models: [{ name: "v2", kind: "version", decision: "proposed" }], own_scores: [],
+  score: { eval: "e1", on: "test", metric: "accuracy", value: 0.8, base: 0.5, final: true, at: 3600, graded: 100, higher_is_better: true, verdict: "better" },
+  jobs: [{ id: "j1", title: "train it", kind: "train", state: "succeeded", trains: true, smoke: false, why: "started this run", cost_usd: 3, shared: false }] };
+
+test("a training run says on every page whether it got better, and Live answers it first", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "A better helpdesk" });
+  const better = { ...RUN, chat: s.id, scores: [RUN.score] };
+  const own = { ...better, id: "run_2", title: "A script", score: null, scores: [], models: [],
+    own_scores: [{ metric: "accuracy", value: 0.9, base: null, job: "j2" }] };
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 950 } });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(String(e)));
+  await p.route("**/api/training*", (r) => r.fulfill({ json: { runs: [own, better], other: [], at: 0 } }));
+  await p.route("**/api/job", (r) => r.fulfill({ json: [{ id: "j1", session_id: s.id, title: "train it", kind: "train", state: "succeeded", cost_usd: 3, time: { started: 1, ended: 3601 } }] }));
+  await p.goto(page(A));
+  await p.getByText("1 of 1").waitFor();  // Home counts only what was scored
+  await p.locator(".side").getByRole("link", { name: "Training" }).click();
+  const rows = p.locator(".tr-list .tr-row");
+  await rows.first().waitFor();
+  assert.match(await rows.nth(0).innerText(), /by its own script[\s\S]*Not checked/);
+  assert.match(await rows.nth(1).innerText(), /80\.0%[\s\S]*base 50\.0%[\s\S]*Better/);
+  await rows.nth(1).click();
+  await p.getByRole("heading", { name: "Qwen on helpdesk" }).waitFor();
+  assert.match(await p.locator(".answers").innerText(), /Better[\s\S]*v2[\s\S]*\$3\.00/);
+  await p.goto(page(A, `#/c/${s.id}`));
+  const live = p.locator(".live-panel .answers");
+  await live.waitFor();
+  assert.match(await live.innerText(), /Is it better\?\s*Yes[\s\S]*Best model\s*v2/);
+  assert.deepEqual(errors, []);
+  await p.close();
+});
+
 test("Settings: the project's rules as a form (no model picker), saved to the Trainfile, connections by purpose", async () => {
   const p = await browser.newPage({ storageState });
   const errors = [];
@@ -337,7 +371,7 @@ test("a running job shows the latest update and expandable log before its recipe
   await p.goto(page(A, `#/c/${s.id}`));
   const panel = p.locator(".live-panel");
   await panel.getByText("Loading Qwen/Qwen3.5-9B on NVIDIA L40S").waitFor({ timeout: 5000 });
-  assert.deepEqual(await panel.locator(".live-disclosure .live-caption").allTextContents(), ["Activity and logs", "Scores", "Recipe in use", "Runs"]);
+  assert.deepEqual(await panel.locator(".live-disclosure .live-caption").allTextContents(), ["Activity and logs", "Scores", "Recipe in use", "Runs and logs"]);
   assert.equal(await panel.locator(".live-section[open]").count(), 0, "while a job runs, the job is the thing to look at");
   if (process.env.OT_PLAN_PREVIEW) await panel.screenshot({ path: process.env.OT_PLAN_PREVIEW + "live.png" });
   await panel.getByText("View logs").click();
@@ -382,7 +416,7 @@ test("Live is right at every step of a project whose agent never makes a page", 
   assert.equal(await work.count(), 0, "nothing runs any more");
   // training worked after the teacher failed, so only the score is still broken; reviews are not results
   assert.deepEqual(await broken.locator(".live-result b").allTextContents(), ["Score the student"]);
-  assert.match(await live.locator("#live-runs > summary").innerText(), /6 jobs · 2 failed/);
+  assert.match(await live.locator("#live-runs > summary").innerText(), /6 pieces of work · 2 failed/);
 
   await p.reload();
   await shows(broken.getByText(/failed partway/));

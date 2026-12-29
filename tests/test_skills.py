@@ -158,7 +158,7 @@ def test_a_verb_call_that_mixes_up_actions_says_how_to_fix_itself():
     jobs = reg.tools["jobs"]
     assert ot.resolve("jobs", {}, jobs.actions) == ("jobs", {})  # the default action
     assert ot.resolve("jobs", {"action": "logs", "job_id": "j1"}, jobs.actions)[0] == "job_logs"
-    with pytest.raises(ToolError, match="not one of its actions: list, status, logs"):
+    with pytest.raises(ToolError, match="not one of its actions: list, runs, status, logs"):
         ot.resolve("jobs", {"action": "tail"}, jobs.actions)
     with pytest.raises(ToolError, match="jobs list does not take job_id"):
         ot.resolve("jobs", {"action": "list", "job_id": "j1"}, jobs.actions)

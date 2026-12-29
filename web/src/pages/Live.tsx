@@ -11,6 +11,8 @@ import Artifacts, { Artifact, EarlierPages, LiveDocument, livePages } from "./Ar
 import { ChatData, ChatDataRows } from "./ChatData";
 import { answer, ChatMetrics, Metrics } from "./ChatMetrics";
 import { ChatRuns } from "./ChatRuns";
+import { GoalAnswers, RunList } from "./RunRows";
+import { plural, useTraining } from "../training";
 import { JobDetail } from "./Jobs";
 import { ended, isWork, openFailures, Spot, spotOf, written } from "./liveOrder";
 import { doneOf, planPending, PlanView, Station, stationOf, stepsOf, usePlan } from "./Plan";
@@ -106,6 +108,9 @@ function useHeldDoc(latest: Artifact | null, root: RefObject<HTMLElement | null>
   return { shown, pending, apply: () => setShown(want.current) };
 }
 
+/** How many training runs Live lists before "All". */
+const RUNS_SHOWN = 4;
+
 type Release = { state: string; at?: number; evidence?: string };
 const releaseOf = (j: Job) => (j as Job & { release?: Release }).release;
 
@@ -156,7 +161,7 @@ function useSpot(spot: Spot | null, root: RefObject<HTMLElement | null>) {
  *  drawn as a board, what is broken, what runs, then each finished part. `pages`: pages the agent put nowhere in particular.
  *  `onContent` hears whether there is anything to show; the panel stays away until there is. */
 export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: Artifact[]; onContent?: (any: boolean) => void }) {
-  const { jobs, busy, open, asks: all, artifacts, sessions } = useApp();
+  const { jobs, busy, open, asks: all, artifacts, sessions, spent } = useApp();
   const { steps, finish } = useSteps(sid);
   const asks: ChatAsks = {
     q: all.questions.filter((q) => q.session_id === sid),
@@ -193,6 +198,8 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
   const head = useRef<HTMLHeadingElement>(null);
   const at = useSpot(spot, root);
   const [fullPlan, setFullPlan] = useState(false);
+  const [allRuns, setAllRuns] = useState(false);
+  const training = useTraining(sid, mine.length > 0).data;
   const news = at.news ?? (doc.pending && at.isOpen("notes") ? "New findings" : undefined);
   const showNew = () => {
     doc.apply();
@@ -252,6 +259,8 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
     <div className="now live-view live-panel" ref={root}>
       {news && <div className="live-new-wrap"><button className="live-new" onClick={showNew}>{news} ↑</button></div>}
       {(asked > 0 || spot === "decision") && <Waiting page={asked ? undefined : decisions[0]} />}
+      {training && <GoalAnswers data={training} spent={spent} waiting={asked > 0 || pendingPlan || decisions.length > 0}
+        now={running.length ? `${running.length} running` : working || designing || researching ? "Agent working" : undefined} />}
       {plan && plan.steps.length > 0 && <PlanBoard sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
       {pendingPlan && <PlanView sid={sid} />}
       {status}
@@ -267,6 +276,12 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
         <h3 className="live-k">Latest result</h3>
         <ResultRow job={latest} />
       </section>}
+      {!!training?.runs.length && <section aria-label="Training runs">
+        <div className="live-runs-head"><h3 className="live-k">Training runs</h3>
+          {training.runs.length > RUNS_SHOWN && <button className="link-ish" aria-expanded={allRuns} onClick={() => setAllRuns(!allRuns)}>
+            {allRuns ? "Show fewer" : `All ${training.runs.length}`}</button>}</div>
+        <RunList runs={allRuns ? training.runs : training.runs.slice(0, RUNS_SHOWN)} />
+      </section>}
       {hasScores && section("scores", "Scores", comparing ? answer(metrics?.comparison)
         : lastScore ? `${lastScore.title}: ${outcomeOf(lastScore, measured(lastScore))}` : "Attempts and training curves", <ChatMetrics sid={sid} />)}
       {hasData && section("data", "Your data", dataPages[0]?.title ?? (data?.training_set ? `${data.training_set.examples} training examples`
@@ -276,7 +291,7 @@ export function ChatLive({ sid, pages = [], onContent }: { sid: string; pages?: 
         <LiveDocument shown={doc.shown} headRef={head} behind={endedAfter(mine, written(doc.shown))} />)}
       {recipe && section("recipe", running.length ? "Recipe in use" : "Recipe", recipe.title, <LiveDocument shown={recipe} />)}
       {pages.map((a) => section(a.id, a.title, a.summary, <Artifacts id={a.id} />))}
-      {(mine.length > 0 || runPages.length > 0) && section("runs", "Runs", [mine.length > 0 ? `${mine.length} ${mine.length === 1 ? "job" : "jobs"}` : runPages[0].title, failed > 0 && `${failed} failed`,
+      {(mine.length > 0 || runPages.length > 0) && section("runs", "Runs and logs", [mine.length > 0 ? `${plural(mine.length, "piece")} of work` : runPages[0].title, failed > 0 && `${failed} failed`,
         cost > 0 && money(cost)].filter(Boolean).join(" · "), <ChatRuns sid={sid} />)}
       {earlier.length > 0 && section("earlier", "Earlier pages", `${earlier.length}`, <EarlierPages pages={earlier} />)}
       {!any && <p className="live-empty">No activity yet.</p>}

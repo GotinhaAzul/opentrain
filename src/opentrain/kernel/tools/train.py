@@ -2386,6 +2386,17 @@ def _woken(ctx: ToolContext) -> bool:
         return False
 
 
+def training_runs(ctx: ToolContext) -> Any:
+    """This chat's training runs, a line each: what the person's Training page shows (``kernel.training_runs``)."""
+    from opentrain.kernel import training_runs as tr
+
+    found = tr.runs(ctx.project, ctx.session_id)
+    if not found["runs"]:
+        return "No training runs in this chat yet."
+    return "\n".join([*(tr.said(r) for r in found["runs"]),
+                      *([f"{len(found['other'])} other jobs belong to no training run."] if found["other"] else [])])
+
+
 def job_status(ctx: ToolContext, job_id: str) -> Any:
     """One job as it stands; for a running job, the fact that its result wakes the chat when it ends. What an ended Modal
     job saved is read again first when that is not known yet (``command.look_again``)."""
@@ -3181,6 +3192,9 @@ def tools() -> list[Tool]:
              "max_tokens": {"type": "integer", "minimum": 2, "description": "longest training example, in tokens, as in train_estimate; give the same value to both"}}),
           job_start, permission=lambda a: []),
         T("jobs", "List jobs (mining, sampling, scoring, training).", S({"active_only": {"type": "boolean"}}), jobs_list),
+        T("training_runs", "This chat's training runs, newest first. A run is one attempt at a model: its smoke run, "
+          "tries, resumes, merge and scoring together. Each line has its model, its score against the base on the same "
+          "test, cost and jobs, as the person sees them.", S(), training_runs),
         T("job_status", "One job's state, progress, cost and result. A sampling or scoring job also gives "
           "`attempts`: how many finished and how each ended (passed, failed, timed_out, ...), minutes against the "
           "attempt limit, tokens in and out, how long the running ones have gone, and `server`, its model server's "
@@ -3222,7 +3236,10 @@ def tools() -> list[Tool]:
           "you are told, $OT_ATTEMPT counts the starts and an entry that already ended is not run again. Every "
           "job gets an output folder, $OT_OUT (on Modal a volume folder that keeps what earlier starts saved; its "
           "small files come back here at the end). Write predictions there as "
-          "predictions.jsonl, one {\"id\", \"answer\"} object a line per input item, for OpenTrain to score. "
+          "predictions.jsonl, one {\"id\", \"answer\"} object a line per input item, for OpenTrain to score. A script that "
+          "trains, merges or scores also writes outputs.json there: {\"model\": path or address of what it made, "
+          "\"dataset\": path, \"scores\": [{\"metric\", \"value\", \"base\", \"higher_is_better\", \"rows\"}]}, each optional: "
+          "that is how its model, data and scores get into its training run, where the person looks. "
           "Several jobs run at once; each one's end reaches you. Name its inputs and parent so the result traces "
           "back to its data and code. `view` is the graph the person watches: you design it, and nothing is drawn that "
           "you did not ask for. Decide what they should be able to see, have the script print those fields on "

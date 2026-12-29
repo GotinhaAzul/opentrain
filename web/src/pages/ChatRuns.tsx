@@ -50,7 +50,7 @@ export function ChatRuns({ sid }: { sid: string }) {
       {data && runs.length === 0 && <p className="rv-muted">No runs yet.</p>}
       {runs.length > 0 && (
         <div className="stats">
-          <div className="stat"><b>{runs.length}</b><span>jobs</span></div>
+          <div className="stat"><b>{runs.length}</b><span>pieces of work</span></div>
           <div className="stat"><b>{running.length}</b><span>running</span></div>
           <div className="stat"><b>{gpuSeconds ? dur(gpuSeconds) : "—"}</b><span>GPU time</span></div>
           <div className="stat"><b>{spent || !unknownCost ? money(spent) : "Unknown"}</b><span>recorded{pending ? ` · ${pending} pending` : ""}{unknownCost ? ` · ${unknownCost} unknown` : ""}</span></div>

@@ -38,7 +38,7 @@ def eval_comparison(ctx, after: str, before: str = "base", links: list[str] | No
 
 def artifact_make(ctx, kind: str, title: str, blocks: list[dict[str, Any]], summary: str = "",
                   decision: dict[str, Any] | None = None, links: list[str] | None = None,
-                  id: str | None = None, tab: str | None = None) -> Any:
+                  id: str | None = None, tab: str | None = None, about: str | None = None) -> Any:
     if kind in art.BUILTIN:
         raise ToolError(f"a {kind} page is built from the project's own data, not by hand: call {kind} instead")
     if kind.lower().startswith("research"):  # whatever tab it names; a page on anything else is made
@@ -49,7 +49,7 @@ def artifact_make(ctx, kind: str, title: str, blocks: list[dict[str, Any]], summ
                             + " The recipe files its own page in Live; every other kind of page stays open.")
     links = [x.split("#/a/")[-1] for x in links or []]  # the page's open link works as well as its id
     a = _guard(art.save, _state(ctx), kind=kind, title=title, blocks=blocks, summary=summary,
-               decision=decision, links=links, id=id, session_id=ctx.session_id, tab=tab)
+               decision=decision, links=links, id=id, session_id=ctx.session_id, tab=tab, about=(on := _about(ctx, about)))
     from opentrain.kernel import autonomy
 
     if decision and autonomy.is_on(ctx.project, ctx.session_id):  # the go-ahead is chosen for the person
@@ -59,7 +59,27 @@ def artifact_make(ctx, kind: str, title: str, blocks: list[dict[str, Any]], summ
         return {**_out(a), "decided": a["decision"],
                 "note": f"Autonomous mode: '{a['decision']['chosen']}' was chosen automatically. Go ahead with it "
                         "now; do not wait for the person."}
+    if about and not on:
+        return {**_out(a), "note": f"Nothing here is called {about!r} (a training run's id from `jobs runs`, a version or "
+                                   "a dataset), so the page stays with this chat."}
     return _out(a)
+
+
+def _about(ctx, name: str | None) -> dict[str, str] | None:
+    """The training run, version or dataset a page says it is about, when there is one by that exact name."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    from opentrain.data.datasets import Datasets
+    from opentrain.evals.registry import Registry
+    from opentrain.kernel import training_runs
+
+    if name.startswith("run_"):
+        found = training_runs.runs(ctx.project, ctx.session_id)["runs"]
+        return {"kind": "run", "id": name} if any(r["id"] == name for r in found) else None
+    if any(v.version == name for v in Registry(_state(ctx)).versions()):
+        return {"kind": "model", "id": name}
+    return {"kind": "dataset", "id": name} if name in Datasets(_state(ctx)).names() else None
 
 
 def _mine(ctx, a: dict[str, Any]) -> bool:
@@ -141,6 +161,8 @@ def tools() -> list[Tool]:
                           "upload, job.start, ...], cost_usd}}. With approves, choosing the first option approves "
                           "the whole plan: everything it needs up to about cost_usd runs without asking again, so "
                           "do not propose those steps. A recipe_plan always has approves with the plan's total."},
+             "about": {"type": "string", "description": "the one thing the page is on: a training run's id (`jobs runs`), "
+                       "a version or a dataset. It then also shows on that thing's own page"},
              "links": strs, "id": {"type": "string", "description": "an existing artifact's id: save a new version"}},
             ["kind", "title", "blocks"]), artifact_make, changes_state=True),
         T("artifacts", "The project's artifacts, newest first, with the decision each one asks and what the person "

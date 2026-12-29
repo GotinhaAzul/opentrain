@@ -12,13 +12,12 @@ import { displayTitle } from "./names";
 // highlight. The order is yours (drag a project, or its menu), and so is what is folded or hidden.
 
 const PAGES = [
-  { page: "", label: "Models", icon: "M9 2 17 6 9 10 1 6Z M1 10l8 4 8-4 M1 14l8 4 8-4" },
+  { page: "", label: "Home", icon: "M2.5 8 9 2.5 15.5 8v8h-4.5v-5H7v5H2.5z" },
+  { page: "training", label: "Training", icon: "M1 10h3.5l2.5-7 4 13 2.5-6H17" },
+  { page: "evals", label: "Evaluations", icon: "M2 5l1.5 1.5L6 3 M9 5h7 M2 13l1.5 1.5L6 11 M9 13h7" },
+  { page: "m", label: "Models", icon: "M9 2 17 6 9 10 1 6Z M1 10l8 4 8-4 M1 14l8 4 8-4" },
   { page: "traces", label: "Datasets", icon: "M3 5a6 2.5 0 1 0 12 0 6 2.5 0 1 0-12 0v9c0 3.4 12 3.4 12 0V5 M3 9.5c0 3.4 12 3.4 12 0" },
-  { page: "experiments", label: "Experiments", icon: "M6 2h6 M7 2v5l-5 8q-.6 1.5 1 1.5h12q1.6 0 1-1.5l-5-8V2 M5 11h8" },
-  { page: "tasks", label: "Tasks", icon: "M2 5l1.5 1.5L6 3 M9 5h7 M2 13l1.5 1.5L6 11 M9 13h7" },
   { page: "recipes", label: "Recipes", icon: "M4 2h10v14H4z M2 5h4 M2 9h4 M2 13h4 M9 6h2" },
-  { page: "jobs", label: "Jobs", icon: "M1 10h3.5l2.5-7 4 13 2.5-6H17" },
-  { page: "a", label: "Artifacts", icon: "M4 1.5h7l3.5 3.5v11.5H4z M11 1.5V5h3.5 M6.5 9h5 M6.5 12.5h5" },
 ];
 export { PAGES };
 
@@ -36,10 +35,13 @@ const Caret = ({ open }: { open: boolean }) => (
     <path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
 );
 
-/** The page the sidebar marks as open: a model's own page is under Models, a chat is under its project. */
+/** Pages reached from another one are marked under it: a log under Training, a test's rows under Evaluations. */
+const UNDER: Record<string, string> = { jobs: "training", experiments: "training", tasks: "evals", grid: "evals", models: "m", a: "" };
+
+/** The page the sidebar marks as open; a chat is under its project. */
 function pageOf(route: Route): string | null {
-  if (route.page === "m" || !route.page) return "";
-  return route.page === "c" ? null : route.page;
+  if (route.page === "c") return null;
+  return UNDER[route.page] ?? route.page;
 }
 
 /** Put the cursor in the chat box as soon as the page has one. */

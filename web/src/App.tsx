@@ -15,6 +15,9 @@ import { Boundary, Icon, money, onVisible, OpenTrainMark, pageHidden, same, thro
 import BoardPage, { DropZone } from "./pages/Board";
 import GridPage from "./pages/Grid";
 import { EvalDetail } from "./pages/Evals";
+import Evaluations from "./pages/Evaluations";
+import Home from "./pages/Home";
+import TrainingPage from "./pages/Training";
 import Jobs from "./pages/Jobs";
 import Artifacts, { Artifact } from "./pages/Artifacts";
 import Settings from "./pages/Settings";
@@ -60,6 +63,8 @@ type AppState = {
   /** Chats that wait on the person: a question, a permission request, a proposed step, a plan to approve or a
    *  page decision. */
   needsYou: Set<string>;
+  /** What the open chat has spent, the one number every part of the screen shows. */
+  spent: number;
   sid: string | null;
   setSid: (s: string | null) => void;
   setDataset: (d: string) => void;
@@ -311,6 +316,8 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   }, []);
 
   const open = useMemo(() => openDecisions(artifacts), [artifacts]);
+  const chatSpend = useMemo(() => (sid ? spendOf(sid, jobs, sessions, board?.spend?.total_usd) : null), [sid, jobs, sessions, board]);
+  const spent = chatSpend?.usd ?? board?.spend?.total_usd ?? 0;
   // Everything that waits on the person, in one place: a chat asking something, a page with a decision.
   const needsYou = useMemo(() => new Set([
     ...Object.entries(busy).filter(([, s]) => s === "waiting").map(([id]) => id),
@@ -322,8 +329,8 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
     ...open.map((a) => a.session_id || ""),
   ]), [busy, asks, open, plans, sessions]);
   const state = useMemo(
-    () => ({ status, board, sessions, busy, models, defaultModel, jobs, artifacts, open, asks, reloadAsks, plans, savedPlan, needsYou, sid, setSid, setDataset, reloadStatus, reloadBoard, reloadSessions, reloadModels, reloadArtifacts, savedArtifact }),
-    [status, board, sessions, busy, models, defaultModel, jobs, artifacts, open, asks, reloadAsks, plans, savedPlan, needsYou, sid, setSid, setDataset, reloadStatus, reloadBoard, reloadSessions, reloadModels, reloadArtifacts, savedArtifact],
+    () => ({ status, board, sessions, busy, models, defaultModel, jobs, artifacts, open, asks, reloadAsks, plans, savedPlan, needsYou, spent, sid, setSid, setDataset, reloadStatus, reloadBoard, reloadSessions, reloadModels, reloadArtifacts, savedArtifact }),
+    [status, board, sessions, busy, models, defaultModel, jobs, artifacts, open, asks, reloadAsks, plans, savedPlan, needsYou, spent, sid, setSid, setDataset, reloadStatus, reloadBoard, reloadSessions, reloadModels, reloadArtifacts, savedArtifact],
   );
 
   // the terms, asked once per machine (agree, or carry on without agreeing)
@@ -350,7 +357,6 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   useEffect(() => { document.title = chatTitle || "OpenTrain"; }, [chatTitle]);
 
   const running = jobs.filter((j) => j.state === "running");
-  const chatSpend = sid ? spendOf(sid, jobs, sessions, board?.spend?.total_usd) : null;
   const mac = /Mac|iP(hone|ad)/.test(navigator.platform || navigator.userAgent);
   const needs = [...needsYou];
   const needsHref = needs[0] ? `#/c/${encodeURIComponent(needs[0])}` : open[0] ? `#/a/${encodeURIComponent(open[0].id)}` : "#/";
@@ -377,7 +383,8 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
     );
   }
   else if (route.page === "evals" && route.arg) main = <EvalDetail id={route.arg} />;
-  else if (route.page === "evals") main = <BoardPage stage="baseline" />;
+  else if (route.page === "evals") main = <Evaluations />;
+  else if (route.page === "training") main = <TrainingPage id={route.arg} />;
   else if (route.page === "models") main = <BoardPage stage="ship" />;
   else if (route.page === "jobs") main = <Jobs id={route.arg} />;
   else if (route.page === "settings") main = <Settings />;
@@ -388,7 +395,8 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   }
   else if (route.page === "tasks") main = <TasksPage key={route.arg || ""} model={route.arg} />;
   else if (route.page === "recipes") main = <RecipesPage />;
-  else main = <ModelsHome />;
+  else if (route.page === "m") main = <ModelsHome />;
+  else main = <Home />;
 
   return (
     <Ctx.Provider value={state}>
@@ -400,7 +408,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
           <ProjectName root={board?.project.directory || status?.project?.directory} folder={status?.project?.folder} fallback={status?.project?.name || name} />
           {board?.dataset && <span className="ds" title="the dataset in focus">{board.dataset}</span>}
           <span className="grow" />
-          {running.length > 0 && <a className="busy-t" href="#/jobs"><span className="dot busy" /> {running.length} running</a>}
+          {running.length > 0 && <a className="busy-t" href="#/training"><span className="dot busy" /> {running.length} running</a>}
           {needs.length > 0 && <a className="needs-t" href={needsHref} title={[
             ...Object.values(plans).filter((p) => p && !p.approved && needsYou.has(p.session_id)).map((p) => `a plan to approve (${sessions.find((x) => x.id === p!.session_id)?.title || "a chat"})`),
             ...open.map((a) => a.decision?.question || a.title),
@@ -496,7 +504,8 @@ function spendOf(sid: string, jobs: Job[], sessions: Session[], ledger?: number)
   const mine = new Set([sid, ...sessions.filter((s) => s.parent_id === sid).map((s) => s.id)]);
   const js = jobs.filter((j) => j.session_id && mine.has(j.session_id) && (j.cost_usd || j.state === "running"));
   if (!js.length) return null;
-  const usd = ledger ?? js.reduce((a, j) => a + (j.cost_usd || 0), 0);  // the ledger: GPU and API, settled
+  // the ledger holds GPU and API; work quoted at $0 is billed on its job only, so the larger of the two is what was spent
+  const usd = Math.max(ledger ?? 0, js.reduce((a, j) => a + (j.cost_usd || 0), 0));
   const running = js.filter((j) => j.state === "running").length;
   const estimated = js.filter((j) => (j.cost_usd || 0) > 0 && (!j.cost_source || j.cost_source === "estimate"));
   return {

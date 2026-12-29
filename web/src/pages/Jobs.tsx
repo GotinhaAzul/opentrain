@@ -17,9 +17,9 @@ export default function Jobs({ id }: { id?: string }) {
   const done = jobs.filter((j) => j.state !== "running");
   return (
     <div className="page"><div className="page-inner">
-      <div className="page-head"><div><h1>Jobs</h1><p>Imports, labelling, evals and training. They keep running when you close the tab.</p></div></div>
+      <div className="page-head"><div><h1>All work</h1><p>Every import, eval, training step and script, one by one. They keep running when you close the tab.</p></div></div>
       {running.length > 0 && <div style={{ display: "grid", gap: 10, marginBottom: 24 }}>{running.map((j) => <JobCard key={j.id} job={j} />)}</div>}
-      {jobs.length === 0 ? <div className="card"><Empty title="No jobs yet">Evals, labelling and training show up here while they run.</Empty></div> : done.length > 0 && (
+      {jobs.length === 0 ? <div className="card"><Empty title="Nothing has run yet">Evals, labelling and training show up here while they run.</Empty></div> : done.length > 0 && (
         <div className="card">
           <div className="card-head"><h3>Finished</h3></div>
           <table className="table">
@@ -68,7 +68,7 @@ export function JobDetail({ id, job }: { id: string; job?: Job }) {
   return (
     <div className="page"><div className="page-inner">
       <div className="page-head">
-        <div className="grow"><div className="small muted"><a href="#/jobs">Jobs</a> /</div><h1>{j.title}</h1><p className="mono small">{j.id}</p></div>
+        <div className="grow"><div className="small muted"><a href="#/training">Training</a> /</div><h1>{j.title}</h1><p className="mono small">{j.id}</p></div>
         <div className="actions">
           {j.session_id && <button className="btn" onClick={() => go("chat", j.session_id!)}>open conversation</button>}
           {j.state === "running" && <button className="btn danger" onClick={() => api.post(`/api/job/${j.id}/cancel`).catch(toastError)}>Cancel</button>}

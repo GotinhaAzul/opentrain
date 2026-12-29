@@ -74,11 +74,11 @@ VERBS: dict[str, tuple[str, dict[str, str]]] = {
             "pre-flight and the order rules it checks are there",
             {"ladder": "dataset_ladder", "dataset": "dataset_train", "build": "data_build", "train": "job_start",
              "sample": "sample_run", "rl": "rl_update", "prompt": "prompt_version", "command": "job_command"}),
-    "jobs": ("Jobs: what runs, one job's state and charts (a sampling or scoring job: its attempts so far and its "
+    "jobs": ("Jobs: `runs`, this chat's training runs (what each made, its score against the base, its jobs); what runs, one job's state and charts (a sampling or scoring job: its attempts so far and its "
              "model server's load), its log (cleaned, the crash and its known fix first); "
              "`charts`: look at and redraw the graphs the person sees for a run; `watch`: what wakes you "
              "while a job's attempts run",
-             {"list": "jobs", "status": "job_status", "logs": "job_logs", "wait": "job_wait", "stop": "job_stop",
+             {"list": "jobs", "runs": "training_runs", "status": "job_status", "logs": "job_logs", "wait": "job_wait", "stop": "job_stop",
               "charts": "job_charts", "watch": "job_watch"}),
     "eval": ("Measure: freeze a test, score on sealed rows or tasks, past results, the before/after page, one "
              "prompt, the person's own eval, and why the latest run went the way it did",
@@ -121,7 +121,7 @@ READS: frozenset[str] = frozenset({
     "research_price",
     "dataset_search", "dataset_peek", "datasets", "dataset_show", "data_sample", "data_measure", "traces", "trace_show", "moments", "themes",
     "tasks_list", "task_show", "attempt_show", "recipe_show", "dataset_recipe", "train_estimate", "model_search",
-    "backends", "students", "recipe_library", "chat_read", "frameworks_list", "jobs", "job_status", "job_logs",
+    "backends", "students", "recipe_library", "chat_read", "frameworks_list", "jobs", "training_runs", "job_status", "job_logs",
     "job_wait", "evals", "tests_show", "versions", "record_query", "gpus", "skill", "read", "glob", "grep", "webfetch",
 } | {f"{v}_help" for v in VERBS})
 """Operations that only read. For an agent outside OpenTrain a tool is listed read-only only if every action it
