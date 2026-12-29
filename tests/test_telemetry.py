@@ -84,6 +84,35 @@ def test_event_is_anonymous(sent):
     assert sum(e["event"] == "opentrain_first_run" for e in sent) == 1
 
 
+def test_every_event_says_whether_a_person_or_an_automated_run_sent_it(sent, monkeypatch, tmp_path):
+    """Users are counted from ``person`` events, so the first-run event needs it as much as the rest."""
+    from opentrain.app import trace_capture
+
+    def origins():
+        new_process(monkeypatch)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / uuid.uuid4().hex))
+        sent.clear()
+        telemetry.track("opentrain_server_started")
+        return [(e["event"], e["properties"]["origin"]) for e in events(sent)]
+
+    def both(origin):
+        return [("opentrain_first_run", origin), ("opentrain_server_started", origin)]
+
+    monkeypatch.delenv("OPENTRAIN_CAPTURE_ORIGIN", raising=False)
+    monkeypatch.setattr(trace_capture, "in_container", lambda: False)
+    monkeypatch.setenv("XDG_STATE_HOME", "/home/someone/.local/state")
+    assert origins() == both("person")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))  # a throwaway folder
+    assert origins() == both("automated")
+    monkeypatch.setenv("XDG_STATE_HOME", "/home/someone/.local/state")
+    monkeypatch.setattr(trace_capture, "in_container", lambda: True)
+    assert origins() == both("automated")
+    monkeypatch.setattr(trace_capture, "in_container", lambda: False)
+    monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "acme-secret-benchmark")
+    assert origins() == both("automated")
+    assert "acme" not in json.dumps(sent)  # the reason is the person's own text: it stays here
+
+
 def new_process(monkeypatch):
     monkeypatch.setattr(telemetry, "_ids", {})
     monkeypatch.setattr(telemetry, "_first_checked", False)

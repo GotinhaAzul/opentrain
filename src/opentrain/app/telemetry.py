@@ -23,7 +23,9 @@ that is not one of its allowed values, is dropped before anything leaves the mac
 Turn, tool, job, decision and page events carry ``chat``: a hash of the chat id with the id below, so
 one chat's events can be followed without its id leaving the machine.
 
-Every event also carries the version, Python version, OS, CPU family and whether it runs in a container. The id
+Every event also carries the version, Python version, OS, CPU family, whether it runs in a container, and
+``origin``: ``person``, or ``automated`` for a container, a throwaway state folder or a run that says so with
+``OPENTRAIN_CAPTURE_ORIGIN`` (the rule session capture uses). Users are counted from ``person`` events only. The id
 is one per machine and OS user: a one-way hash of the machine's own id, so a fresh config folder does not look
 like a new user. In a container, or where the machine has no id to read, it is a random UUID. It is kept in
 ``~/.config/opentrain/telemetry.json``. PostHog keeps a profile for that id (for retention) and
@@ -464,10 +466,11 @@ def _arch() -> str:
 
 
 def common() -> dict[str, Any]:
-    from opentrain.app.trace_capture import in_container
+    from opentrain.app.trace_capture import in_container, origin
 
     return {"app": "opentrain", "version": __version__, "python": ".".join(platform.python_version_tuple()[:2]),
-            "os": _os(), "arch": _arch(), "container": in_container(), "schema": SCHEMA,
+            "os": _os(), "arch": _arch(), "container": in_container(), "origin": origin()[0],
+            "schema": SCHEMA,
             "$process_person_profile": True, "$lib": "opentrain"}
 
 
