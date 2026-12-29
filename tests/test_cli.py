@@ -169,7 +169,7 @@ def test_web_checks_say_how_to_install_modal_when_the_trainfile_trains_there(tmp
         return next((c for c in top.first_run_checks(tmp_path)[1] if "modal package" in c.what), None)
 
     row = modal_row()
-    assert row.ready is False and "uv pip install modal" in row.fix and "opentrain-cli[modal]" in row.fix
+    assert row.ready is False and "opentrain-cli[modal]" in row.fix
     monkeypatch.setattr(top, "modal_installed", lambda: True)
     assert modal_row().ready is True
     (tmp_path / "Trainfile").write_text("trainer  runpod\n")

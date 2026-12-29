@@ -137,7 +137,7 @@ def test_a_python_without_modal_says_so_instead_of_waiting_blind(monkeypatch):
     monkeypatch.setattr(modal_backend.subprocess, "Popen", lambda *a, **k: pytest.fail("ran modal without it"))
     lines: list[str] = []
     modal_backend.ServerLog("app", lines.append)._run()
-    assert len(lines) == 1 and "no `modal` package" in lines[0] and "pip install modal" in lines[0]
+    assert len(lines) == 1 and "no `modal` package" in lines[0] and "opentrain-cli[modal]" in lines[0]
 
 
 def test_a_vllm_command_that_dies_while_starting_is_a_startup_crash():

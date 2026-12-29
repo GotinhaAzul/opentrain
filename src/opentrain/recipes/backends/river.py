@@ -39,6 +39,7 @@ import os
 import sys
 from pathlib import Path
 
+from opentrain.install import add_extra
 from opentrain.kernel.plugs import JobStatus, TrainSpec
 from opentrain.recipes.backends import JobStore, check, missing_modules
 from opentrain.recipes.backends.tinker import CHARS_PER_TOKEN, loop_tokens, read_examples
@@ -114,7 +115,7 @@ class RiverBackend:
             if sys.version_info < (3, 12):
                 return False, "the River client needs Python 3.12 or newer (this is " \
                               f"{sys.version_info.major}.{sys.version_info.minor})"
-            return False, "the River client is not installed: pip install 'opentrain-cli[river]'"
+            return False, f"the River client is not installed: {add_extra('river')}"
         if not os.environ.get(KEY_ENV):
             return False, f"set {KEY_ENV} (create a key at {CONSOLE}, API Keys)"
         return True, f"ready (river-client, key from {KEY_ENV})"

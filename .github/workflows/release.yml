@@ -32,7 +32,7 @@ jobs:
             exit 1
           fi
 
-      - run: uv sync --extra dev --extra langs
+      - run: uv sync --extra dev --extra langs --extra modal  # as test.yml: some tests need the Modal SDK
       - run: git config --global user.email ci@example.com && git config --global user.name ci
       - run: uv run ruff check .
       - run: uv run pytest -q -n auto

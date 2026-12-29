@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from opentrain import jsonl
+from opentrain.install import add_extra
 from opentrain.kernel.plugs import JobStatus, TrainSpec
 from opentrain.recipes.backends import JobStore, check, missing_modules
 
@@ -332,12 +333,12 @@ class TinkerBackend:
 
     def available(self) -> tuple[bool, str]:
         if missing_modules("tinker"):
-            return False, "the tinker SDK is not installed: pip install 'opentrain-cli[tinker]'"
+            return False, f"the tinker SDK is not installed: {add_extra('tinker')}"
         if not os.environ.get(KEY_ENV):
             return False, f"set {KEY_ENV} (create a key at https://tinker.thinkingmachines.ai/)"
         if missing_modules("tinker_cookbook"):
             return True, ("ready; tinker-cookbook not installed, so chat templates come from the HF "
-                          "tokenizer (pip install 'opentrain-cli[tinker]' for the cookbook renderers)")
+                          f"tokenizer ({add_extra('tinker')} for the cookbook renderers)")
         return True, "ready (tinker SDK, tinker-cookbook renderers, key from TINKER_API_KEY)"
 
     def estimate(self, spec: TrainSpec) -> float:

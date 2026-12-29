@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from opentrain import jsonl
+from opentrain.install import add_extra
 from opentrain.kernel.plugs import Endpoint, JobStatus, TrainSpec
 from opentrain.recipes.backends import (
     JobStore,
@@ -504,7 +505,7 @@ class ModalBackend:
 
     def available(self) -> tuple[bool, str]:
         if missing_modules("modal"):
-            return False, "missing modal: pip install 'opentrain-cli[modal]'"
+            return False, f"missing modal: {add_extra('modal')}"
         ok, how = configured()
         return (True, f"ready ({how})") if ok else (False, how)
 
@@ -1826,7 +1827,7 @@ class ServerLog:
         if not _modal_installed():
             self.say(f"cannot show the server's log: the Python OpenTrain runs on ({sys.executable}) has no `modal` "
                      "package, so Modal's own state and bills cannot be read either. Install it there "
-                     "(pip install modal) and restart the server.")
+                     f"({add_extra('modal')}) and restart the server.")
             return
         from opentrain.serve.modal_account import cli_env
 
@@ -2075,7 +2076,7 @@ def batch_generate(spec: dict[str, Any], conversations: list[list[dict[str, str]
     an ``app`` event naming the app, so the caller can stop it (``stop_app``) if it stops answering. Leaving
     the generator stops the app."""
     if missing_modules("modal"):
-        raise ModalError("missing modal: pip install 'opentrain-cli[modal]'")
+        raise ModalError(f"missing modal: {add_extra('modal')}")
     ok, why = configured()
     if not ok:
         raise ModalError(f"Modal is not set up: {why}")
@@ -2101,7 +2102,7 @@ def average_adapters(jobs: list[str], name: str) -> dict[str, Any]:
     """Average finished jobs' adapters into ``adapters/<name>`` on the volume, on a CPU container (cents at most):
     ``{rank, lost, layers}`` (``adapter_average.average``)."""
     if missing_modules("modal"):
-        raise ModalError("missing modal: pip install 'opentrain-cli[modal]'")
+        raise ModalError(f"missing modal: {add_extra('modal')}")
     ok, why = configured()
     if not ok:
         raise ModalError(f"Modal is not set up: {why}")

@@ -3,7 +3,8 @@
 What is sent, and nothing else (``EVENTS`` is the allowlist; a field not listed there, or a value
 that is not one of its allowed values, is dropped before anything leaves the machine):
 
-- ``opentrain_first_run``: whether an NVIDIA GPU is present, how OpenTrain was installed.
+- ``opentrain_first_run``: whether an NVIDIA GPU is present, how OpenTrain was installed and whether the package
+  came from PyPI, git or this machine.
 - ``opentrain_command``: the verb, the names of the flags given (never their values), exit, duration.
 - ``opentrain_server_started``.
 - ``opentrain_turn_finished``: provider kind, agent, how the turn ended, and in ranges its steps, tool calls,
@@ -57,7 +58,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from opentrain import __version__
+from opentrain import __version__, install
 
 HOST = "https://us.i.posthog.com"
 KEY = "phc_CvhAGavirL5hbBfgmGzacMUV7v8w4gHpi749P7KJ4XnG"
@@ -84,7 +85,8 @@ JOB_KINDS = frozenset({"train", "check", "command", "eval", "score", "generate",
 BACKENDS = frozenset({"tinker", "river", "modal", "runpod", "local", "fireworks", "fake", "other", "none"})
 JOB_STATES = frozenset({"succeeded", "failed", "cancelled", "other"})
 OUTCOMES = frozenset({"ok", "error", "interrupted"})
-INSTALLS = frozenset({"uv", "pip", "source"})
+INSTALLS = frozenset({"uvx", "uv", "pip", "source"})
+PACKAGES = frozenset({"pypi", "git", "local"})
 WHERE = frozenset({"cli", "server", "job", "turn"})
 STAGES = ("goal", "data", "grade", "baseline", "train", "prove", "ship")
 PAGES = frozenset({"home", "chat", "artifacts", "grid", "evals", "eval", "models", "jobs", "settings", "board",
@@ -116,7 +118,7 @@ ORIGIN_REASONS = frozenset({"default", "container", "temporary-state", "declared
 TAGS = frozenset({"button", "a", "input", "select", "summary", "label", "div", "span", "other"})
 
 EVENTS: dict[str, dict[str, Any]] = {
-    "opentrain_first_run": {"gpu": bool, "install": INSTALLS},
+    "opentrain_first_run": {"gpu": bool, "install": INSTALLS, "package": PACKAGES},
     "opentrain_command": {"verb": VERBS, "flags": FLAG, "exit_code": int, "duration": DURATIONS, "outcome": OUTCOMES},
     "opentrain_server_started": {},
     # what the agent did: one event per turn, one per tool call
@@ -450,15 +452,6 @@ def install_id() -> tuple[str, bool]:
     return _ids[path]
 
 
-def install_method() -> str:
-    here = Path(__file__).resolve().as_posix()
-    if "/uv/" in here or "/.uv/" in here:
-        return "uv"
-    if "site-packages" in here or "dist-packages" in here:
-        return "pip"
-    return "source"
-
-
 def _os() -> str:
     return {"darwin": "darwin", "win32": "windows", "cygwin": "windows"}.get(
         sys.platform, "linux" if sys.platform.startswith("linux") else "other")
@@ -515,7 +508,8 @@ def _first_run() -> None:
         _enqueue("$create_alias", {"alias": previous})  # PostHog moves the old id's history under this one
     if new:
         _enqueue("opentrain_first_run", clean("opentrain_first_run", {
-            "gpu": shutil.which("nvidia-smi") is not None, "install": install_method()}) or {})
+            "gpu": shutil.which("nvidia-smi") is not None, "install": install.method(),
+            "package": install.origin()}) or {})
 
 
 def _enqueue(event: str, body: dict[str, Any]) -> None:

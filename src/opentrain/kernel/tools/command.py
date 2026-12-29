@@ -1029,6 +1029,7 @@ def _managed(ctx: ToolContext, key: str, entry: str, cwd: Path, gpu: str | None,
     import shlex
     import sys
 
+    from opentrain.install import add_extra
     from opentrain.kernel import managed_job as mj
     from opentrain.recipes.backends import missing_modules
     from opentrain.recipes.backends.modal_backend import CPU_RATE, RATES, configured, rate
@@ -1036,7 +1037,7 @@ def _managed(ctx: ToolContext, key: str, entry: str, cwd: Path, gpu: str | None,
     if gpu and gpu.split(":")[0] not in RATES:
         raise ToolError(f"no Modal GPU {gpu!r}; one of {', '.join(RATES)} (`H100:2` for two)")
     if missing_modules("modal"):
-        raise ToolError("this runs on Modal, and the modal package is missing: pip install 'opentrain-cli[modal]'")
+        raise ToolError(f"this runs on Modal, and the modal package is missing: {add_extra('modal')}")
     ok, how = configured()
     if not ok:
         raise ToolError(f"this runs on Modal, which is not set up here: {how}")

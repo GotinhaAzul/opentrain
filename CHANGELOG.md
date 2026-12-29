@@ -6,6 +6,15 @@ says so here.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
+The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to install first.
+
+### Install
+- When a trainer's package is missing, OpenTrain gives the command that adds it to the copy that is running. It always
+  said `pip install`, which does nothing for a copy started with `uvx` or installed with `uv tool install`.
+- The first-run usage event also says whether the package came from PyPI, git or this machine.
+
 ### OpenTrain's research comes first, and the chat shows it is still running
 - Until `recipe design` files a recipe, a plan that trains and every job that trains (paid, or free on this machine
   with a method) are held, with how far the research is and what to do. Scoring the base, sampling it and serving
@@ -462,7 +471,7 @@ stops work over money.
 
 ## [0.3.0] - 2026-12-15
 
-The first release on PyPI. Licensed under Apache-2.0.
+Licensed under Apache-2.0. Not published to PyPI.
 
 ### The gate's bar: exact tests, plain words, and a bar the person sets
 - The dataset gate weighs fixed rows against regressed ones by a paired test instead of refusing on any single
@@ -1131,7 +1140,7 @@ The first release on PyPI. Licensed under Apache-2.0.
 
 ## [0.2.0] - 2026-11-27
 
-The first release on PyPI, for beta users.
+The first release for beta users.
 
 ### A small model that does your coding
 - `opentrain traces` finds every coding agent's logs on the machine (Claude Code, Codex, Cursor,
@@ -1158,6 +1167,5 @@ The first release on PyPI, for beta users.
 - `opentrain report`: counts only, to send with feedback.
 - Logins other tools keep (Modal, Hugging Face, Kaggle, RunPod, Fireworks) are used as they are.
 
-[Unreleased]: https://github.com/bandr-ai/opentrain/compare/v0.3.0...HEAD
-[0.3.0]: https://github.com/bandr-ai/opentrain/releases/tag/v0.3.0
-[0.2.0]: https://github.com/bandr-ai/opentrain/releases/tag/v0.2.0
+[Unreleased]: https://github.com/bandr-ai/opentrain/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/bandr-ai/opentrain/releases/tag/v0.4.0

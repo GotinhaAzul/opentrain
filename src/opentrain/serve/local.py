@@ -183,8 +183,10 @@ def _fetched(state: Path, v, name: str, weights: str) -> Path:
         except ValueError as exc:
             raise LocalError(str(exc)) from None
         except ImportError as exc:
+            from opentrain.install import add_extra
+
             raise LocalError(f"downloading {v.version}'s weights needs {exc.name or 'its SDK'}: "
-                             "pip install 'opentrain-cli[modal]'") from None
+                             f"{add_extra('modal')}") from None
         got = Path(res["folder"])
         if not any(got.glob(f"{weights}*.safetensors")) and not any(got.glob(f"{weights}*.bin")):
             raise LocalError(f"{v.version}'s folder at {v.checkpoint} has a config but no weights "
