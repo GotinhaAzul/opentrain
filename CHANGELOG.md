@@ -462,7 +462,7 @@ stops work over money.
 
 ## [0.3.0] - 2026-12-15
 
-The first release on PyPI. Licensed under Apache-2.0.
+Licensed under Apache-2.0. Not published to PyPI.
 
 ### The gate's bar: exact tests, plain words, and a bar the person sets
 - The dataset gate weighs fixed rows against regressed ones by a paired test instead of refusing on any single
