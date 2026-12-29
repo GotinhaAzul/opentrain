@@ -148,6 +148,8 @@ export type Job = {
   /** The chat it shows in: its own, or the one that started its subagent. */
   chat_id?: string;
   kind: string;
+  /** The job that started it (a ladder's steps). */
+  under?: string;
   title: string;
   state: "running" | "succeeded" | "failed" | "cancelled";
   progress?: number | null;

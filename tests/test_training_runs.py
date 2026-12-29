@@ -159,3 +159,61 @@ def test_evaluations_put_models_side_by_side_only_on_the_same_test(project):
     assert [[m["name"] for m in t["models"]] for t in tests] == [["mine"], ["mine", "org/base"]]
     mine = tests[1]["models"][0]
     assert mine["verdict"] == "better" and mine["run"] == tr.runs(project)["runs"][0]["id"]
+
+
+def test_only_the_model_the_run_started_from_is_its_base(project):
+    job(project, declared={"model": "mine"})
+    score(project, "eval_1", "org/base", 30, untrained=True)
+    score(project, "eval_2", "mine", 10, untrained=True)  # a script's model is marked untrained too
+    score(project, "eval_3", "mine", 18, untrained=True)
+    score(project, "eval_4", "other/tiny", 4, untrained=True)
+    s = tr.runs(project)["runs"][0]["score"]
+    assert s["base"] == 0.75 and s["verdict"] != "better" and s["model"] == "mine"
+
+
+def test_an_eval_of_another_model_is_never_this_runs_score(project):
+    a, b = job(project, declared={"model": "mA"}), job(project, declared={"model": "mB"})
+    score(project, "eval_1", "org/base", 4)
+    score(project, "eval_2", "mB", 36)
+    job(project, "command", command=f"score {a['backend_job']} {b['backend_job']}", result={"eval": "eval_2"})
+    job(project, "command", command=f"score {a['backend_job']}", result={"eval": "eval_1"})
+    runs = {r["main_job"]: r for r in tr.runs(project)["runs"]}
+    assert runs[a["id"]]["score"] is None and runs[b["id"]]["score"]["verdict"] == "better"
+
+
+def test_scores_on_different_rows_are_different_tests(project):
+    job(project, declared={"model": "m1"})
+    job(project, declared={"model": "m2"})
+    score(project, "eval_1", "m1", 30)
+    score(project, "eval_2", "m2", 36, heldout_sha="other rows")
+    a, b = (r["score"]["test"] for r in tr.runs(project)["runs"])
+    assert a != b
+
+
+def test_a_ladders_cost_is_not_counted_on_top_of_its_jobs(project):
+    top = job(project, "ladder", method="sft")
+    project.store.update("job", top["id"], {"cost_usd": 3.0})
+    for _ in range(3):
+        job(project, under=top["id"])
+    assert tr.runs(project)["runs"][0]["cost_usd"] == 3.0
+
+
+def test_a_path_that_cannot_be_read_is_missing_and_breaks_no_page(project, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    script(project, tmp_path, {"model": "/root/out/model"})
+    real = Path.exists
+    def exists(self, **kw):
+        if str(self).startswith("/root"):
+            raise PermissionError(13, "denied")
+        return real(self, **kw)
+    monkeypatch.setattr(Path, "exists", exists)
+    assert tr.runs(project)["runs"][0]["models"] == []
+
+
+def test_a_full_run_joins_the_smoke_run_with_its_own_settings_and_scripts_that_say_nothing_stay_apart(project):
+    s1, s2 = job(project, smoke=True, settings={"lr": 1}), job(project, smoke=True, settings={"lr": 2})
+    f1, f2 = job(project, settings={"lr": 1}), job(project, settings={"lr": 2})
+    a = job(project, "command", method="grpo", smoke=True, plan_step_id="s1")
+    b = job(project, "command", method="grpo", plan_step_id="s9")
+    assert shape(project) == [[s1["id"], f1["id"]], [s2["id"], f2["id"]], [a["id"]], [b["id"]]]

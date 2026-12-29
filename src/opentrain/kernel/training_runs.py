@@ -87,6 +87,28 @@ def _models_named(job: dict[str, Any]) -> set[str]:
     return {re.sub(r"^(opentrain/|version:|modal://)", "", str(x)) for x in said if x} - own
 
 
+def _differ(a: dict[str, Any], b: dict[str, Any]) -> int:
+    """How many settings two jobs both name with different values."""
+    x, y = ({**_dict(_dict(j.get("shape")).get("extra")), **_dict(j.get("settings"))} for j in (a, b))
+    return sum(x[k] != y[k] for k in set(x) & set(y))
+
+
+def own_cost(job: dict[str, Any], jobs: Any) -> float:
+    """What the job itself cost. A ladder's figure is the sum of the jobs it started, which are counted on their own."""
+    usd = float(job.get("cost_usd") or 0)
+    if job.get("kind") == "ladder":
+        usd -= sum(float(j.get("cost_usd") or 0) for j in jobs if j.get("under") == job["id"])
+    return max(0.0, usd)
+
+
+def _there(p: Path) -> bool:
+    """Whether a path exists; one that may not be read, or is no path, is not there (``exists`` raises before 3.14)."""
+    try:
+        return p.exists()
+    except (OSError, ValueError):
+        return False
+
+
 def names_of(job: dict[str, Any], versions: list[dict[str, Any]]) -> set[str]:
     """The names by which other work can call what a training job made: the trainer's id for it, its output folder's
     key, and the versions made from it."""
@@ -163,6 +185,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
             if j.get("kind") == "train" and _dict(j.get("settings")).get("sample") and _dict(k.get("settings")).get("sample"):
                 return run, f"the next update: {why}", None
         step, print_ = j.get("plan_step_id"), j.get("fingerprint")
+        smokes: list[tuple[int, str]] = []
         for r in reversed(list(runs.values())):
             k = last(r["id"])
             if not k:
@@ -171,9 +194,12 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
             same_call = bool(print_) and k.get("fingerprint") == print_
             if (same_step or same_call) and unfinished(r["id"], j):
                 return r["id"], "tried again: the same " + ("plan step" if same_step else "call"), None
-            alike = [k.get(f) == j.get(f) for f in ("method", "base_model", "dataset")]
-            if _smoke(k) and not _smoke(j) and k.get("state") in ENDED and (same_step or (j.get("method") and all(alike))):
-                return r["id"], "the full run after its smoke run", None
+            # a script often names no model or data: two that say nothing are not alike
+            alike = all(j.get(f) and k.get(f) == j.get(f) for f in ("method", "base_model", "dataset"))
+            if _smoke(k) and not _smoke(j) and k.get("state") in ENDED and (same_step or alike):
+                smokes.append((-_differ(k, j), r["id"]))
+        if smokes:  # in a sweep, the smoke run with this run's own settings; the newest of equals
+            return max(smokes, key=lambda x: x[0])[1], "the full run after its smoke run", None
         return f"run_{str(j['id']).removeprefix('job_')}", "started this run", src[0] if src else None
 
     for j in sorted(jobs, key=lambda j: (_at(j), j["id"])):
@@ -264,7 +290,7 @@ def declared(folder: Path, cwd: Path | None = None) -> dict[str, Any] | None:
     (``tinker://..``, a repo, a hosted model's id). All of it is the script's word: ``missing`` lists the paths that
     are not there, and a score stays unchecked until OpenTrain scores the model itself. None with no such file."""
     f = Path(folder) / OUTPUTS
-    if not f.is_file():
+    if not _there(f):
         return None
     try:
         body = json.loads(f.read_text())
@@ -280,7 +306,7 @@ def declared(folder: Path, cwd: Path | None = None) -> dict[str, Any] | None:
             continue
         v = v.strip()[:500]
         if key != "base_model" and "://" not in v:
-            here = next((p for p in (Path(folder) / v, (cwd or Path(folder)) / v) if p.exists()), None)
+            here = next((p for p in (Path(folder) / v, (cwd or Path(folder)) / v) if _there(p)), None)
             if here is not None:
                 v = str(here.resolve())
             elif v.startswith(("/", ".", "~")) or Path(v).suffix:
@@ -354,20 +380,30 @@ def _self_scored(project: Any) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
+def untrained_base(rec: dict[str, Any], base: str | None) -> bool:
+    """The eval scored the model a run started from. A record's ``untrained`` is not enough: it is also set for a
+    teacher, another base model or a script's own model."""
+    from opentrain.kernel.plan import is_base
+
+    t = str(rec.get("version") or rec.get("target") or "")
+    return t == "base" or (bool(base) and (t == f"base:{base}" or is_base(t, base) or is_base(rec.get("target"), base)))
+
+
 def _against_base(project: Any, rec: dict[str, Any], evals: list[dict[str, Any]], base: str | None) -> dict[str, Any]:
     """One recorded score of a run's model beside the untrained model's score on the same test: ``verdict`` is
     better, worse, unclear (the difference could be chance), or no_base (nothing to compare with)."""
     from opentrain.kernel import metric
     from opentrain.kernel.autonomy import _alike
-    from opentrain.kernel.plan import is_base
     from opentrain.kernel.worklist import within_noise
 
     s = rec.get("summary") or {}
-    out = {"eval": rec["id"], "on": rec.get("dataset"), "metric": s.get("metric"), "value": metric.value(rec),
+    same = [e for e in evals if e.get("slice") == rec.get("slice") and _alike(e, rec)]
+    out = {"eval": rec["id"], "model": str(rec.get("version") or rec.get("target") or ""),
+           "test": same[0]["id"] if same else rec["id"],  # the same for every score that can be ranked together
+           "on": rec.get("dataset"), "metric": s.get("metric"), "value": metric.value(rec),
            "final": rec.get("slice") == "final", "at": rec.get("time"), "graded": s.get("graded"), "base": None,
            "higher_is_better": metric.higher_better(rec), "verdict": "no_base"}
-    against = next((b for b in evals if b["id"] != rec["id"] and b.get("slice") == rec.get("slice") and _alike(b, rec)
-                    and (b.get("untrained") or is_base(b.get("target"), base))), None)
+    against = next((b for b in same if b["id"] != rec["id"] and untrained_base(b, base)), None)
     if against is None or metric.value(against) is None or out["value"] is None:
         return out
     out.update(base=metric.value(against), base_eval=against["id"])
@@ -392,7 +428,7 @@ def _on_tasks(project: Any, chat: str, model: str) -> dict[str, Any] | None:
     rates = c.get("rates") or {}
     if not c.get("comparable") or not (base == "base" or base.startswith("base:")):
         return None
-    return {"eval": None, "on": f"{c['graded_both']} coding tasks", "metric": "pass_rate", "value": rates["candidate"],
+    return {"eval": None, "model": model, "test": f"tasks:{c['graded_both']}", "on": f"{c['graded_both']} coding tasks", "metric": "pass_rate", "value": rates["candidate"],
             "base": rates["baseline"], "final": False, "at": c["candidate"]["at"], "graded": c["graded_both"],
             "higher_is_better": True,
             "verdict": {"better": "better", "worse": "worse"}.get(c.get("verdict"), "unclear")}
@@ -436,8 +472,11 @@ def shown(project: Any, chat: str, raw: dict[str, Any], by_job: dict[str, dict[s
                if (d := _dict(j.get("declared"))).get("model") and "model" not in d.get("missing", [])]
 
     names |= {d for j in rest if shares.get(j["id"], 1) == 1 and (d := _dict(j.get("declared")).get("model"))}
-    linked = {str(_dict(j.get("result")).get("eval")) for j in rest}
-    found = [r for r in scores["evals"] if r["id"] in linked or str(r.get("version") or r.get("target")) in names]
+    # an eval a scoring job points at is this run's when the job is on this run alone and the eval names no other model
+    linked = {str(_dict(j.get("result")).get("eval")) for j in rest if shares.get(j["id"], 1) == 1}
+    known = {v["version"] for v in versions}
+    found = [r for r in scores["evals"] if (t := str(r.get("version") or r.get("target"))) in names
+             or (r["id"] in linked and t not in known and not untrained_base(r, base))]
     checked = [_against_base(project, r, scores["evals"], base) for r in found]
     checked += [t for m in models if m["kind"] == "version" if (t := _on_tasks(project, chat, m["name"]))]
     checked.sort(key=lambda s: (s["verdict"] != "no_base", s["final"], float(s["at"] or 0)), reverse=True)
@@ -453,7 +492,7 @@ def shown(project: Any, chat: str, raw: dict[str, Any], by_job: dict[str, dict[s
                 for i in _dict(main.get("lineage")).get("inputs") or []
                 if i.get("path") and Path(i["path"]).suffix not in CODE]
 
-    costs = [(float(j.get("cost_usd") or 0) / max(1, shares.get(j["id"], 1)), j.get("cost_source")) for j, _ in mine]
+    costs = [(own_cost(j, by_job.values()) / max(1, shares.get(j["id"], 1)), j.get("cost_source")) for j, _ in mine]
     live = [j for j in train if j.get("state") not in ENDED]
     state = _state(train, rest, bool(checked))
     return {

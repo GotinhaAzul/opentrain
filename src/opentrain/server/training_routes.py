@@ -32,9 +32,11 @@ def _evaluations(p: Any) -> list[dict[str, Any]]:
     from opentrain.evals.datasets import _cancelled, _records
     from opentrain.kernel import metric
     from opentrain.kernel.autonomy import _alike
-    from opentrain.kernel.training_runs import runs
+    from opentrain.kernel.training_runs import runs, untrained_base
 
-    of_eval = {s["eval"]: (r["id"], s["verdict"]) for r in runs(p)["runs"] for s in r["scores"] if s["eval"]}
+    found = runs(p)["runs"]
+    of_eval = {s["eval"]: (r["id"], s["verdict"]) for r in found for s in r["scores"] if s["eval"]}
+    bases = {r["base_model"] for r in found} | {None}
     tests: list[dict[str, Any]] = []
     for rec in _records(p.state):
         if _cancelled(rec):
@@ -52,5 +54,5 @@ def _evaluations(p: Any) -> list[dict[str, Any]]:
         run, verdict = of_eval.get(rec["id"], (None, None))
         t["models"].append({"name": name, "shown": shown_name(name) or name.rstrip("/").split("/")[-1], "eval": rec["id"],
                             "value": metric.value(rec), "at": rec.get("time"), "graded": (rec.get("summary") or {}).get("graded"),
-                            "untrained": bool(rec.get("untrained")), "run": run, "verdict": verdict})
+                            "untrained": any(untrained_base(rec, b) for b in bases), "run": run, "verdict": verdict})
     return [{k: v for k, v in t.items() if k != "rec"} for t in tests]

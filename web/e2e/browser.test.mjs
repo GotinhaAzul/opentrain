@@ -258,7 +258,7 @@ test("Live stays away from a chat with nothing to show, and has no tabs once it 
 const RUN = { id: "run_1", chat: "", title: "Qwen on helpdesk", parent: null, state: "scored", method: "sft", base_model: "Qwen/Q", script: false,
   where: "modal", gpu: "A100", started: 1, ended: 3601, cost_usd: 3, cost_estimated: false, settings: { epochs: 2 }, data: [{ name: "rows", kind: "dataset" }],
   models: [{ name: "v2", kind: "version", decision: "proposed" }], own_scores: [],
-  score: { eval: "e1", on: "test", metric: "accuracy", value: 0.8, base: 0.5, final: true, at: 3600, graded: 100, higher_is_better: true, verdict: "better" },
+  score: { eval: "e1", model: "v2", test: "e1", on: "test", metric: "accuracy", value: 0.8, base: 0.5, final: true, at: 3600, graded: 100, higher_is_better: true, verdict: "better" },
   jobs: [{ id: "j1", title: "train it", kind: "train", state: "succeeded", trains: true, smoke: false, why: "started this run", cost_usd: 3, shared: false }] };
 
 test("a training run says on every page whether it got better, and Live answers it first", async () => {

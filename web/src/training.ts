@@ -7,7 +7,7 @@ import { useResource } from "./useResource";
 
 export type Verdict = "better" | "worse" | "unclear" | "no_base";
 export type Score = {
-  eval: string | null; on: string; metric: string | null; value: number | null; base: number | null; base_eval?: string;
+  eval: string | null; model: string; test: string; on: string; metric: string | null; value: number | null; base: number | null; base_eval?: string;
   final: boolean; at: number | null; graded: number | null; higher_is_better: boolean | null; verdict: Verdict;
 };
 export type OwnScore = { metric: string; value: number; base?: number | null; higher_is_better?: boolean | null; rows?: number | null; model?: string; job: string };
@@ -72,11 +72,12 @@ export function bestRun(runs: TrainingRun[]): TrainingRun | null {
   if (!better.length) return null;
   const s = better[0].score!;
   const up = s.higher_is_better !== false ? 1 : -1;
-  return better.filter((r) => r.score!.on === s.on && r.score!.metric === s.metric && r.score!.final === s.final && r.score!.graded === s.graded)
+  return better.filter((r) => r.score!.test === s.test && r.score!.metric === s.metric)
     .reduce((a, b) => ((b.score!.value! - a.score!.value!) * up > 0 ? b : a));
 }
 
-export const modelOf = (r: TrainingRun) => r.models[r.models.length - 1]?.name.replace(/\/+$/, "").split("/").pop() || null;
+/** The run's model: the one its score is of, else the last it made. */
+export const modelOf = (r: TrainingRun) => (r.score?.model || r.models[r.models.length - 1]?.name)?.replace(/\/+$/, "").split("/").pop() || null;
 export const costOf = (t: Training | undefined) =>
   t ? t.runs.reduce((n, r) => n + r.cost_usd, 0) + t.other.reduce((n, o) => n + (o.cost_usd || 0), 0) : 0;
 export const runHref = (id: string) => `#/training/${encodeURIComponent(id)}`;
