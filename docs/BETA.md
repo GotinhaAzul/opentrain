@@ -75,7 +75,7 @@ from these tickets", "is Haiku good enough on these questions?"), or drop a CSV 
 | Commits turned into tasks | Each diff is sent to Claude, on your own Claude login, to write the request. |
 | Teacher runs | Claude Code runs inside a temporary checkout of your repo, on your login. |
 | Training examples | Uploaded, with credentials scrubbed, to **your** Modal / Tinker / RunPod account when you approve a training run. |
-| Usage telemetry | Anonymous events to PostHog (commands, tool and job outcomes in ranges; never prompts, code, paths or keys). Off with `opentrain telemetry off` or `DO_NOT_TRACK=1`. |
+| Usage telemetry | Anonymous events to PostHog (commands, tool and job outcomes in ranges, and whether a person or an automated run sent them; never prompts, code, paths or keys). Off with `opentrain telemetry off` or `DO_NOT_TRACK=1`. |
 
 The `Trainfile` in your project says what OpenTrain may do (what may leave the
 machine, which tasks are held out); the server enforces every line. You do not need one: OpenTrain never

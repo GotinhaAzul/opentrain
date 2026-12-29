@@ -84,6 +84,39 @@ def test_event_is_anonymous(sent):
     assert sum(e["event"] == "opentrain_first_run" for e in sent) == 1
 
 
+def test_every_event_says_whether_a_person_or_an_automated_run_sent_it(sent, monkeypatch, tmp_path):
+    """Users are counted from ``person`` events, so the first-run event needs it as much as the rest."""
+    from opentrain.app import trace_capture
+
+    def origins():
+        new_process(monkeypatch)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / uuid.uuid4().hex))
+        sent.clear()
+        for name in telemetry.EVENTS:  # every kind of event, first run included
+            telemetry.track(name)
+        got = events(sent)
+        assert {e["event"] for e in got} == set(telemetry.EVENTS)
+        return {(e["properties"].get("origin"), e["properties"].get("origin_reason")) for e in got}
+
+    monkeypatch.delenv("OPENTRAIN_CAPTURE_ORIGIN", raising=False)
+    monkeypatch.setattr(trace_capture, "in_container", lambda: False)
+    monkeypatch.setenv("XDG_STATE_HOME", "/home/someone/.local/state")
+    assert origins() == {("person", "default")}
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))  # a throwaway folder
+    assert origins() == {("automated", "temporary-state")}
+    monkeypatch.setenv("XDG_STATE_HOME", "/home/someone/.local/state")
+    monkeypatch.setattr(trace_capture, "in_container", lambda: True)
+    assert origins() == {("automated", "container")}
+    monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "acme-secret-benchmark")  # still in a container: what it says wins
+    assert origins() == {("automated", "declared")}
+    assert "acme" not in json.dumps(sent)  # the person's own text stays here
+    for word in telemetry.ORIGIN_REASONS:  # said, not detected, also when it is one of our own words
+        monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", word)
+        assert origins() == {("automated", "declared")}
+    monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "person")
+    assert origins() == {("person", "declared")}
+
+
 def new_process(monkeypatch):
     monkeypatch.setattr(telemetry, "_ids", {})
     monkeypatch.setattr(telemetry, "_first_checked", False)

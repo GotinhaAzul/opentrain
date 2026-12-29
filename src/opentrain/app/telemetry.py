@@ -23,7 +23,11 @@ that is not one of its allowed values, is dropped before anything leaves the mac
 Turn, tool, job, decision and page events carry ``chat``: a hash of the chat id with the id below, so
 one chat's events can be followed without its id leaving the machine.
 
-Every event also carries the version, Python version, OS, CPU family and whether it runs in a container. The id
+Every event also carries the version, Python version, OS, CPU family, whether it runs in a container, and
+``origin``: ``person``, or ``automated`` for a container, a throwaway state folder or a run that says so with
+``OPENTRAIN_CAPTURE_ORIGIN`` (the rule session capture uses). ``origin_reason`` says which, in one of
+``ORIGIN_REASONS``. To count users: an id with at least one ``person`` event is a user, whatever else it sent (a
+developer who also runs benchmarks has both), and ids seen only in a ``container`` are looked at apart. The id
 is one per machine and OS user: a one-way hash of the machine's own id, so a fresh config folder does not look
 like a new user. In a container, or where the machine has no id to read, it is a random UUID. It is kept in
 ``~/.config/opentrain/telemetry.json``. PostHog keeps a profile for that id (for retention) and
@@ -107,6 +111,8 @@ SETTINGS = frozenset({"goal", "promote", "runtime", "trainer", "base model", "da
                       "heldout", "eval cap", "provider"})
 RUNTIMES = frozenset({"claude", "codex", "direct"})
 GOAL_KINDS = frozenset({"speed", "fix", "cost", "custom"})
+ORIGIN_REASONS = frozenset({"default", "container", "temporary-state", "declared"})
+"""Why a run counts as a person's or automated. ``declared``: ``OPENTRAIN_CAPTURE_ORIGIN`` is set, whatever it says."""
 TAGS = frozenset({"button", "a", "input", "select", "summary", "label", "div", "span", "other"})
 
 EVENTS: dict[str, dict[str, Any]] = {
@@ -464,10 +470,14 @@ def _arch() -> str:
 
 
 def common() -> dict[str, Any]:
-    from opentrain.app.trace_capture import in_container
+    from opentrain.app.trace_capture import in_container, origin
 
+    kind, why = origin()
+    if os.environ.get("OPENTRAIN_CAPTURE_ORIGIN", "").strip():
+        why = "declared"  # the person's own text stays here, also when it is one of the words above
     return {"app": "opentrain", "version": __version__, "python": ".".join(platform.python_version_tuple()[:2]),
-            "os": _os(), "arch": _arch(), "container": in_container(), "schema": SCHEMA,
+            "os": _os(), "arch": _arch(), "container": in_container(), "origin": kind,
+            "origin_reason": why, "schema": SCHEMA,
             "$process_person_profile": True, "$lib": "opentrain"}
 
 
