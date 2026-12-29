@@ -375,7 +375,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
           <a href="#/traces" aria-current={route.arg !== "sessions" ? "page" : undefined}>Datasets</a>
           <a href="#/traces/sessions" aria-current={route.arg === "sessions" ? "page" : undefined}>Coding traces</a>
         </nav>
-        {route.arg === "sessions" ? <TraceExamples explorer /> : <Splits project={status?.project?.name} />}
+        {route.arg === "sessions" ? <TraceExamples /> : <Splits project={status?.project?.name} />}
       </div></div>
     );
   }

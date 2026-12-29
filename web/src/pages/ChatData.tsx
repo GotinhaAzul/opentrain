@@ -1,36 +1,24 @@
 import { useApp } from "../App";
 import { measured } from "./Experiment";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { api } from "../api";
 import { Empty, Markdown, Modal, tokens, useAsync } from "../ui";
 import { chatHref } from "../place";
 import { useResource } from "../useResource";
-import { BarList, Histogram } from "./charts";
+import { Histogram } from "./charts";
 import type { Artifact } from "./Artifacts";
 import { plural } from "../training";
 import { NoteRows, Page } from "./RunRows";
 import { RecipeCard, useRecipes } from "./Recipes";
-import { TraceExamples } from "./TraceExamples";
 import { Manifest } from "../evidence";
 import { BeforeAfter, DataFlow, dataAnswer, Exclusions, FinalExamples, RecipeDetails } from "./DataFlow";
 
-// A chat's Data tab: everything there is to learn from, before anything is trained. The tasks (and how each
-// model did on them), the sealed tasks as counts only, this chat's training set example by example, and why
-// trace examples were kept or held back.
+// A chat's Data page: what this chat trained on, and its training set example by example. The project's own data (its
+// traces, tasks and datasets) has its pages in the search.
 
-type TaskItem = {
-  id: string; repo: string; family?: string | null; instruction: string; test_command: string; created_at?: string | null;
-  files: number; lines: number; rewritten: boolean; models: Record<string, { passed: number; tries: number; graded: number; ungraded: number }>;
-};
 export type ChatDataRows = {
-  tasks: { training: number; sealed: number; items: TaskItem[]; repos: { repo: string; training: number; sealed: number }[] };
   training_set: null | { run_id: string | null; examples: number; from_traces: number; from_tasks: number;
     models: Record<string, number>; skipped: unknown[]; bytes: number; sizes: number[] };
-  frozen: { folder: string; examples?: number }[];
-  traces: { imported: number; kept: number; held_back: Record<string, number>; error?: string };
-  datasets: { name: string; counts?: { train: number; heldout: number } }[];
-  /** Whether this chat has started on data or training; until then the tab shows nothing of other chats. */
-  chat?: { started: boolean };
   /** The built training set's manifest in full (`web.api.chat_manifest`). */
   manifest?: Manifest;
 };
@@ -53,7 +41,6 @@ export function ChatData({ sid, pages, used }: { sid: string; pages: Artifact[];
     events: (e) => e.type === "job.updated" && e.data?.state && e.data.state !== "running", poll: 30000,
   });
   const recipes = useRecipes(sid);
-  const [task, setTask] = useState<string | null>(null);
   const [row, setRow] = useState<number | null>(null);
   // what Live already knows shows at once; the set itself takes a moment to read
   const known = <>
@@ -64,8 +51,7 @@ export function ChatData({ sid, pages, used }: { sid: string; pages: Artifact[];
   </>;
   if (error && !data) return <div className="pf-page"><Empty title="Could not load the data">{error.message}</Empty></div>;
   if (!data) return <Page title="Data">{known}<p className="faint"><span className="spinner" /> Reading the training set…</p></Page>;
-  const t = data.tasks, ts = data.training_set, tr = data.traces;
-  const nothing = !t.training && !t.sealed && !ts && !tr.imported && !data.datasets.length;
+  const ts = data.training_set;
   const m = data.manifest?.available && data.manifest.output ? data.manifest : null;
   const sampleCards = sampling.slice(0, 3).map((j) => <section className="now-card" key={j.id}><h2>{j.title}</h2>
     <p>{measured(j)?.passed ?? 0} verified passing attempts</p>
@@ -74,7 +60,7 @@ export function ChatData({ sid, pages, used }: { sid: string; pages: Artifact[];
     <Page title="Data">
       {m ? <p className="ev-answer">{dataAnswer(m)}</p> : ts && <p className="ev-answer">{ts.examples} training examples</p>}
       {known}
-      {!m && !ts && nothing && !pages.length && !used.length && !sampling.length && <p className="rv-muted">No data yet.</p>}
+      {!m && !ts && !pages.length && !used.length && !sampling.length && <p className="rv-muted">No data yet.</p>}
       {recipes?.data && Object.keys(recipes.data).length > 0 && <RecipeCard title="Data recipe" part={recipes.data} empty="" />}
       {sampleCards}
       {m && <>
@@ -86,29 +72,6 @@ export function ChatData({ sid, pages, used }: { sid: string; pages: Artifact[];
       {ts && (m ? <details className="df-sec df-details"><summary><h2>Examples · {ts.examples}</h2><span className="disclosure-caret" aria-hidden="true">▸</span></summary>
         <TrainingSet sid={sid} ts={ts} onOpen={setRow} bare /></details> : <TrainingSet sid={sid} ts={ts} onOpen={setRow} />)}
       {m && <RecipeDetails m={m} />}
-      {tr.error && <p className="err small">{tr.error}</p>}
-      {data.chat && !data.chat.started ? (
-        !nothing && <a className="rv-btn" href="#/traces">Browse project data →</a>
-      ) : !nothing && (
-        <details className="df-sec df-details" id="project-data"><summary><h2>Everything in this project</h2><span className="disclosure-caret" aria-hidden="true">▸</span></summary>
-          {tr.imported > 0 && <TraceExamples />}
-
-          {t.items.length > 0 && <Tasks data={t} onOpen={setTask} />}
-
-          {data.datasets.length > 0 && (
-            <section className="now-card">
-              <h2 className="label">Project datasets</h2>
-              <table className="table"><tbody>
-                {data.datasets.map((d) => (
-                  <tr key={d.name}><td><a href={`#/data/${encodeURIComponent(d.name)}`} className="mono">{d.name}</a></td>
-                    <td className="num faint">{d.counts ? `${d.counts.train} train · ${d.counts.heldout} sealed` : ""}</td></tr>
-                ))}
-              </tbody></table>
-            </section>
-          )}
-        </details>
-      )}
-      {task && <TaskModal id={task} onClose={() => setTask(null)} />}
       {row !== null && <RowModal sid={sid} index={row} onClose={() => setRow(null)} />}
     </Page>
   );
@@ -147,52 +110,6 @@ function TrainingSet({ sid, ts, onOpen, bare }: { sid: string; ts: NonNullable<C
           <button className="btn sm" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</button>
         </div>
       )}
-    </section>
-  );
-}
-
-function Tasks({ data, onOpen }: { data: ChatDataRows["tasks"]; onOpen: (id: string) => void }) {
-  const [repo, setRepo] = useState("");
-  const [show, setShow] = useState<"all" | "solved" | "unsolved" | "untried">("all");
-  const models = useMemo(() => Array.from(new Set(data.items.flatMap((t) => Object.keys(t.models)))).sort(), [data.items]);
-  const items = data.items.filter((t) => {
-    if (repo && t.repo !== repo) return false;
-    const tries = Object.values(t.models);
-    const solved = tries.some((m) => m.passed > 0);
-    return show === "all" || (show === "solved" ? solved : show === "unsolved" ? tries.length > 0 && !solved : tries.length === 0);
-  });
-  return (
-    <section className="now-card">
-      <h2 className="label">Project tasks</h2>
-      <p className="small muted">{data.training} training · {data.sealed} sealed</p>
-      <BarList bars={data.repos.map((r) => ({ key: r.repo, label: <span className="mono">{r.repo}</span>, value: r.training + r.sealed,
-        text: `${r.training} + ${r.sealed} sealed` }))} />
-      <div className="row wrap filters">
-        <select className="select" value={repo} onChange={(e) => setRepo(e.target.value)} aria-label="Repository">
-          <option value="">every repo</option>
-          {data.repos.map((r) => <option key={r.repo} value={r.repo}>{r.repo}</option>)}
-        </select>
-        <div className="seg" role="group" aria-label="Show">
-          {(["all", "solved", "unsolved", "untried"] as const).map((s) => <button key={s} className={show === s ? "on" : ""} onClick={() => setShow(s)}>{s}</button>)}
-        </div>
-        <span className="faint small">{items.length} shown</span>
-      </div>
-      <table className="table fixed">
-        <colgroup><col /><col style={{ width: 78 }} />{models.map((m) => <col key={m} style={{ width: 92 }} />)}</colgroup>
-        <thead><tr><th>Task</th><th className="num" title="lines the reference answer changes">lines</th>{models.map((m) => <th key={m} className="num clip" title={m}>{model(m)}</th>)}</tr></thead>
-        <tbody>
-          {items.map((t) => (
-            <tr key={t.id} className="click" onClick={() => onOpen(t.id)}>
-              <td className="clip"><span className="faint mono small">{t.repo}</span> {t.instruction}</td>
-              <td className="num faint">{t.lines}</td>
-              {models.map((m) => {
-                const r = t.models[m];
-                return <td key={m} className="num">{r ? <span className={!r.graded ? "muted" : r.passed ? "ok" : "err"}>{r.passed}/{r.graded} graded{r.ungraded ? ` · ${r.ungraded} ungraded` : ""}</span> : <span className="faint">·</span>}</td>;
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </section>
   );
 }

@@ -108,7 +108,6 @@
   .chat-data .tx-row { grid-template-columns:42px minmax(0,1fr); gap:7px 10px; }
   .chat-data .tx-pick { grid-column:2; justify-self:start; }
   .chat-data .tx-ask { white-space:normal; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow-wrap:anywhere; }
-  .trace-title, .trace-controls { flex-wrap:wrap; }
 }
 
 .decision-stack { display:grid; gap:10px; min-width:0; }

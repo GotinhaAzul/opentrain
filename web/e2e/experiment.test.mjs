@@ -98,27 +98,22 @@ test("approval becomes live evidence and outcomes agree across artifacts and rel
     assert.ok(first.x < base.x && base.y < candidate.y && Math.abs(base.x - candidate.x) < 2, "side by side steps share a place");
     await planMap.getByRole("button", { name: "Full plan" }).click();
     await panel.getByText("Planned in parallel · compare").first().waitFor();
-    // A project trace can be eligible without belonging to a built training set.
-    await page.route("**/api/session/*/data", route => route.fulfill({ json: {
-      chat: {started:true}, tasks:{training:0, sealed:0, items:[], repos:[]},
-      datasets:[], training_set:null, traces:{imported:2},
-    }}));
+    // The project's traces are on a page of their own; a chat's Data shows only that chat's.
     await page.route("**/api/traces/examples", route => route.fulfill({ json: {
       total:2, kept:1, min_score:0.5, rows:[
         {key:"held", score:0.95, in:false, sealed:true, reasons:[], ask:"Hidden request"},
         {key:"train", score:0.85, in:true, sealed:false, reasons:[], ask:"Fix pagination"},
       ],
     }}));
-    await page.reload();
-    await openPart("Data");
-    await panel.getByText("Everything in this project").click();
-    await panel.getByText("Fix pagination").waitFor();
-    assert.equal(await panel.locator(".tx-row").count(), 1);
-    assert.equal(await panel.locator(".tx-strip").isVisible(), false);
-    await panel.getByLabel("Filter traces").selectOption("sealed");
-    await panel.getByText("Sealed for evaluation").waitFor();
-    assert.equal(await panel.locator(".tx-pick").count(), 0);
-    assert.doesNotMatch(await panel.innerText(), /Hidden request|No training set yet/);
+    await page.goto(new URL("#/traces/sessions", page.url()).href);
+    const traces = page.locator(".main");
+    await traces.getByText("Fix pagination").waitFor();
+    await traces.getByRole("button", { name: "in 1", exact: true }).click();
+    assert.equal(await traces.locator(".tx-row").count(), 1);
+    await traces.getByRole("button", { name: "sealed 1", exact: true }).click();
+    await traces.getByText("Sealed for evaluation").waitFor();
+    assert.equal(await traces.locator(".tx-pick").count(), 0);
+    assert.doesNotMatch(await traces.innerText(), /Hidden request|No training set yet/);
     assert.deepEqual(errors, []);
   } catch (e) {
     // what the page showed when it failed, for the pytest output
