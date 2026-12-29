@@ -15,7 +15,7 @@ const { outputText } = ts.transpileModule(src, { compilerOptions: {
 function page(steps, done) {
   const plan = { id: "p", approved: true, goal: "Pick a voice", steps, progress: { done, steps: steps.length }, spent_usd: 0, estimate_usd: 0 };
   const mocks = {
-    "../api": {}, "../App": { useApp: () => ({ plans: {}, savedPlan: () => {} }) }, "./Composer": {},
+    "../api": {}, "../App": { useApp: () => ({ plans: {}, savedPlan: () => {} }) }, "./Composer": {}, "./kit": {}, "../why": { whyInShort: (j) => j.error },
     "../ui": { money: (n) => "$" + n, dur: (n) => n + "s", useNow: () => 0 }, "../useResource": { useResource: () => ({ data: plan }) },
   };
   const exports = {};
