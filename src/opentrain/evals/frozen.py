@@ -261,6 +261,7 @@ def freeze(state: Path, directory: Path | None, dataset: str, *, final_share: fl
     if scorer:
         return freeze_scorer(state, directory, dataset, scorer, replaces=replaces, session_id=session_id)
     ds = Datasets(state)
+    ds._may_change(dataset)  # freezing decides how it is scored from now on: its own chat's call
     meta = ds.meta(dataset)
     have = test_of(state, dataset)
     if have:
@@ -355,6 +356,20 @@ def picks_of(f: dict[str, Any]) -> list[str]:
     return list(f.get("picks") or ([f["pick"]] if f.get("pick") else []))
 
 
+def _own_final(state: Path, dataset: str) -> dict[str, Any]:
+    """The final scoring as this chat has it: without evals another chat ran there (possible before that was refused), and
+    not scored when they were the pick's."""
+    from opentrain import scope
+
+    f = final_of(state, dataset) or {}
+    evals = {k: e for k, e in (f.get("evals") or {}).items()
+             if (r := recorded_score(state, e)) is None or scope.ours(r.get("session_id"))}
+    if len(evals) == len(f.get("evals") or {}):
+        return f
+    f = {**f, "evals": evals}
+    return f if any(p in evals for p in picks_of(f)) else {k: v for k, v in f.items() if k not in ("scored", "pick", "picks")}
+
+
 def claim_final(state: Path, dataset: str, pick: str, bases: list[str], job_alive: Any = None,
                 picks: list[str] | None = None) -> dict[str, Any]:
     """Name the pick(s) and claim the final scoring. Refused once a pick was scored there: it is scored once, all
@@ -363,8 +378,13 @@ def claim_final(state: Path, dataset: str, pick: str, bases: list[str], job_aliv
     t = test_of(state, dataset)
     if t is None:
         raise FrozenError(f"{dataset} is not frozen: there is no final slice yet (`eval freeze` first)")
+    from opentrain import scope
+
+    if not scope.ours(t.get("session_id")):
+        raise FrozenError(f"{t['id']} is another chat's test and its final slice is scored once, by that chat: import the data "
+                          "under a new name and freeze your own")
     with _LOCK:
-        f = final_of(state, dataset) or {}
+        f = _own_final(state, dataset)
         if f.get("scored"):
             raise FrozenError(f"the final slice of {t['id']} was scored on {', '.join(picks_of(f))} (evals "
                               f"{', '.join(f['evals'].values())}); that is the reported result. Practice results "
@@ -770,7 +790,9 @@ def self_scored(state: Path, session_id: str | None = None) -> list[dict[str, An
     """Scores a ``run command`` job printed itself, oldest first: notes, never recorded scores."""
     p = _self_file(state)
     rows = jsonl.read(p) if p.is_file() else []
-    return [r for r in rows if not session_id or r.get("session_id") == session_id]
+    from opentrain import scope
+
+    return [r for r in rows if not session_id or scope.same(r.get("session_id"), session_id)]
 
 
 def record_self_scored(state: Path, job_id: str, lines: list[str], *, command: str | None = None,
@@ -900,7 +922,7 @@ def recorded_score(state: Path, eval_id: str) -> dict[str, Any] | None:
     except DatasetError:
         return None
     s = rec["summary"]
-    return {"eval": rec["id"], "dataset": rec["dataset"], "model": rec["target"], "split": rec["split"],
+    return {"eval": rec["id"], "dataset": rec["dataset"], "model": rec["target"], "split": rec["split"], "session_id": rec.get("session_id"),
             "slice": rec.get("slice"), "test": rec.get("test"), "mean_score": s["mean_score"],
             "pass_rate": s.get("pass_rate"), "graded": s.get("graded"), "final": rec.get("slice") == "final",
             **({"groups": s["groups"]} if s.get("groups") else {}),
@@ -925,13 +947,15 @@ def own_records(state: Path, session_id: str | None) -> dict[str, list[dict[str,
     if not session_id:
         return {"evals": [], "tasks": [], "gates": []}
     frozen_names = {t["dataset"] for t in tests(state)}
-    evs = [r for r in _evals(state) if r.get("session_id") == session_id and r.get("split") == "heldout"
+    from opentrain import scope
+
+    evs = [r for r in _evals(state) if scope.same(r.get("session_id"), session_id) and r.get("split") == "heldout"
            and not r.get("slice") and r["dataset"] not in frozen_names]
     task_scores = []
     from opentrain.evals.scores import file_stem
 
-    d = state / "heldout" / "scores" / "by-chat" / file_stem(session_id)
-    for f in sorted(d.glob("*.json")) if d.is_dir() else []:
+    d = state / "heldout" / "scores" / "by-chat"
+    for f in sorted(f for sid in scope.sessions() or [session_id] for f in (d / file_stem(sid)).glob("*.json")):
         try:
             b = json.loads(f.read_text())
         except ValueError:
@@ -953,20 +977,29 @@ def own_records(state: Path, session_id: str | None) -> dict[str, list[dict[str,
             "tasks": task_scores, "gates": gates}
 
 
+def report_of(project: Any, session_id: str) -> dict[str, Any]:
+    """``report`` of one chat, its subagents' work included."""
+    from opentrain import scope
+
+    with scope.chat(project, session_id):
+        return report(project.state, session_id)
+
+
 def report(state: Path, session_id: str | None = None) -> dict[str, Any]:
     """The scores a final report may state, all from the record: each frozen test (per-row or scorer), its base
     screen, its final result (with ``session_id``, only the tests this chat froze); OpenTrain's own held-out and
     task evals and gate decisions in this chat; scores own
     scripts printed (self-scored, not counted); and the data checks. ``verified`` is False (UNVERIFIED) when no
     final slice was scored and OpenTrain recorded no score of its own here."""
+    from opentrain import scope
     from opentrain.evals import datacheck
 
     ts = tests(state)
-    mine = [t for t in ts if t.get("session_id") == session_id] if session_id else []
+    mine = [t for t in ts if scope.same(t.get("session_id"), session_id)] if session_id else []
     out: dict[str, Any] = {"tests": [], "data_checks": datacheck.summaries(state, session_id),
                            "recorded": own_records(state, session_id), "self_scored": self_scored(state, session_id)}
     for t in (mine if session_id else ts):  # a chat's report counts its own tests only, never another chat's
-        f = final_of(state, t["dataset"]) or {}
+        f = _own_final(state, t["dataset"])
         final = {}
         for target, eid in (f.get("evals") or {}).items():
             s = recorded_score(state, eid)

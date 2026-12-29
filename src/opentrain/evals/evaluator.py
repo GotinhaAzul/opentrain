@@ -415,7 +415,10 @@ class Evaluator:
         return max(1, len(seen))
 
     def scores_for(self, name: str) -> list[Score] | None:
-        path = self._scores_path(name)
+        from opentrain.evals.scores import _here, file_stem
+
+        self._scores_path(name)  # refuses a name that is no file's
+        path = _here(self.state, file_stem(name))
         if not path.exists():
             return None
         return [Score(**s) for s in json.loads(path.read_text())["scores"]]

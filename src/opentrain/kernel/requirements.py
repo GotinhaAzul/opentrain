@@ -308,9 +308,9 @@ recorded field)."""
 def _delivered(project: Any, chat: str) -> list[dict[str, Any]]:
     """The delivered model's recorded scores: each scored frozen final's pick(s), with that final's bases. Nothing
     else stands in for them (another version's eval is not the delivered model's)."""
-    from opentrain.evals.frozen import report
+    from opentrain.evals.frozen import report_of
 
-    r = report(Path(project.state), chat)
+    r = report_of(project, chat)
     out = []
     for t in r["tests"]:
         f = t["final"]

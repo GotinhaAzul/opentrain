@@ -616,11 +616,11 @@ def chat_of(p: Any, sid: Any) -> Any:
         return sid
 
 
-def elsewhere(p: Any, request: web.Request, owner: Any, own: bool | None = None) -> web.Response | None:
+def elsewhere(p: Any, request: web.Request, owner: Any) -> web.Response | None:
     """The answer when a chat (``?session=``) opens a record of another one: whose it is, and nothing of it. None when it is
     this chat's, its subagent's, or made in no chat. ``title``: None once that chat is deleted."""
     sid = request.query.get("session")
-    if not sid or not owner or own or (own is None and chat_of(p, owner) == chat_of(p, sid)):
+    if not sid or not owner or chat_of(p, owner) == chat_of(p, sid):
         return None
     chat = chat_of(p, owner)
     return ok({"elsewhere": {"chat": chat, "title": (p.store.get("session", chat) or {}).get("title")}})

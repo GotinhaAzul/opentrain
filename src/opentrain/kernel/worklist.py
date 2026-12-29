@@ -322,6 +322,13 @@ def _short_of(planned: list[dict[str, Any]], built: list[dict[str, Any]]) -> lis
 
 
 def _synced(project: Any, sid: str) -> dict[str, Any] | None:
+    from opentrain import scope
+
+    with scope.chat(project, sid):  # also read for the turn's state line, outside any tool call
+        return _sync(project, sid)
+
+
+def _sync(project: Any, sid: str) -> dict[str, Any] | None:
     """The work list with each item's status read from the jobs bound to it (see the module), saved when it
     changed. An item the agent moved itself keeps its status until another job of its starts."""
     from opentrain.kernel.store import lock_for
@@ -676,14 +683,16 @@ def _target(project: Any, sid: str) -> Any:
 def scores(project: Any, sid: str) -> list[dict[str, Any]]:
     """What was scored in this chat (``evals.scoreboard``): its evals and its subagents', and any eval a
     work item names as its evidence."""
+    from opentrain import scope
     from opentrain.evals.scoreboard import scoreboard
     from opentrain.kernel.autonomy import _chat_evals
 
     found = {r["id"]: r for r in _chat_evals(project, sid)}
-    for i in (_synced(project, sid) or {}).get("items") or []:
-        for e in i.get("evidence") or []:
+    items = (_synced(project, sid) or {}).get("items") or []
+    with scope.chat(project, sid):
+        for e in (e for i in items for e in i.get("evidence") or []):
             ref = e.get("eval") or e.get("id")
-            if e["type"] in ("eval", "job") and ref not in found and (ev := score_exists(project, ref)):
+            if e["type"] in ("eval", "job") and ref not in found and (ev := score_exists(project, ref)) and scope.ours(ev.get("session_id")):
                 found[ref] = ev
     newest = sorted(found.values(), key=lambda r: float(r.get("time") or 0), reverse=True)
     return scoreboard(newest, lambda r: r.get("version") or r.get("target"))

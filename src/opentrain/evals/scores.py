@@ -39,10 +39,11 @@ def _base(state: Path, named: str | None) -> str:
     model nothing here names."""
     import json
 
+    from opentrain import scope
     from opentrain.evals.registry import Registry
 
     reg = state / "models" / "registry.json"
-    trained = [v.base_model for v in reversed(Registry(state).versions())] if reg.is_file() else []
+    trained = [v.base_model for v in reversed(scope.own_versions(Registry(state).versions()))] if reg.is_file() else []
     names = [f"base:{m}" for m in dict.fromkeys([*trained, named]) if m]
     folder = state / "heldout" / "scores"
     for p in sorted(folder.glob("base_*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -50,13 +51,35 @@ def _base(state: Path, named: str | None) -> str:
             got = json.loads(p.read_text())
         except (OSError, ValueError):
             continue
-        if isinstance(got, dict) and str(got.get("name") or "").startswith("base:"):
+        if isinstance(got, dict) and scope.ours(got.get("session_id")) and str(got.get("name") or "").startswith("base:"):
             names.append(got["name"])
     for n in names:
-        if (folder / f"{file_stem(n)}.json").is_file():
+        if _here(state, file_stem(n)).is_file():
             return n
     return names[0] if names else "base"
 
 
 def path(state: Path, name: str) -> Path:
-    return state / "heldout" / "scores" / f"{file_stem(full_name(state, name))}.json"
+    """Where a model's scores are read: in a chat, the copy it or a subagent of its made (or one made in no chat); a file
+    that is not there when only another chat scored it."""
+    return _here(state, file_stem(full_name(state, name)))
+
+
+def _here(state: Path, stem: str) -> Path:
+    import json
+
+    from opentrain import scope
+
+    folder = state / "heldout" / "scores"
+    shared = folder / f"{stem}.json"
+    if (chat := scope.current()) is None:
+        return shared
+    own = [p for s in scope.sessions() if (p := folder / "by-chat" / file_stem(s) / f"{stem}.json").is_file()]
+    if own:
+        return max(own, key=lambda p: p.stat().st_mtime)
+    try:
+        if not json.loads(shared.read_text()).get("session_id"):
+            return shared
+    except (OSError, ValueError, AttributeError):
+        pass
+    return folder / "by-chat" / file_stem(chat) / f"{stem}.json"

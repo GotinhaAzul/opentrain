@@ -10,9 +10,9 @@ import { NoteRows, Page, WorkRows } from "./RunRows";
 // table only when they ran the same rows with the same grader (the server decides), so its order means something.
 
 type Test = { id: string; dataset: string; split?: string; slice?: string | null; metric: string; higher_is_better: boolean | null; graded: number | null; at: number;
-  models: { name: string; shown: string; eval: string; value: number | null; at: number; graded: number | null; untrained: boolean; borrowed?: boolean; run: string | null; verdict: Verdict | null }[] };
+  models: { name: string; shown: string; eval: string; value: number | null; at: number; graded: number | null; untrained: boolean; run: string | null; verdict: Verdict | null }[] };
 
-const WORD: Record<Verdict, string> = { better: "Better", worse: "Worse", unclear: "No clear change", no_base: "" };
+const WORD: Record<Verdict, string> = { better: "Better", worse: "Worse", unclear: "No clear change", no_base: "", practice: "" };
 
 export function useTests(sid: string, on: boolean) {
   return useResource<Test[]>(on ? `/api/evaluations?session=${encodeURIComponent(sid)}` : null,
@@ -51,7 +51,7 @@ function TestCard({ test: t, runs }: { test: Test; runs: TrainingRun[] }) {
       <div className="rv-card tr-list">{models.map((m, i) => { const run = runs.find((r) => r.id === m.run); return (
         <a key={m.eval} className={`tr-row is-eval${judged ? "" : " is-plain"}`} href={`#/evals/${encodeURIComponent(m.eval)}`}>
           <span className="tr-what"><strong title={m.name}>{m.shown}</strong>
-            <small>{[m.untrained ? "base model, not trained" : against(m), m.borrowed && "scored in another chat", run?.title, ago(m.at)].filter(Boolean).join(" · ")}</small></span>
+            <small>{[m.untrained ? "base model, not trained" : against(m), run?.title, ago(m.at)].filter(Boolean).join(" · ")}</small></span>
           <span className={`tr-bar${m.untrained ? " is-base" : i === 0 && models.length > 1 && t.higher_is_better != null ? " is-best" : ""}`}><i aria-hidden="true"><b style={{ width: `${m.value == null ? 0 : Math.max(1, at(m.value))}%` }} />
             {base && <s style={{ left: `${at(base.value!)}%` }} />}</i><em>{rate && !percent && m.value != null ? m.value.toFixed(3) : scoreText(m.value, t.metric)}</em></span>
           {judged && <span className={`tr-verdict is-${m.verdict === "better" ? "good" : m.verdict === "worse" ? "bad" : "none"}`}>{m.verdict ? WORD[m.verdict] : ""}</span>}

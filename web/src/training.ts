@@ -6,11 +6,10 @@ import { useResource } from "./useResource";
 // The project's training runs as the server groups them (kernel/training_runs.py). One run is one attempt at a model:
 // its smoke run, tries, resumes, merge and scoring together. Nothing here works a fact out again; it only words them.
 
-export type Verdict = "better" | "worse" | "unclear" | "no_base";
+export type Verdict = "better" | "worse" | "unclear" | "no_base" | "practice";
 export type Score = {
   eval: string | null; model: string; test: string; on: string; metric: string | null; value: number | null; base: number | null; base_eval?: string;
-  final: boolean; at: number | null; graded: number | null; higher_is_better: boolean | null; verdict: Verdict;
-  borrowed?: boolean; base_borrowed?: boolean;  // scored in another chat, and used again by a job here
+  final: boolean; split?: string; at: number | null; graded: number | null; higher_is_better: boolean | null; verdict: Verdict;
   both?: { rows: number; of: number };  // too few rows were graded for both models to compare them
 };
 export type OwnScore = { metric: string; value: number; base?: number | null; higher_is_better?: boolean | null; rows?: number | null; model?: string; job: string };
@@ -58,7 +57,7 @@ export function verdictOf(r: TrainingRun): { text: string; tone: Tone } {
   if (r.state === "scoring") return { text: "Scoring", tone: "busy" };
   if (r.score) {
     return { better: { text: "Better", tone: "good" as const }, worse: { text: "Worse", tone: "bad" as const },
-      unclear: { text: "No clear change", tone: "plain" as const }, no_base: { text: "No base to compare", tone: "plain" as const } }[r.score.verdict];
+      unclear: { text: "No clear change", tone: "plain" as const }, no_base: { text: "No base to compare", tone: "plain" as const }, practice: { text: "No test score yet", tone: "plain" as const } }[r.score.verdict];
   }
   if (r.state === "failed") return { text: "Failed", tone: "bad" };
   if (r.stopped_early) return { text: "Stopped early", tone: "plain" };

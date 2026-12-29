@@ -109,6 +109,8 @@ def measured(project: Any) -> dict[str, dict[str, Any]]:
     """Per unit (``run|<method>|<base model>|<GPU>``, ``command|<method>|<base model>|<GPU>``, ``smoke``,
     ``eval``, ``rows:generated``, ``rows:labelled``) the median cost and minutes of the newest ``RECENT`` finished
     jobs of this project, and how many there were. Rows are per 1k."""
+    from opentrain import scope
+
     out: dict[str, list[tuple[float, float | None]]] = {}
     titles: dict[str, str] = {}
     for j in project.store.find("job", newest_first=True):
@@ -116,6 +118,8 @@ def measured(project: Any) -> dict[str, dict[str, Any]]:
         if not u or len(out.get(u, [])) >= RECENT:
             continue
         if u.startswith("command" + SEP + SEP):
+            if not scope.ours(j.get("session_id")):  # known by its title only: that chat's own
+                continue
             titles.setdefault(u, str(j.get("title") or "")[:60])
         usd, mins = float(j.get("cost_usd") or 0.0), _minutes(j)
         if u.startswith("rows:"):
@@ -206,9 +210,11 @@ def buys_line(project: Any, sid: str) -> str:
     runs counted only from runs of the chat's base model on the same GPU, each GPU on its own ("not measured"
     when there are none). With no spend limit, what the next run costs. Then a sweep whose best is at the edge of
     what was tried, when there is one. Empty when nothing finished has a measured cost."""
+    from opentrain import scope
     from opentrain.kernel.spend import chat_run_id, limit, room
 
-    rates = measured(project)
+    with scope.chat(project, sid):
+        rates = measured(project)
     runs = sorted(u for u in rates if u.startswith("run" + SEP))
     shown = runs + sorted(u for u in rates if u.startswith("command" + SEP)) + [u for u in ORDER if u in rates]
     if not shown:

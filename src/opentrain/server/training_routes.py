@@ -33,10 +33,10 @@ def _evaluations(p: Any, sid: str | None = None) -> list[dict[str, Any]]:
     from opentrain.evals.datasets import _cancelled, _records
     from opentrain.kernel import metric
     from opentrain.kernel.autonomy import _alike
-    from opentrain.kernel.training_runs import _chats_evals, _roots, runs, untrained_base
+    from opentrain.kernel.training_runs import chats_own, runs, untrained_base
 
     found, recs = runs(p, sid)["runs"], _records(p.state)
-    recs = _chats_evals(p, sid, recs, _roots(p)) if sid else recs
+    recs = list(filter(chats_own(p, sid), recs)) if sid else recs
     of_eval = {s["eval"]: (r["id"], s["verdict"]) for r in found for s in r["scores"] if s["eval"]}
     bases = {r["base_model"] for r in found} | {None}
     tests: list[dict[str, Any]] = []
@@ -58,5 +58,5 @@ def _evaluations(p: Any, sid: str | None = None) -> list[dict[str, Any]]:
         run, verdict = of_eval.get(rec["id"], (None, None))
         t["models"].append({"name": name, "shown": shown_name(name) or name.rstrip("/").split("/")[-1], "eval": rec["id"],
                             "value": metric.value(rec), "at": rec.get("time"), "graded": (rec.get("summary") or {}).get("graded"),
-                            "untrained": base, **({"borrowed": True} if rec.get("borrowed") else {}), "run": run, "verdict": verdict})
+                            "untrained": base, "run": run, "verdict": verdict})
     return [{k: v for k, v in t.items() if k not in ("rec", "mine")} for t in tests if t["mine"] or not sid]

@@ -97,11 +97,9 @@ def _differ(a: dict[str, Any], b: dict[str, Any]) -> int:
 
 
 def own_cost(job: dict[str, Any], jobs: Any) -> float:
-    """What the job itself cost. A ladder's figure is the sum of the jobs it started, which are counted on their own."""
-    usd = float(job.get("cost_usd") or 0)
-    if job.get("kind") == "ladder":
-        usd -= sum(float(j.get("cost_usd") or 0) for j in jobs if j.get("under") == job["id"])
-    return max(0.0, usd)
+    """What the job itself cost. The figure of a job that starts others (a ladder, a comparison) is theirs again, and stays at
+    their estimates when their bills come in: only what it noted as its own counts beside them."""
+    return float(job.get("own_usd" if any(j.get("under") == job["id"] for j in jobs) else "cost_usd") or 0)
 
 
 def _there(p: Path) -> bool:
@@ -379,21 +377,11 @@ def _scores(project: Any) -> dict[str, Any]:
 
 
 def chats_own(project: Any, sid: str, roots: dict[str, str] | None = None) -> Any:
-    """Whether an eval record belongs to a chat, as a test of the record: scored in it or by its subagents, named by one of
-    its jobs as what it scored, or scored in no chat at all (from the command line). A score another chat took of the same
-    model or base is that chat's. One a job here reused is ``borrowed`` where it is shown."""
+    """Whether an eval record is a chat's, as a test of the record: scored in it or by its subagents, or in no chat at all
+    (from the command line). Another chat's score of the same model is never this chat's."""
     roots = _roots(project) if roots is None else roots
     chat = roots.get(sid, sid)
-    done = [_dict(j.get("result")) for j in _chat_jobs(project, chat, roots)]
-    named = {str(e) for r in done for x in (r, *_dict(r.get("final")).values()) if (e := _dict(x).get("eval"))}
-    named |= {str(e) for r in done if (e := _dict(r.get("heldout")).get("baseline_eval"))}  # what a ladder's winner was held to
-    return lambda rec: not (s := rec.get("session_id")) or roots.get(s, s) == chat or rec.get("id") in named
-
-
-def _chats_evals(project: Any, sid: str, evals: list[dict[str, Any]], roots: dict[str, str]) -> list[dict[str, Any]]:
-    """The records that are a chat's (``chats_own``), each one its job took from another chat marked ``borrowed``."""
-    own, chat = chats_own(project, sid, roots), roots.get(sid, sid)
-    return [{**e, "borrowed": True} if (s := e.get("session_id")) and roots.get(s, s) != chat else e for e in evals if own(e)]
+    return lambda rec: not (s := rec.get("session_id")) or roots.get(s, s) == chat
 
 
 def _self_scored(project: Any) -> dict[str, list[dict[str, Any]]]:
@@ -432,15 +420,17 @@ def _against_base(project: Any, rec: dict[str, Any], evals: list[dict[str, Any]]
     out = {"eval": rec["id"], "model": str(rec.get("version") or rec.get("target") or ""),
            "test": same[0]["id"] if same else rec["id"],  # the same for every score that can be ranked together
            "on": rec.get("dataset"), "metric": s.get("metric"), "value": metric.value(rec),
-           "final": rec.get("slice") == "final", "at": rec.get("time"), "graded": s.get("graded"), "base": None,
+           "final": rec.get("slice") == "final", "split": "train" if rec.get("split") == "train" else rec.get("slice") or rec.get("split"), "at": rec.get("time"), "graded": s.get("graded"), "base": None,
            "higher_is_better": metric.higher_better(rec), "verdict": "no_base"}
-    if rec.get("borrowed"):
-        out["borrowed"] = True
+    if out["split"] in ("train", "practice"):  # learned from, or used to choose between tries: better there is not yet better
+        out["verdict"] = "practice"
     against = next((b for b in same if b["id"] != rec["id"] and untrained_base(b, base)), None)
     if against is None or metric.value(against) is None or out["value"] is None:
         return out
-    out.update(base=metric.value(against), base_eval=against["id"], **({"base_borrowed": True} if against.get("borrowed") else {}))
+    out.update(base=metric.value(against), base_eval=against["id"])
     pair, higher, up = paired(project, rec["id"], against["id"]), out["higher_is_better"], out["value"] - out["base"]
+    if out["verdict"] == "practice":
+        return out
     out["verdict"] = "unclear"
     if pair and pair["rows"] < COVERAGE * pair["of"]:
         out["both"] = {"rows": pair["rows"], "of": pair["of"]}
@@ -599,7 +589,7 @@ def shown(project: Any, chat: str, raw: dict[str, Any], by_job: dict[str, dict[s
              or (r["id"] in linked and t not in known and not untrained_base(r, base))]
     checked = [_against_base(project, r, scores["evals"], base) for r in found]
     checked += [t for m in models if m["kind"] == "version" if (t := _on_tasks(project, chat, m["name"]))]
-    checked.sort(key=lambda s: (s["verdict"] != "no_base", s["final"], float(s["at"] or 0)), reverse=True)
+    checked.sort(key=lambda s: (s["verdict"] != "practice", s.get("split") != "train", s["verdict"] != "no_base", s["final"], float(s["at"] or 0)), reverse=True)
     own = [{**s, "job": j["id"]} for j, _ in mine
            for s in (_dict(j.get("declared")).get("scores") or scores["own"].get(j["id"], []))
            if (s.get("model") in names if s.get("model") else shares.get(j["id"], 1) == 1)]
@@ -645,7 +635,7 @@ def said(r: dict[str, Any]) -> str:
     """One run in a line, for the agent: the same facts the person sees."""
     s, own = r["score"], r["own_scores"]
     words = {"better": "better than the base", "worse": "worse than the base", "unclear": "no clear difference from the base",
-             "no_base": "no base score on the same test"}
+             "no_base": "no base score on the same test", "practice": "on practice or training rows, which does not say it got better"}
     if s:
         score = f"{s['metric'] or 'score'} {s['value']:.4g}" if s["value"] is not None else "scored"
         score += (f" (base {s['base']:.4g})" if s["base"] is not None else "") + f", {words[s['verdict']]}"
@@ -685,7 +675,7 @@ def runs(project: Any, sid: str | None = None) -> dict[str, Any]:
     out, other = [], []
     for chat, jobs in chats.items():
         found, rest = group(jobs, versions, _root_of(project, chat))
-        own = {**scores, "evals": _chats_evals(project, chat, scores["evals"], roots)}
+        own = {**scores, "evals": list(filter(chats_own(project, chat, roots), scores["evals"]))}
         by_job = {j["id"]: j for j in jobs}
         shares: dict[str, int] = {}
         for r in found:

@@ -269,7 +269,7 @@ def data_measure(ctx: ToolContext, dataset: str | None = None, max_tokens: int |
 
     if dataset == "tasks":
         return measure_tasks(ctx)
-    names = Datasets(ctx.project.state).names()
+    names = Datasets(ctx.project.state).mine()
     if dataset and dataset not in names and Path(dataset).suffix.lower() in review.DATA_FILES:
         found = review.named_files(ctx.project, [dataset])
         if not found:

@@ -1,8 +1,8 @@
 """The recipe ledger: how good was each recipe, measured, so recipe choice itself can be scored and learned.
 
     .opentrain/recipes/ledger.jsonl        one row per version scored against its baseline (the newest wins)
-    <OpenTrain home>/recipes/ledger.jsonl  the same rows from every project on this machine, so what one
-                                           project learned picks the next project's recipe
+    <OpenTrain home>/recipes/ledger.jsonl  the same rows from every project on this machine, for the person's
+                                           Recipes page; a chat reads only the rows it made
 
 A row is written whenever a version goes through a gate (``dataset_promote``, ``version_propose``): the
 dataset or goal, the task kind, the method (``prompt``, ``sft``, ``rl``...), the base model and its size, the
@@ -15,8 +15,8 @@ what the version cost to make (dollars, minutes).
 gain minus its gain), with whether that regret is within noise (its interval reaches the highest gain).
 A recipe ladder (``run ladder``) also writes a row per rung scored on its dev slice (``split: "dev"``, training
 rows kept out of training): those show how each rung did, and the scoreboard leaves them out.
-``priors(task_kind, model_size, method)`` reads the machine-wide copy: past results for similar work, which
-``defaults.recipe`` starts from when they beat its defaults.
+``priors(task_kind, model_size, method)``: the chat's past results for similar work, which ``defaults.recipe`` starts
+from when they beat its defaults.
 """
 
 from __future__ import annotations
@@ -64,7 +64,9 @@ def _home_path() -> Path:
 
 def record(state: Path, row: dict[str, Any]) -> dict[str, Any]:
     """Add or replace the row for (version, baseline), here and in the machine-wide copy (keyed by project too)."""
-    row = {"at": time.time(), "project": str(Path(state).resolve()), **row}
+    from opentrain import scope
+
+    row = {"at": time.time(), "project": str(Path(state).resolve()), **({"session_id": sid} if (sid := scope.current()) else {}), **row}
     for path, keys in ((_path(state), ("version", "baseline")), (_home_path(), ("project", "version", "baseline"))):
         rows = [r for r in read_jsonl(path, tolerant=True) if any(r.get(k) != row.get(k) for k in keys)]
         write_jsonl(path, [*rows, row])
@@ -72,15 +74,25 @@ def record(state: Path, row: dict[str, Any]) -> dict[str, Any]:
 
 
 def rows_of(state: Path) -> list[dict[str, Any]]:
-    return read_jsonl(_path(state), tolerant=True)
+    from opentrain import scope
+
+    return [r for r in read_jsonl(_path(state), tolerant=True) if scope.made_here(r.get("session_id"))]
+
+
+def kept() -> list[dict[str, Any]]:
+    """The rows of the machine-wide copy; in a chat only its own: what another chat or project measured never picks a
+    setting here."""
+    from opentrain import scope
+
+    return [r for r in read_jsonl(_home_path(), tolerant=True) if scope.made_here(r.get("session_id"))]
 
 
 def priors(task_kind: str, model_size: float | None, method: str | None = None) -> list[dict[str, Any]]:
-    """Past results from every project on this machine for the same task kind and method on a base model of
+    """Past results (in a chat its own, ``kept``) for the same task kind and method on a base model of
     similar size (half to twice ``model_size`` billions of parameters), newest first. Each row has the recipe it
     trained with (``recipe``), its held-out gain (``delta`` with its 95% ``ci``), ``cost_usd`` and ``minutes``."""
     out = []
-    for r in read_jsonl(_home_path(), tolerant=True):
+    for r in kept():
         if r.get("task_kind") != task_kind or (method and str(r.get("method") or "").split(":")[0] != method):
             continue
         size = r.get("model_b")

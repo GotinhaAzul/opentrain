@@ -118,7 +118,9 @@ def checks(state: Path) -> list[dict[str, Any]]:
 def summaries(state: Path, session_id: str | None = None) -> list[dict[str, Any]]:
     """The newest check per source (this chat's when it has any), numbers only."""
     every = checks(state)
-    mine = [c for c in every if session_id and c.get("session_id") == session_id]
+    from opentrain import scope
+
+    mine = [c for c in every if session_id and scope.same(c.get("session_id"), session_id)]
     seen, out = set(), []
     for c in mine or every:
         if c["source"] in seen:

@@ -194,11 +194,14 @@ def _machine() -> dict[str, Any]:
     return found
 
 
-def _data(project: Any) -> list[str]:
+def _data(project: Any, sid: str | None = None) -> list[str]:
+    from opentrain import scope
     from opentrain.data.datasets import Datasets
 
     out = []
-    every = Datasets(project.state).list()
+    ds = Datasets(project.state)
+    with scope.chat(project, sid):
+        every = [ds.meta(n) for n in ds.mine()]
     for m in every[:8]:
         c = m.get("counts") or {}
         out.append(f"{m['name']} ({c.get('train', 0)} rows, {c.get('labelled', 0)} labelled, "
@@ -225,7 +228,7 @@ def capabilities(project: Any = None, sid: str | None = None) -> dict[str, Any]:
     """What this machine and chat can use, now. Never raises."""
     caps = dict(_safe(_machine, {}))
     if project is not None:
-        caps["data"] = _safe(lambda: _data(project), [])
+        caps["data"] = _safe(lambda: _data(project, sid), [])
         caps["budget"] = _safe(lambda: _budget(project, sid), "")
     return caps
 

@@ -98,7 +98,7 @@ def _kind(ctx) -> str:
         from opentrain.recipes.defaults import task_kind
 
         ds = Datasets(ctx.project.state)
-        metas = ds.list()
+        metas = [ds.meta(n) for n in ds.mine()]
         name = (data.get("used") or {}).get("dataset")
         if not (name and ds.exists(name)) and metas:
             name = max(metas, key=lambda m: float(m.get("created") or 0))["name"]
@@ -1487,7 +1487,8 @@ def project_data(ctx) -> dict[str, str]:
     try:
         from opentrain.data.datasets import Datasets
 
-        for m in Datasets(state).list():
+        ds = Datasets(state)
+        for m in map(ds.meta, ds.mine()):
             c = m.get("counts") or {}
             out[m["name"]] = f"{c.get('train', 0)} rows, {c.get('heldout', 0)} held out"
     except Exception:  # noqa: BLE001 - no datasets here

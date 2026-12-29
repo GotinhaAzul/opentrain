@@ -620,6 +620,12 @@ class Jobs:
                                                      **({} if j.get("serving_app") else {"serving_app": app})})
 
         def work() -> None:
+            from opentrain import scope
+
+            with scope.chat(self.project, session_id):  # its work, and what it says when it ends
+                _work()
+
+        def _work() -> None:
             from opentrain.kernel.progress import (
                 Cancelled,
                 observing,

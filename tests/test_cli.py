@@ -186,7 +186,7 @@ def test_jobs_stop_keeps_what_a_training_job_trained_unless_told_not_to():
     assert top._stopped_line({"running": [{"kind": "train", "id": "j1", "title": "sft"}]}).endswith(
         "stop it: ot jobs stop job_id=j1")
     asked = []
-    jobs = types.SimpleNamespace(cancel=lambda jid, by, keep: asked.append(keep) or {"id": jid, "state": "running"})
+    jobs = types.SimpleNamespace(get=lambda jid: {"id": jid}, cancel=lambda jid, by, keep: asked.append(keep) or {"id": jid, "state": "running"})
     ctx = types.SimpleNamespace(project=types.SimpleNamespace(services={"jobs": jobs}))
     job_stop(ctx, "j1")
     job_stop(ctx, "j1", keep=False)

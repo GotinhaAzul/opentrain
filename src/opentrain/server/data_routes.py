@@ -70,13 +70,17 @@ async def list_datasets(request: web.Request):
 
 @routes.get("/api/dataset/{name}")
 async def get_dataset(request: web.Request):
+    from opentrain import scope
     from opentrain.evals.datasets import list_evals
     from opentrain.kernel.tools.data import summarize
-    from opentrain.kernel.training_runs import chats_own
 
     p, name, sid = project_of(request), request.match_info["name"], request.query.get("session")
-    own = chats_own(p, sid) if sid else None  # inside a chat: its own scores on the shared dataset
     ds = _datasets(request)
+    with scope.chat(p, sid):  # inside a chat: its own datasets, and its own scores on one
+        if sid and ds.exists(name) and name not in ds.mine():
+            if (other := elsewhere(p, request, ds.chat_of(name))) is not None:
+                return other
+        facts, evs = summarize(p.state, name), list_evals(p.state, name)[:50]
     meta = await _run(ds.meta, name)
     rows = await _run(ds.rows, name)
     q = request.query.get("q", "").lower().strip()
@@ -84,9 +88,9 @@ async def get_dataset(request: web.Request):
         rows = [r for r in rows if q in r["id"].lower() or any(q in m["content"].lower() for m in r["messages"])]
     offset = max(0, int(request.query.get("offset", 0)))
     limit = max(1, min(int(request.query.get("limit", 50)), 500))
-    return ok({**summarize(p.state, name, own), "grader_spec": meta.get("grader"), "system": meta.get("system") or "",
+    return ok({**facts, "grader_spec": meta.get("grader"), "system": meta.get("system") or "",
                "sources": meta.get("sources", []), "total": len(rows), "offset": offset,
-               "rows": rows[offset: offset + limit], "evals": [e for e in list_evals(p.state, name) if not own or own(e)][:50]})
+               "rows": rows[offset: offset + limit], "evals": evs})
 
 
 @routes.post("/api/dataset/{name}/upload")
@@ -208,13 +212,11 @@ async def list_all_evals(request: web.Request):
 async def get_eval(request: web.Request):
     from opentrain.data.datasets import Datasets, prompt_text, reference_of
     from opentrain.evals.datasets import answers, get
-    from opentrain.kernel.training_runs import chats_own
 
     p = project_of(request)
     rec = await _run(get, p.state, request.match_info["eid"])
-    if sid := request.query.get("session"):
-        if (other := elsewhere(p, request, rec.get("session_id"), own=chats_own(p, sid)(rec))) is not None:
-            return other
+    if (other := elsewhere(p, request, rec.get("session_id"))) is not None:
+        return other
     if rec["split"] == "train":  # training rows and answers to them may be shown
         ans = {a["id"]: a for a in await _run(answers, p.state, rec["id"])}
         rows = {r["id"]: r for r in Datasets(p.state).rows(rec["dataset"])}
@@ -314,7 +316,6 @@ async def board_view(request: web.Request):
 async def board_grid(request: web.Request):
     from opentrain.app.board import grid
     from opentrain.data.datasets import DatasetError
-    from opentrain.kernel.training_runs import chats_own
 
     p = project_of(request)
     name = request.query.get("dataset")
@@ -324,6 +325,8 @@ async def board_grid(request: web.Request):
     if reveal:  # the rows' text and the answers to them: the person's own browser only
         person_only(request)
     try:
+        from opentrain.kernel.training_runs import chats_own
+
         sid = request.query.get("session")  # one chat's own scores
         return ok(await asyncio.to_thread(grid, p.state, name, reveal=reveal, own=chats_own(p, sid) if sid else None))
     except DatasetError as exc:

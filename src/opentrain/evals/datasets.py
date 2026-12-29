@@ -125,7 +125,10 @@ def _seal_file(state: Path, dataset: str) -> Path:
 def _own_scored(state: Path, dataset: str) -> bool:
     """A model has been scored on these held-out rows under this name: a practice, held-out or final eval exists.
     A seal alone is not a score (``eval freeze`` writes one before any model runs)."""
-    return any(e["split"] != "train" for e in list_evals(state, dataset))
+    from opentrain import scope
+
+    with scope.everyone():  # whoever scored on them, the rows are fixed
+        return any(e["split"] != "train" for e in list_evals(state, dataset))
 
 
 def _content_of(state: Path, dataset: str) -> str | None:
@@ -166,16 +169,20 @@ def heldout_evaluated(state: Path, dataset: str) -> bool:
 def scored_before(state: Path, dataset: str) -> dict[str, Any]:
     """How often these held-out rows were scored, under every name they have (``twins``): held-out evals saved,
     by dataset, and each grader they were scored with."""
+    from opentrain import scope
     from opentrain.evals.graders import describe
 
     names = [dataset, *twins(state, dataset)]
-    recs = [r for n in names for r in _records(state, n) if r.get("split") == "heldout" and not _cancelled(r)]
+    with scope.everyone():
+        every = [r for n in names for r in _records(state, n)]
+    recs = [r for r in every if r.get("split") == "heldout" and not _cancelled(r)]
+    own = [r for r in recs if scope.ours(r.get("session_id"))]  # another chat's count, never under which name or grader
     graders: list[str] = []
-    for r in recs:
+    for r in own:
         d = describe(r.get("grader") or {"type": "judge"})
         if d not in graders:
             graders.append(d)
-    return {"evals": len(recs), "datasets": {n: sum(1 for r in recs if r["dataset"] == n) for n in names},
+    return {"evals": len(recs), "datasets": {n: k for n in names if (k := sum(1 for r in own if r["dataset"] == n)) or n == dataset},
             "graders": graders}
 
 
@@ -185,8 +192,8 @@ def scored_line(state: Path, dataset: str) -> str:
     if not s["evals"]:
         return ""
     where = ", ".join(f"{n} {k} times" for n, k in s["datasets"].items() if k)
-    return (f"{dataset}'s held-out rows have been scored in {s['evals']} held-out evals ({where}) under "
-            + ("grader " if len(s["graders"]) == 1 else "graders ") + "; ".join(s["graders"]) + ".")
+    return (f"{dataset}'s held-out rows have been scored in {s['evals']} held-out evals" + (f" ({where})" if where else "")
+            + (" under " + ("grader " if len(s["graders"]) == 1 else "graders ") + "; ".join(s["graders"]) if s["graders"] else "") + ".")
 
 
 def approve_grader(state: Path, dataset: str, spec: dict[str, Any], directory: Path | None) -> None:
@@ -204,7 +211,10 @@ def pin_judge(state: Path, dataset: str, judge_model: str | None) -> None:
     ds = Datasets(state)
     spec = ds.meta(dataset).get("grader") or {"type": "judge"}
     if spec.get("type") == "judge" and not spec.get("model"):
-        ds.update_meta(dataset, grader={**spec, "model": judge_model or DEFAULT_JUDGE})
+        from opentrain import scope
+
+        with scope.everyone():  # naming the judge that is about to grade changes nobody's data
+            ds.update_meta(dataset, grader={**spec, "model": judge_model or DEFAULT_JUDGE})
 
 
 HELDOUT_EVALS = 3
@@ -760,7 +770,9 @@ def get(state: Path, eval_id: str) -> dict[str, Any]:
 
 
 def _records(state: Path, dataset: str | None = None, target: str | None = None) -> list[dict[str, Any]]:
-    """Every saved eval (whole records), newest first."""
+    """Every saved eval (whole records), newest first: in a chat, its own and those made in no chat (``scope``)."""
+    from opentrain import scope
+
     d = _dir(state)
     out = []
     for p in sorted(d.glob("eval_*.json"), reverse=True) if d.exists() else []:
@@ -768,7 +780,7 @@ def _records(state: Path, dataset: str | None = None, target: str | None = None)
             rec = json.loads(p.read_text())
         except ValueError:
             continue
-        if (dataset and rec["dataset"] != dataset) or (target and rec["target"] != target):
+        if (dataset and rec["dataset"] != dataset) or (target and rec["target"] != target) or not scope.ours(rec.get("session_id")):
             continue
         out.append(rec)
     return out
@@ -869,7 +881,7 @@ def with_heldout(state: Path, exclude: str | None = None) -> list[tuple[str, int
     """The project's datasets that have held-out rows, with how many: where a model can be measured."""
     ds = Datasets(state)
     out = []
-    for n in ds.names():
+    for n in ds.mine():
         if n == exclude:
             continue
         try:

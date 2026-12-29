@@ -329,7 +329,7 @@ def test_stopped_before_any_step_was_reported_names_no_step(project):
     assert "stopped early ·" in tr.said(tr.runs(project)["runs"][0])
 
 
-def test_another_chats_score_of_the_same_model_is_not_this_chats_unless_its_job_names_it(project):
+def test_another_chats_score_of_the_same_model_is_never_this_chats(project):
     other, sub = project.store.create("session", {"title": "Other"})["id"], project.store.create("session", {"parent_id": project.sid})["id"]
     job(project, declared={"model": "mine"})
     score(project, "eval_1", "org/base", 10, session_id=other)
@@ -337,12 +337,11 @@ def test_another_chats_score_of_the_same_model_is_not_this_chats_unless_its_job_
     assert tr.runs(project)["runs"][0]["score"] is None
     score(project, "eval_3", "mine", 36, session_id=sub)  # its subagent's is its own
     assert tr.runs(project)["runs"][0]["score"]["verdict"] == "no_base"
-    ladder = job(project, "ladder", result={"heldout": {"baseline_eval": "eval_1"}})  # a ladder held its winner to it
-    assert tr.chats_own(project, ladder["session_id"])({"id": "eval_1", "session_id": "ses_other"})
-    project.store.delete("job", ladder["id"])
-    job(project, "eval", result={"final": {"org/base": {"eval": "eval_1"}}})  # this chat's own job reused that score
+    job(project, "eval", result={"eval": "eval_1"})  # nor when a job here names it: each chat scores its own base
     s = tr.runs(project)["runs"][0]["score"]
-    assert s["verdict"] == "better" and s["base_borrowed"] and "borrowed" not in s
+    assert s["verdict"] == "no_base"
+    score(project, "eval_4", "org/base", 10, session_id=project.sid)
+    assert tr.runs(project)["runs"][0]["score"]["verdict"] == "better"
 
 
 def rows(p, name, target, passed, session=None):
@@ -380,3 +379,29 @@ def test_a_framework_nobody_recorded_is_said_as_asked_for(project):
     assert by() == "opentrain"
     trainers_file(project, j, framework="unsloth")
     assert by() == "opentrain" and "with Unsloth" in tr.said(tr.runs(project)["runs"][0])
+
+
+def test_doing_better_on_training_rows_is_never_better(project):
+    job(project, declared={"model": "mine"})
+    score(project, "eval_1", "org/base", 10, split="train", session_id=project.sid)
+    score(project, "eval_2", "mine", 45, split="train", session_id=project.sid)
+    r = tr.runs(project)["runs"][0]
+    assert r["score"]["verdict"] == "practice" and "does not say it got better" in tr.said(r)
+
+
+def test_a_comparison_is_not_paid_twice(project):
+    from opentrain.kernel.spend import Ledger, chat_summary, open_chat_run
+
+    project.session = lambda sid: project.store.get("session", sid)
+    Ledger(project.state).charge(6.0, "evals", open_chat_run(project, project.sid))
+    parent = job(project, "eval", cost_usd=6.5, own_usd=0.5)  # it also paid for averaging adapters
+    for _ in range(2):
+        job(project, "eval", under=parent["id"], cost_usd=3.0)
+    assert chat_summary(project, project.sid)["total_usd"] == 6.5
+
+
+def test_doing_better_on_practice_is_not_better_until_the_test_says_so(project):
+    job(project, declared={"model": "mine"})
+    for i, (who, good) in enumerate((("org/base", 10), ("mine", 38))):
+        score(project, f"eval_{i}", who, good, slice="practice", session_id=project.sid)
+    assert tr.runs(project)["runs"][0]["score"]["verdict"] == "practice"

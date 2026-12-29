@@ -87,6 +87,7 @@ def _average(ctx: ToolContext, vs: list[Any], dataset: str, job: JobContext, run
     finally:
         runs.other_usd += (time.time() - t0) * modal_backend.AVERAGE_RATE
         job.cost(runs.spent(), "evals")
+        job.note(own_usd=round(runs.other_usd, 4))  # what the comparison paid for itself, beside its evals
     serving = {k: x for k, x in (vs[0].serving or {}).items() if k in ("thinking", "trained_system")}
     v = reg.add(run_id=None, base_model=vs[0].base_model, backend="modal", checkpoint=f"modal://{name}",
                 serving={**serving, "lora_rank": made["rank"]}, dataset=dataset, session_id=ctx.session_id,
@@ -231,6 +232,8 @@ async def general_check(ctx: ToolContext, version: str) -> ToolResult:
     D._model_ok(ctx, v.version)
     try:
         name = await asyncio.to_thread(G.ensure, state, thinking_for(v.base_model, (v.serving or {}).get("thinking")))
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
     except Exception as exc:  # noqa: BLE001 - the network or the source, said as it is
         raise ToolError(f"the general check's questions could not be fetched from Hugging Face: {exc}") from None
     todo = [m for m in (base, v.version) if latest(state, name, m) is None]

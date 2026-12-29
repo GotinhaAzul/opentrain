@@ -477,9 +477,9 @@ def base_score(project: Any, sid: str, target: Any = None) -> dict[str, Any] | N
         recs = [r for r in _records(project.state) if r.get("session_id") in chats and r.get("split") == "heldout"
                 and is_base(r.get("target"), base) and (r.get("target") == base or r.get("untrained"))]
         if t.get("test"):
-            from opentrain.evals.frozen import report
+            from opentrain.evals.frozen import report_of
 
-            on = {x["dataset"] for x in report(project.state, sid)["tests"] if x["id"] == t["test"]}
+            on = {x["dataset"] for x in report_of(project, sid)["tests"] if x["id"] == t["test"]}
             recs = [r for r in recs if r.get("dataset") in on]
         if t.get("dataset"):
             recs = [r for r in recs if r.get("dataset") == t["dataset"]]

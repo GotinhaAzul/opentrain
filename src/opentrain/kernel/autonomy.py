@@ -234,9 +234,9 @@ def _target_reads(project: Any, sid: str, t: dict[str, Any]) -> list[dict[str, A
 
     rows = _delivered(project, sid)
     if t.get("test") or t.get("dataset"):
-        from opentrain.evals.frozen import report
+        from opentrain.evals.frozen import report_of
 
-        on = {x["id"] for x in report(project.state, sid)["tests"]
+        on = {x["id"] for x in report_of(project, sid)["tests"]
               if t.get("test") in (None, x["id"]) and t.get("dataset") in (None, x["dataset"])}
         rows = [d for d in rows if d["test"] in on]
     name = " ".join(str(t.get("metric") or "").split()).lower()
@@ -319,10 +319,10 @@ def intervals(project: Any, sid: str) -> str:
     out = []
     try:
         from opentrain.evals.datasets import get
-        from opentrain.evals.frozen import report
+        from opentrain.evals.frozen import report_of
         from opentrain.kernel import metric
 
-        for t in report(project.state, sid)["tests"]:
+        for t in report_of(project, sid)["tests"]:
             f = t["final"]
             pick = f["scores"].get(f.get("pick") or "") if f["scored"] else None
             if not pick:
@@ -353,9 +353,11 @@ def scores(project: Any, sid: str) -> str:
     """The final report's scores line, filled from the eval record (``evals.frozen.report_line``), copied as given:
     a number the agent writes elsewhere is a note, and missing evidence reads UNVERIFIED."""
     try:
+        from opentrain import scope
         from opentrain.evals.frozen import report_line
 
-        line = report_line(project.state, sid)
+        with scope.chat(project, sid):
+            line = report_line(project.state, sid)
     except Exception:  # noqa: BLE001 - the report is written without it
         line = "UNVERIFIED: the eval record could not be read"
     iv = intervals(project, sid)

@@ -233,13 +233,22 @@ def _tool_call(live, name, tool, args):
 def test_dataset_tools_end_to_end(live, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(live.proj / "xdg"))
     (live.proj / "qa.jsonl").write_text("".join(json.dumps({"q": f"capital {i}", "a": "done"}) + "\n" for i in range(30)))
-    t, _ = _tool_call(live, "dt1", "dataset_import", {"name": "qa", "path": "qa.jsonl", "input_key": "q",
-                                                      "output_key": "a"})
+    from test_tools import ALLOW
+
+    c = live.client(live.proj)
+    ScriptedProvider.register("dt1", [
+        [{"tool": "dataset_import", "input": {"name": "qa", "path": "qa.jsonl", "input_key": "q", "output_key": "a"}}],
+        [{"tool": "dataset_edit", "input": {"name": "qa", "grader": {"type": "exact"}}}], ["ok"]])
+    s = c.post("/api/session", {"model": "scripted/dt1", "permissions": ALLOW})
+    c.post(f"/api/session/{s['id']}/prompt", {"text": "go"})
+    c.post(f"/api/session/{s['id']}/wait", {"timeout": 30})
+    t, edit = [p["tool"] for m in c.get(f"/api/session/{s['id']}/message") for p in m["parts"] if p["type"] == "tool"]
     assert t["state"] == "completed", t
     out = json.loads(t["output"])
     assert out["counts"]["train"] + out["counts"]["heldout"] == 30
-    t, _ = _tool_call(live, "dt2", "dataset_edit", {"name": "qa", "grader": {"type": "exact"}})
-    assert json.loads(t["output"])["grader"] == "exact match"
+    assert json.loads(edit["output"])["grader"] == "exact match"
+    t, _ = _tool_call(live, "dt2", "dataset_edit", {"name": "qa", "grader": {"type": "judge"}})  # from another chat
+    assert t["state"] == "error" and "another chat's dataset" in t["error"]
     t, _ = _tool_call(live, "dt3", "dataset_show", {"name": "qa", "limit": 2})
     shown = json.loads(t["output"])
     assert len(shown["rows"]) == 2 and "sealed" in shown["note"]

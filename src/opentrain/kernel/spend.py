@@ -402,8 +402,7 @@ def chat_summary(project: Any, session_id: str | None) -> dict[str, float]:
             if usd > 0:
                 said = "running" if j.get("state") == "running" else _SAID.get(j.get("cost_source"), "accrued")
                 add(usd, f"{'billed' if j.get('cost_source') in ('modal', 'runpod') else said}_usd")
-    # a ladder's figure is its jobs' again, and stays at their estimates when their bills come in
-    own = [(own_cost(j, jobs), j.get("cost_source") in ("modal", "runpod")) for j in jobs if j.get("kind") != "ladder"]
+    own = [(own_cost(j, jobs), j.get("cost_source") in ("modal", "runpod") or bool(j.get("own_usd"))) for j in jobs]
     # a GPU provider's bill is held to the GPU entries alone, so what an API cost never hides what is missing
     if (short := max(sum(c for c, _ in own) - out["total_usd"], sum(c for c, gpu in own if gpu) - out["gpu_usd"])) > 0.00005:
         add(short, "billed_usd")

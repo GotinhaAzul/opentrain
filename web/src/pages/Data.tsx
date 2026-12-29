@@ -1,3 +1,4 @@
+import { Elsewhere, type Other } from "./Elsewhere";
 import { availableName } from "./names";
 import { useResource } from "../useResource";
 import { fillComposer } from "./Composer";
@@ -177,7 +178,7 @@ export function DatasetView({ name, onNew }: { name: string; onNew?: () => void 
   const [offset, setOffset] = useState(0);
   const PAGE = 50;
   const { sid } = useApp();
-  const { data, error, reload } = useAsync(() => api.get<Detail>(`/api/dataset/${name}?offset=${offset}&limit=${PAGE}&q=${encodeURIComponent(q)}${sid ? `&session=${encodeURIComponent(sid)}` : ""}`), [name, offset, q, sid]);
+  const { data, error, reload } = useAsync(() => api.get<Detail & Other>(`/api/dataset/${name}?offset=${offset}&limit=${PAGE}&q=${encodeURIComponent(q)}${sid ? `&session=${encodeURIComponent(sid)}` : ""}`), [name, offset, q, sid]);
   const [open, setOpen] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [grading, setGrading] = useState(false);
@@ -189,6 +190,7 @@ export function DatasetView({ name, onNew }: { name: string; onNew?: () => void 
 
   if (error) return <Empty title="Dataset not found">{error}</Empty>;
   if (!data) return <div className="row muted"><span className="spinner" /> loading…</div>;
+  if (data.elsewhere) return <Elsewhere what="dataset" of={data.elsewhere} page="data" id={name} />;
 
   const remove = async () => {
     if (!confirm(`Remove ${selected.size} rows from ${name}?`)) return;

@@ -1037,6 +1037,7 @@ def _locked(fn: Any) -> Any:
         with _LOCKS_GUARD:
             lock = _LOCKS.setdefault(key, threading.RLock())
         with lock:
+            self._may_change(name)
             return fn(self, name, *args, **kwargs)
 
     return run
@@ -1055,6 +1056,77 @@ class Datasets:
 
     def names(self) -> list[str]:
         return sorted(p.name for p in self.root.iterdir() if (p / "meta.json").exists()) if self.root.exists() else []
+
+    NOBODY = "gone"
+    """The owner of a dataset from before chats were recorded that no chat here made: no chat lists it."""
+
+    KEPT = "opentrain"
+    """The owner of the general check, the one test set OpenTrain keeps for every chat: public questions, the same for all.
+    Any chat scores on it, none changes it, and the scores are each chat's own."""
+
+    KEPT_NAMES = ("general-check", "general-check-thinking")
+
+    def chat_of(self, name: str) -> str | None:
+        """The chat that made a dataset; None when it was made in no chat, so it is everyone's."""
+        owner = self.meta(name).get("session_id")
+        return None if owner in (self.NOBODY, self.KEPT) else owner
+
+    def mine(self) -> list[str]:
+        """In a chat: the datasets it made or trains on, and those made in no chat. Everywhere else, all of them."""
+        from opentrain import scope
+
+        if scope.current() is None:
+            return self.names()
+        metas = {n: self.meta(n) for n in self.names()}
+        if old := {n for n, m in metas.items() if "session_id" not in m}:  # once: from before this was recorded
+            for n, owner in self._makers({n: metas[n] for n in old}).items():
+                metas[n] = self._write_owner(n, owner)
+        used = scope.datasets_used()
+        return [n for n, m in metas.items() if n in used
+                or (m["session_id"] not in (self.NOBODY, self.KEPT) and scope.ours(m["session_id"]))]
+
+    def _makers(self, old: dict[str, dict[str, Any]]) -> dict[str, str]:
+        """Who made each dataset from before that was recorded."""
+        from opentrain import scope
+
+        made = scope.makers({n: float(m.get("created") or 0) for n, m in old.items()})
+        return {n: self.KEPT if self.is_kept(n, m) else made.get(n, self.NOBODY) for n, m in old.items()}
+
+    def is_kept(self, name: str, meta: dict[str, Any]) -> bool:
+        """Whether a dataset is really the general check, and not one that only has its name."""
+        return (name in self.KEPT_NAMES and (meta.get("grader") or {}).get("type") == "rules" and bool(meta.get("inference"))
+                and any(s.get("hf") == "cais/mmlu + google/IFEval" for s in meta.get("sources") or []))
+
+    def _write_owner(self, name: str, owner: str) -> dict[str, Any]:
+        from opentrain import scope
+
+        with scope.everyone():
+            return self._own(name, owner)
+
+    @_locked
+    def _own(self, name: str, owner: str) -> dict[str, Any]:
+        meta = {**self.meta(name), "session_id": owner}
+        (self._dir(name) / "meta.json").write_text(json.dumps(meta, indent=2))
+        return meta
+
+    def _may_change(self, name: str) -> None:
+        from opentrain import scope
+
+        if not scope.current():
+            return
+        if not self.exists(name):
+            if name in self.KEPT_NAMES:
+                raise DatasetError(f"{name} is the name of OpenTrain's own general check: use another name")
+            return
+        meta = self.meta(name)
+        if "session_id" not in meta:  # this one alone: its lock is held, and another's may be held by who waits for it
+            meta = self._write_owner(name, self._makers({name: meta})[name])
+        if meta["session_id"] == self.KEPT:
+            raise DatasetError(f"{name} is the general check every chat scores on: use it, but do not change it. "
+                               "Save your rows under a new name")
+        if not scope.ours(self.chat_of(name)):
+            raise DatasetError(f"{name} is another chat's dataset: this chat can read it and train on it, not change it. "
+                               "Save your rows under a new name")
 
     TRACES = "traces"
     """The mix name for the person's agent sessions, already turned into chat examples (``traces import``): a dataset
@@ -1132,9 +1204,11 @@ class Datasets:
         their scores down by (kept in each row's ``meta`` and recorded on the dataset). Each new row records where
         it came from (``provenance``: the ``source`` given, without its counts).
         """
+        from opentrain import scope
+
         d = self._dir(name)
         meta = self.meta(name) if self.exists(name) else {
-            "name": name, "description": description or "", "created": time.time(), "sources": [],
+            "name": name, "description": description or "", "created": time.time(), "session_id": scope.current(), "sources": [],
             "grader": {"type": "judge"}, "system": system or ""}
         if description:
             meta["description"] = description

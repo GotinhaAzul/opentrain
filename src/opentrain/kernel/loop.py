@@ -239,9 +239,11 @@ def _now() -> float:
 def _recorded_scores(project: Any, sid: str) -> dict[str, Any] | None:
     """The report card's scores, from the eval record rather than the report's prose (``evals.frozen.report``)."""
     try:
+        from opentrain import scope
         from opentrain.evals.frozen import report, report_line
 
-        return {**report(project.state, sid), "line": report_line(project.state, sid)}
+        with scope.chat(project, sid):
+            return {**report(project.state, sid), "line": report_line(project.state, sid)}
     except Exception:  # noqa: BLE001 - the card shows without them
         log.exception("recorded scores for %s", sid)
         return None

@@ -647,10 +647,11 @@ def project_status(project: Any, session_id: str | None = None) -> dict[str, Any
     tf = trainfile.for_chat(project, session_id)
     reg = Registry(state)
     cur = reg.current()
-    jobs = project.services["jobs"].list(active=True)
+    from opentrain import scope
     from opentrain.data.datasets import Datasets
     from opentrain.kernel.tools.data import summarize
 
+    jobs = [j for j in project.services["jobs"].list(active=True) if scope.ours(j.get("session_id"))]
     return {
         "trainfile": str(tf_path) if tf_path else "none (defaults apply; `status init` writes one)",
         "policy": {"promote": tf.promote, "trainer": tf.trainer,
@@ -664,7 +665,7 @@ def project_status(project: Any, session_id: str | None = None) -> dict[str, Any
                   "project": summary(state, None),
                   "covers": "GPU time (training, serving, scoring) and API calls made by jobs; running work counts "
                             "at its estimate until it settles.", "limit_usd": limit(state, chat_run_id(project, session_id))},
-        "datasets": [summarize(state, n) for n in Datasets(state).names()],
+        "datasets": [summarize(state, n) for n in Datasets(state).mine()],
         "training_readiness": {
             "sft_requires_mined_tasks": False,
             "sft_traces_imported": any((state / "traces" / n).exists() and (state / "traces" / n).stat().st_size
@@ -679,7 +680,7 @@ def project_status(project: Any, session_id: str | None = None) -> dict[str, Any
         "live": {"version": cur.version if cur else None, "pinned": live_version(state),
                  "base_model": cur.base_model if cur else tf.base_model},
         "versions": [{"version": v.version, "decision": v.decision, "base_model": v.base_model}
-                     for v in reg.versions()[-5:]],
+                     for v in scope.own_versions(reg.versions())[-5:]],
         "sandbox": _sandbox(),
         **({"recipe_scoreboard": board} if (board := _scoreboard(state)) else {}),
         "jobs_running": [{"id": j["id"], "kind": j["kind"], "title": j["title"], "progress": j.get("progress"),
@@ -2354,11 +2355,12 @@ def rendering_note(base: str, method: str, extra: dict[str, Any] | None) -> str:
 
 
 def jobs_list(ctx: ToolContext, active_only: bool = False) -> Any:
+    from opentrain import scope
     from opentrain.kernel.jobs import seen_line
 
     return [{**{k: j.get(k) for k in ("id", "kind", "title", "state", "progress", "progress_of", "detail", "cost_usd", "version",
                                       "error")}, **({"seen": line} if (line := seen_line(j)) else {})}
-            for j in _jobs(ctx).list(active=active_only)[:20]]
+            for j in [j for j in _jobs(ctx).list(active=active_only) if scope.ours(j.get("session_id"))][:20]]
 
 
 RUNNING_NOTE = "Still running. Its result wakes you with its report when it ends."
@@ -2410,6 +2412,7 @@ def job_watch(ctx: ToolContext, job_id: str, wake_on_attempts: str | int) -> Any
     j = _jobs(ctx).get(job_id)
     if not j:
         raise ToolError(f"no job {job_id}")
+    _changeable(ctx, job_id)
     if j.get("state") in ("succeeded", "failed", "cancelled"):
         raise ToolError(f"{job_id} has ended ({j['state']}): nothing more will wake you from it")
     if not j.get("experiment") and j.get("kind") not in ("sample", "eval"):
@@ -2472,6 +2475,7 @@ def job_charts(ctx: ToolContext, job_id: str, view: list[dict[str, Any]] | None 
 
     j = _jobs(ctx).get(job_id)
     if view is not None:
+        _changeable(ctx, job_id)
         graphs = views.check(view, lambda o: ctx.project.store.get("job", o) is not None)
         ctx.project.store.update("job", job_id, {"views": graphs})
         j = _jobs(ctx).get(job_id)
@@ -2540,7 +2544,15 @@ def _job_command(ctx: ToolContext, **kw: Any) -> ToolResult:
     return job_command(ctx, **kw)
 
 
+def _changeable(ctx: ToolContext, job_id: str) -> None:
+    from opentrain import scope
+
+    if not scope.ours(_jobs(ctx).get(job_id).get("session_id")):
+        raise ToolError(f"{job_id} is another chat's work: only that chat, or the person, changes or stops it")
+
+
 def job_stop(ctx: ToolContext, job_id: str, keep: bool = True) -> Any:
+    _changeable(ctx, job_id)
     j = _jobs(ctx).cancel(job_id, by="the agent (job_stop)", keep=bool(keep))
     return {"id": j["id"], "state": j["state"], "detail": j.get("detail")}
 
@@ -2696,10 +2708,13 @@ def eval_request(ctx: ToolContext, version: str, where: str = "auto",
 
 
 def version_propose(ctx: ToolContext, version: str) -> Any:
+    from opentrain import scope
     from opentrain.evals.registry import Registry
     from opentrain.kernel.integrity import provenance
 
     srv = _server(ctx)
+    if (v := next((v for v in Registry(ctx.project.state).versions() if v.version == version), None)) and scope.others_version(v):
+        raise ToolError(f"{version} is another chat's model: only that chat, or the person on its page, decides on it")
     held = _dataset_evidence(ctx.project.state, version)
     if held:
         from opentrain.data.tasks import HeldoutStore
@@ -2752,6 +2767,7 @@ def version_register(ctx: ToolContext, source: str, base_model: str | None = Non
 
 
 def versions(ctx: ToolContext) -> Any:
+    from opentrain import scope
     from opentrain.evals.registry import Registry
     from opentrain.serve.serving import live_version
 
@@ -2759,7 +2775,7 @@ def versions(ctx: ToolContext) -> Any:
     cur = reg.current()
     return {"current": cur.version if cur else None, "pinned": live_version(ctx.project.state),
             "versions": [{"version": v.version, "decision": v.decision, "base_model": v.base_model,
-                          "backend": v.backend, "run_id": v.run_id} for v in reg.versions()]}
+                          "backend": v.backend, "run_id": v.run_id} for v in scope.own_versions(reg.versions())]}
 
 
 def version_use(ctx: ToolContext, version: str) -> Any:

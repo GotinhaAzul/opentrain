@@ -56,11 +56,11 @@ function standing(r: TrainingRun): [State, string] {
   if (isLive(r)) return ["busy", r.state === "scoring" ? "Scoring" : "Training"];
   if (r.state === "failed") return ["bad", "Failed"];
   if (r.stopped_early) return ["warn", "Stopped early"];
-  if (r.score) return ({ better: ["good", "Better than the base"], worse: ["bad", "Worse than the base"], unclear: ["plain", "No clear change"], no_base: ["plain", "Scored"] } as Record<string, [State, string]>)[r.score.verdict];
+  if (r.score) return ({ better: ["good", "Better than the base"], worse: ["bad", "Worse than the base"], unclear: ["plain", "No clear change"], no_base: ["plain", "Scored"], practice: ["plain", "No test score yet"] } as Record<string, [State, string]>)[r.score.verdict];
   return r.state === "stopped" ? ["plain", "Stopped"] : ["plain", "Finished"];
 }
 
-const SIDE: Record<string, string> = { better: "Better than the base", worse: "Worse than the base", unclear: "Too close to the base to call", no_base: "The base was not scored on this test" };
+const SIDE: Record<string, string> = { better: "Better than the base", worse: "Worse than the base", unclear: "Too close to the base to call", no_base: "The base was not scored on this test", practice: "Practice rows, used to choose between tries: the test decides" };
 
 type Ran = Job & { command?: string; observed?: Record<string, number | string>; runtime?: { clock?: { last?: (number | null)[] } };
   differs_from_design?: string[]; loss?: number | null };
@@ -125,7 +125,7 @@ function Overview({ run: r, all, job, charts }: { run: TrainingRun; all: Trainin
     {(r.scores.length > 0 || r.own_scores.length > 0) && <section><h2>Scores</h2>
       <div className="rv-card tr-list">
         {r.scores.map((x, i) => { const body = <>
-          <span className="tr-what"><strong>{x.on}{x.final ? " · final test" : ""}</strong><small>{x.both ? `Only ${x.both.rows} of ${x.both.of} rows were graded for both, too few to compare` : SIDE[x.verdict]}{x.graded ? ` · ${x.graded} graded` : ""}{x.borrowed ? " · scored in another chat" : x.base_borrowed ? " · the base was scored in another chat" : ""}</small></span>
+          <span className="tr-what"><strong>{x.on}{x.final ? " · final test" : x.split === "practice" ? " · practice rows" : ""}</strong><small>{x.both ? `Only ${x.both.rows} of ${x.both.of} rows were graded for both, too few to compare` : x.split === "train" ? "Training rows, so it does not say the model got better" : SIDE[x.verdict]}{x.graded ? ` · ${x.graded} graded` : ""}</small></span>
           <Bars value={x.value} base={x.base} metric={x.metric} /></>;
           return x.eval ? <a key={x.eval} className="tr-row is-score" href={`#/evals/${encodeURIComponent(x.eval)}`}>{body}</a> : <div key={i} className="tr-row is-score">{body}</div>; })}
         {r.own_scores.map((x, i) => <div key={`own${i}`} className="tr-row is-score">

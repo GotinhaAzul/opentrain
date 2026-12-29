@@ -175,14 +175,13 @@ def _ask_now(ctx: ToolContext, action: str, resources: list[str], metadata: dict
     asyncio.run_coroutine_threadsafe(ctx.ask(action, resources, metadata=metadata), loop).result()
 
 
-def summarize(state: Path, name: str, own: Any = None) -> dict[str, Any]:
-    """``own``: which eval records count (one chat's, ``training_runs.chats_own``)."""
+def summarize(state: Path, name: str) -> dict[str, Any]:
     from opentrain.data.datasets import Datasets
     from opentrain.evals.datasets import list_evals
     from opentrain.evals.graders import describe
 
     m = Datasets(state).meta(name)
-    evs = [e for e in list_evals(state, name) if e["split"] == "heldout" and (not own or own(e))]
+    evs = [e for e in list_evals(state, name) if e["split"] == "heldout"]
     best: dict[str, Any] = {}
     for e in evs:  # newest first: keep the latest per target
         sm = e["summary"]
@@ -203,7 +202,7 @@ def summarize(state: Path, name: str, own: Any = None) -> dict[str, Any]:
 
 def datasets_list(ctx: ToolContext) -> Any:
     ds = _ds(ctx)
-    return [summarize(ctx.project.state, n) for n in ds.names()] or "no datasets yet: dataset_import or dataset_add"
+    return [summarize(ctx.project.state, n) for n in ds.mine()] or "no datasets yet: dataset_import or dataset_add"
 
 
 def dataset_show(ctx: ToolContext, name: str, offset: int = 0, limit: int = 10, row_id: str | None = None) -> Any:
@@ -798,6 +797,7 @@ def _heldout_slot_free(ctx: ToolContext, name: str, model: str) -> None:
     prompt each eval ran with (a change of settings never buys fresh looks at the sealed rows). Saved results
     count, and so do held-out evals of the same model still running or queued: each would reveal a score when it
     ends. One that fails or is cancelled saves no result and shows no score, so its slot comes back."""
+    from opentrain import scope
     from opentrain.evals.datasets import heldout_eval_cap, latest, list_evals, twins
 
     state = ctx.project.state
@@ -806,7 +806,7 @@ def _heldout_slot_free(ctx: ToolContext, name: str, model: str) -> None:
             if e["split"] == "heldout" and not e.get("cancelled")]
     cap = heldout_eval_cap()
     going = [j for j in ctx.project.services["jobs"].list(active=True)
-             if j.get("kind") == "eval" and j.get("split") == "heldout" and j.get("dataset") == name
+             if j.get("kind") == "eval" and scope.ours(j.get("session_id")) and j.get("split") == "heldout" and j.get("dataset") == name
              and j.get("target") == model]
     if len(made) + len(going) < cap:
         return
@@ -921,7 +921,7 @@ def dataset_eval(ctx: ToolContext, name: str, model: str, limit: int | None = No
                 f"${r['cost_usd']:.2f}. Eval id {r['eval']}." + _not_computed(r)
                 + (f" Per group, {groups_line(r['groups'])}" if r.get("groups") else "")
                 + (f" Before this eval these held-out rows were scored in {before['evals']} held-out evals, under "
-                   + "; ".join(before["graders"]) + "." if before.get("evals") else "")
+                   + ("; ".join(before["graders"]) or "other graders") + "." if before.get("evals") else "")
                 + said(r.get("overlap")) + provenance_said(r.get("provenance"))
                 + (f" {paired_said(r['compared'])}" if r.get("compared") else "")
                 + (" Grader on variants of the reference: " + ", ".join(f"{k} {v}" for k, v in r["scorer_check"].items())
@@ -1324,7 +1324,10 @@ def tests_show(ctx: ToolContext, name: str | None = None, offset: int = 0, limit
 
     state = ctx.project.state
     if not name:
-        return {"tests": [frozen.public(t) for t in frozen.tests(state)], "base_screen": frozen.base_screen(state)}
+        from opentrain import scope
+
+        return {"tests": [frozen.public(t) for t in frozen.tests(state) if scope.ours(t.get("session_id"))],
+                "base_screen": frozen.base_screen(state)}
     t = frozen.test_of(state, name)
     if t is None:
         raise ToolError(f"{name} is not frozen (`eval freeze name={name}`)")
@@ -2289,9 +2292,10 @@ def recipe_cost(ctx: ToolContext, name: str, r: dict[str, Any]) -> dict[str, Any
 
 
 def prompt_done(state: Path, dataset: str) -> bool:
+    from opentrain import scope
     from opentrain.evals.registry import Registry
 
-    return any(v.is_prompt and v.dataset == dataset for v in Registry(state).versions())
+    return any(v.is_prompt and v.dataset == dataset for v in scope.own_versions(Registry(state).versions()))
 
 
 def gepa_series(scores: list[float]) -> dict[str, list[list[float]]]:
@@ -2693,6 +2697,10 @@ def dataset_promote(ctx: ToolContext, version: str, baseline: str | None = None,
         v = reg.get(version)
     except RegistryError as exc:
         raise ToolError(str(exc)) from None
+    from opentrain import scope
+
+    if scope.others_version(v):
+        raise ToolError(f"{version} is another chat's model: only that chat, or the person on its page, decides on it")
     if not v.dataset and not v.origin:
         raise ToolError(f"{version} was not trained on a dataset, so this gate does not apply; a coding "
                         "version ships with version_propose")

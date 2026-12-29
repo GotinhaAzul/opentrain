@@ -466,7 +466,7 @@ def data_card(state: Path, *, id: str | None = None, session_id: str | None = No
     if not index:
         from opentrain.data.datasets import Datasets
 
-        names = Datasets(state).names()
+        names = Datasets(state).mine()
         if len(names) == 1:  # the data is a dataset, not traces: its card
             return dataset_card(state, names[0], session_id=session_id)
         raise ArtifactError("no traces imported, so name the dataset: data card dataset=<name>"
