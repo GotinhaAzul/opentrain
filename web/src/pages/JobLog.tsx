@@ -2,14 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Job } from "../api";
 import { plural } from "../training";
 import { useJobTail } from "./JobPhase";
+import { looksWrong } from "../why";
 import { Copy } from "./kit";
 
 // A log to read, not only to scroll: search it, see only the lines that look wrong, follow it while the work runs.
 
 const FIRST = 1000;
-/** Lines a person looks for when something broke. A count of zero ("0 errors") is not one. */
-const WRONG = /(error|exception)\b|\b(traceback|failed|fatal|killed|out of memory|oom)\b/i, NONE = /\b(0|no|without) (errors?|failed|exceptions?)\b|\berrors?['"]?\s*[:=]\s*0\b/i;
-export const looksWrong = (line: string) => WRONG.test(line) && !NONE.test(line);
 
 export function JobLog({ job }: { job: Pick<Job, "id" | "state"> }) {
   const [tail, setTail] = useState(FIRST);

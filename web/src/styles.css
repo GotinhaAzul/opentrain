@@ -1722,32 +1722,8 @@ header.plan-card .plan-top:first-child { display: grid; gap: 10px; padding: 18px
 
 .work-map { display: grid; min-width: 0; gap: 10px; }
 .work-caption { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--muted); font: var(--t-label); font-variant-numeric: tabular-nums; }
-/* the plan as a whiteboard: boxes and arrows that follow the work; it wraps with the panel */
 .plan-board { display: grid; gap: var(--sp-2); min-width: 0; }
-.board { display: flex; flex-wrap: wrap; align-items: stretch; gap: 12px 28px; margin: 0; padding: 14px 32px 14px 14px; list-style: none; border: 1px solid var(--line); border-radius: 12px;
-  background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 16px 16px var(--bg); }
-.board > li { position: relative; flex: 1 1 130px; min-width: 0; max-width: 240px; display: grid; align-content: center; gap: 8px; }
-.board > li:not(:last-child)::before { content: ""; position: absolute; top: 50%; right: -24px; width: 17px; height: 1px; background: var(--muted); }
-.board > li:not(:last-child)::after { content: ""; position: absolute; top: calc(50% - 3.5px); right: -26px; border: 4px solid transparent; border-left: 6px solid var(--muted); border-right: 0; }
-.board-box { display: grid; gap: 2px; align-content: start; width: 100%; height: 100%; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--raised);
-  color: var(--text); text-align: left; cursor: pointer; }
-.board-box:hover { background: var(--hover); }
-.board-box strong { font: 600 13.5px/18px var(--sans); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.board-box small, .branch-label { font: 500 12px/17px var(--sans); color: var(--muted); }
-.board-box.st-running { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.board-box.st-running small { color: var(--accent); }
-.board-box.st-done { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); }
-.board-box.st-done small { color: var(--good); }
-.board-box.st-failed { border-color: var(--bad); }
-.board-box.st-failed small { color: var(--bad); }
-.board-others { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
-.board-others .board-box { width: auto; height: auto; max-width: 100%; border-style: dashed; box-shadow: none; }
-.board-others .board-box:hover { background: var(--raised); }
-.board-others .board-box small.muted { color: var(--muted); }
-.board-box.st-stopped { border-color: var(--muted); }
-.board-box.st-skipped { border-style: dashed; opacity: .7; }
-.board-step { display: grid; gap: var(--sp-1); }
-.board-step p { margin: 0; }
+
 /* a finished part of the work, folded to its line or open in place */
 .live-section-body { min-width: 0; padding: 0 var(--sp-4) var(--sp-4); }
 .panel-body .live-section-body .now, .panel-body .live-section-body .artifact { padding: 0; }

@@ -91,11 +91,8 @@ test("approval becomes live evidence and outcomes agree across artifacts and rel
     await page.getByRole("group", { name: outcome(0, 2) }).or(page.getByText(outcome(0, 2))).first().waitFor();
     await page.goto(process.env.OT_HISTORY_URL);
     await page.locator(".msg-avatar .ot-mark").first().waitFor();
-    await planMap.getByText("In parallel").waitFor();
-    const first = await planMap.getByText("Train candidate").boundingBox();
-    const base = await planMap.getByText("Evaluate base").boundingBox();
-    const candidate = await planMap.getByText("Evaluate candidate").boundingBox();
-    assert.ok(first.x < base.x && base.y < candidate.y && Math.abs(base.x - candidate.x) < 2, "side by side steps share a place");
+    await planMap.getByRole("button", { name: /Train candidate/ }).waitFor();
+    await planMap.getByText(/side by side with step/).first().waitFor();
     await planMap.getByRole("button", { name: "Full plan" }).click();
     await panel.getByText("Planned in parallel · compare").first().waitFor();
     // The project's traces are on a page of their own; a chat's Data shows only that chat's.

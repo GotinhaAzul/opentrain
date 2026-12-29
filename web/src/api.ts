@@ -166,6 +166,8 @@ export type Job = {
   plan_step_id?: string;
   dataset?: string;
   error?: string;
+  /** Why it failed, as the server read it from the output when it ended: a kind and the line that says so. */
+  failure?: { kind?: string; evidence?: string } | null;
   result?: any;
   loss?: number | null;
   curve?: Pt[];
@@ -315,11 +317,21 @@ export type PlanStep = {
   all_runs?: { job_id: string; state: PlanStepState; title: string; verified?: boolean }[];
   /** A job on no step yet, not a step: it is in the plan's `others` while it runs. */
   unfiled?: boolean;
+  /** Still to do: the nearest step before it that is not done. */
+  waits_for?: string;
+  /** Done, but this step before it has run again since. */
+  behind?: string;
+  /** To do again: its last run came to nothing, and a step before it was run again since. */
+  last_try?: "failed" | "cancelled";
   kind: string;
   label: string;
   note?: string;
   /** Which parts of the filed recipe design a command step runs (method, data, eval). */
   implements?: string[];
+  method?: string;
+  data?: string[];
+  /** The models it uses, first the one it trains. */
+  models?: { id: string }[];
   estimate_usd?: number;
   minutes?: number | null;
   skipped?: boolean;
@@ -357,9 +369,11 @@ export type Plan = {
   progress?: { steps: number; done: number; failed: number; running: number };
   /** What runs in this chat beside the plan's steps; `fits`: the steps it could be for, when that is not known yet. */
   others?: { job_id: string; title: string; started: number | null; fits: { id: string; label: string }[] }[];
+  /** Training and scoring runs since the approval that are on none of its steps. */
+  beyond?: { job_id: string; title: string }[];
   artifact_id?: string | null;
   revision?: number;
-  approvals?: { revision: number; at: number; goal: string; steps: PlanStep[] }[];
+  approvals?: { revision: number; at: number; goal: string; steps: PlanStep[]; differs?: { why: string } | null }[];
   id: string;
   session_id: string;
   recipe?: string | null;

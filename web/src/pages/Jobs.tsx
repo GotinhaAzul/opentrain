@@ -5,9 +5,10 @@ import { useResource } from "../useResource";
 import { useApp } from "../App";
 import { go } from "../place";
 import { ago, dur, Empty, money, toastError } from "../ui";
+import { whyFailed, whyInShort } from "../why";
 import { JobCard } from "./Transcript";
 import { JobLog } from "./JobLog";
-import { Copy, Facts, Pairs, Pill, type State } from "./kit";
+import { Copy, Facts, Pairs, Pill, type State, Tell } from "./kit";
 import { workKind } from "./RunRows";
 import { runHref, settingText, useTraining } from "../training";
 
@@ -46,7 +47,7 @@ export default function Jobs({ id }: { id?: string }) {
 }
 
 function result(j: Job) {
-  if (j.state === "failed") return <span className="err">{(j.error || "failed").slice(0, 120)}</span>;
+  if (j.state === "failed") return <span className="err">{whyInShort(j)}</span>;
   if (j.state === "cancelled") return <span className="muted">cancelled</span>;
   if (["sample", "eval"].includes(j.kind)) return <Outcome job={j} />;
   const r = j.result || {};
@@ -85,7 +86,8 @@ export function JobDetail({ id, job }: { id: string; job?: Job }) {
           { icon: "cost", label: "Cost", value: !!j.cost_usd && money(j.cost_usd) }]} />
       </header>
       {measures ? <ExperimentCard job={j} /> : j.state === "running" && <JobCard job={j} />}
-      {j.state === "failed" && j.error && <pre className="err small tr-error">{j.error}</pre>}
+      {j.state === "failed" && <Tell><b>{whyFailed(j).text}</b>{whyFailed(j).line && <> <code>{whyFailed(j).line}</code></>}</Tell>}
+      {j.state === "failed" && j.error && j.error.trim() !== whyFailed(j).text && <details className="kt-more"><summary>The full error</summary><pre className="kt-code">{j.error}</pre></details>}
       {!!j.views?.length && <JobGraphs job={j} />}
       {j.result && !measures && <Result of={j.result} />}
       {command && <section><div className="tr-head"><h2>Command</h2><Copy text={command} /></div><pre className="kt-code">{command}</pre></section>}

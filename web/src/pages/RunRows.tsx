@@ -4,9 +4,9 @@ import type { Artifact } from "./Artifacts";
 import { useApp } from "../App";
 import { apart, isLive, metricName, modelOf, runHref, scoreText, TrainingRun, verdictOf } from "../training";
 import { ago, dur, money, pct, Progress } from "../ui";
+import { whyFailed, whyInShort } from "../why";
 import { METHOD } from "./Climb";
 import { measured, Outcome } from "./Experiment";
-import { looksWrong } from "./JobLog";
 import { Spark } from "./kit";
 
 // Rows of the platform beside a chat: training runs, pieces of work, and the pages the agent wrote.
@@ -56,16 +56,13 @@ export function WorkRows({ work, runOf }: { work: Job[]; runOf?: Map<string, str
       <span className="tr-what"><strong title={j.title}>{j.title}</strong><small>{[workKind(j), runOf?.get(j.id) !== j.title && runOf?.get(j.id) && `for ${runOf.get(j.id)}`, ago(j.time?.ended || j.time?.created),
         j.time?.started && j.time.ended ? dur(j.time.ended - j.time.started) : ""].filter(Boolean).join(" · ")}</small>
         {["eval", "sample"].includes(j.kind) && measured(j) && <small><Outcome job={j} /></small>}
-        {j.state === "failed" && j.error && <small className="err" title={j.error}>{errorLine(j.error)}</small>}</span>
+        {j.state === "failed" && <small className="err" title={whyFailed(j).line}>{whyInShort(j)}</small>}</span>
       <span className={`tr-verdict is-${j.state === "failed" ? "bad" : j.state === "running" ? "busy" : "none"}`}>
         {{ running: "Running", succeeded: "", failed: "Failed", cancelled: "Stopped" }[j.state] ?? j.state}</span>
       <span className="tr-cost">{j.cost_usd ? money(j.cost_usd) : ""}</span>
     </a>
   ))}</div>;
 }
-
-/** The line of an error that says what went wrong: the last one that looks like an error, else the first. */
-const errorLine = (e: string) => { const lines = e.trim().split("\n").map((x) => x.trim()).filter(Boolean); return [...lines].reverse().find(looksWrong) ?? lines[0]; };
 
 const KINDS: Record<string, string> = { train: "Training", eval: "Scoring", sample: "Attempts", command: "Script", subagent: "Subagent", prove: "Task checks", generate: "Data generation", teach: "Teacher answers", mine: "Task mining", research: "Research" };
 /** What sort of work it was, in a word. */

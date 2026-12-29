@@ -58,6 +58,15 @@ def test_training_on_from_a_finished_model_is_a_new_run_that_names_the_first(pro
     assert len(runs) == 2 and runs[b["id"]]["parent"] == runs[a["id"]]["id"]
 
 
+def test_a_script_that_carries_on_from_a_run_has_that_runs_base_not_the_old_recipes(project):
+    """Preference training on a Gemma model said "Qwen", the model of the recipe the chat had moved on from."""
+    a = job(project, base_model="google/gemma-4-12B-it")
+    b = job(project, "command", method="dpo", design_base_model="Qwen/Qwen3.5-4B", lineage={"from": a["backend_job"]}, settings={"from": a["backend_job"]})
+    runs = {r["main_job"]: r for r in tr.runs(project)["runs"]}
+    assert runs[b["id"]]["parent"] == runs[a["id"]]["id"]
+    assert runs[b["id"]]["base_model"] == "google/gemma-4-12B-it"
+
+
 def test_the_same_call_after_a_failure_is_a_retry_and_after_a_success_a_new_run(project):
     a, b = job(project, state="failed", fingerprint="f"), job(project, fingerprint="f")
     c = job(project, fingerprint="f")

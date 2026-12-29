@@ -92,12 +92,12 @@ def _job(project: Any, step: dict[str, Any]) -> dict[str, Any]:
 def finished_at(project: Any, rec: dict[str, Any]) -> float | None:
     """When the plan's work ended, if every step it kept has run to an end and nothing runs; else None (work left)."""
     planned, loose = groups(project, rec)
-    ends = []
+    ends, redo = [], _to_redo(planned)
     for g in planned:
         if g["step"].get("skipped"):
             continue
         now = standing(g["step"], g["runs"])
-        if now is None or now["state"] not in ENDED:
+        if now is None or now["state"] not in ENDED or g["step"]["id"] in redo:
             return None
         ends += [j for _, j in g["runs"]]
     ends += [j for _, j in loose]
@@ -156,6 +156,72 @@ def standing(step: dict[str, Any], runs: list[tuple[dict[str, Any], dict[str, An
     if own and own[-1]["state"] == "cancelled" and good:
         return good[-1]
     return own[-1] if own else None
+
+
+def _repeats(step: dict[str, Any], row: dict[str, Any], job: dict[str, Any]) -> bool:
+    """A run that does the step's work again: a run of the step itself, or a script that trained for a training step."""
+    from opentrain.kernel.training_runs import trains
+
+    return _same_work(step, row) or (step["kind"] in TRAINS and trains(job) and _is_smoke(row) == _is_smoke(step))
+
+
+def _to_redo(planned: list[dict[str, Any]]) -> set[str]:
+    """The steps whose last run failed and is out of date: it leaned on work that has been run again since it started. That
+    is a step before it whose own run had come to nothing too (a final test that died with the training it waited for),
+    or a training before a step that measures what was trained. Such a step is to do, not failed. A failure after a
+    step that worked is its own, whatever is run again; so is a run somebody stopped."""
+    out: set[str] = set()
+    before: list[dict[str, Any]] = []
+    for g in planned:
+        step = g["step"]
+        if step.get("skipped"):
+            continue
+        side, now = step.get("parallel_group"), standing(step, g["runs"])
+        if now is not None and now["state"] == "failed":
+            for e in before:
+                if side and side == e["step"].get("parallel_group"):
+                    continue
+                ran = [j for r, j in e["runs"] if _repeats(e["step"], r, j)]
+                old = [j for j in ran if _began(j) <= _began(now)]
+                leaned = bool(old) and old[-1]["state"] in ENDED_BADLY or e["step"]["kind"] in TRAINS and step.get("about") == "version"
+                if leaned and len(old) < len(ran):
+                    out.add(step["id"])
+        before.append(g)
+    return out
+
+
+def _behind(planned: list[dict[str, Any]]) -> dict[str, str]:
+    """For each step done, the nearest step before it that worked again since: a score taken before the last training is
+    still a score, of the model before."""
+    out: dict[str, str] = {}
+    before: list[tuple[dict[str, Any], list[float]]] = []  # each kept step before this one, and when its good runs began
+    for g in planned:
+        step, now = g["step"], standing(g["step"], g["runs"])
+        if step.get("skipped"):
+            continue
+        side = step.get("parallel_group")
+        good = [_began(j) for r, j in g["runs"] if j["state"] == "succeeded" and _repeats(step, r, j)]
+        if good and now is not None and now["state"] == "succeeded":
+            newer = next((s for s, at in reversed(before) if at and at[0] <= good[-1] < at[-1]
+                          and not (side and side == s.get("parallel_group"))), None)
+            if newer is not None:
+                out[step["id"]] = newer["id"]
+        before.append((step, good))
+    return out
+
+
+def _waits_for(steps: list[dict[str, Any]]) -> dict[str, str]:
+    """For each shown step still to do, the nearest step before it that is not done yet."""
+    out: dict[str, str] = {}
+    kept = [s for s in steps if not s.get("of") and not s.get("unfiled") and s["state"] != "skipped"]
+    for i, s in enumerate(kept):
+        if s["state"] in ("ready", "planned"):
+            side = s.get("parallel_group")
+            first = next((x for x in reversed(kept[:i]) if x["state"] != "succeeded"
+                          and not (side and side == x.get("parallel_group"))), None)
+            if first is not None:
+                out[s["id"]] = first["id"]
+    return out
 
 
 def _asked_since(project: Any, sid: str, t: float) -> bool:
@@ -294,6 +360,11 @@ def set_plan(project: Any, sid: str, recipe: str, steps: list[dict[str, Any]], g
         else:
             project.store.create("plan", body)
     out = show(project, sid)
+    unread = [s["label"] for s in clean if len(s["label"]) > PLAIN_LABEL or _CODE.search(s["label"])]
+    if unread and isinstance(out, dict):
+        out = {**out, "names": "The person reads each step's label in a list and may not know this project's shorthand. Say what "
+                               f"the step does in a few plain words (under {PLAIN_LABEL} characters; ids, paths and settings go in "
+                               f"note), then set the plan again before they approve it: {'; '.join(unread)}"}
     ignored = sorted({k for s in steps or [] if isinstance(s, dict) for k in s} - set(STEP_FIELDS))
     if ignored and isinstance(out, dict):
         bare = [c["label"] for c, s in zip(clean, steps) if c["estimate_usd"] is None and set(s) & set(ignored)]
@@ -524,6 +595,9 @@ STEP_FIELDS = ("id", "kind", "label", "title", "note", "estimate_usd", "minutes"
                "data", "models")
 """What a step given to ``set_plan`` may hold (``title`` is read as ``label``). Anything else is named back in the
 result's ``ignored``, never dropped silently."""
+PLAIN_LABEL = 70
+_CODE = re.compile(r"[@_=\\]|\S/\S+/")
+"""What a step's label holds when it is written for the agent and not for the person: ids, settings, paths."""
 ABOUT = ("base", "version")
 TRAINS = ("train", "ladder", "prompt", "sample_version")
 MEASURES = ("eval", "sample_base")
@@ -1197,7 +1271,8 @@ def refile(project: Any, sid: str, job_id: str, step_id: str) -> dict[str, Any]:
             row = next((s for s in steps if s.get("job_id") == job_id), None)
             if row is not None and not is_loose(row):
                 raise PlanError(f"{job_id} already ran as {_root(steps, row['id'])}: put it on the step it is for")
-            project.store.update("plan", rec["id"], {"steps": [{**s, "fits": []} if s is row else s for s in steps]})
+            project.store.update("plan", rec["id"], {"steps": [{**s, "fits": []} if s is row else s for s in steps],
+                                                    "beside": [*(x for x in rec.get("beside") or [] if x != job_id), job_id]})
             return {"id": "none", "label": "no step"}
         planned = [s for s in steps if not s.get("of") and not is_loose(s) and not s.get("skipped")]
         step = next((s for s in planned if s["id"] == _root(steps, step_id)), None)
@@ -1345,7 +1420,7 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
     if rec is None:
         return None
     planned, loose = groups(project, rec)
-    by_step = {g["step"]["id"]: g for g in planned}
+    by_step, redo = {g["step"]["id"]: g for g in planned}, _to_redo(planned)
     steps, spent, estimate = [], 0.0, 0.0
     for s in rec["steps"]:
         own = _job(project, s) or None
@@ -1353,11 +1428,14 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
             continue  # a run whose job never started
         g = by_step.get(s["id"])
         job = standing(s, g["runs"]) if g else own  # a planned step says what its runs come to, a run its own job
+        last = job if s["id"] in redo else None  # its last run, which says nothing about the step any more
+        if last:
+            job = None
         state = "skipped" if s.get("skipped") else job["state"] if job and job.get("state") in ENDED else \
             "running" if job else "ready" if rec.get("approved") else "planned"
         cost = (own or {}).get("cost_usd")
         if g:
-            s = {**s, "job_id": (job or own or {}).get("id"),
+            s = {**s, "job_id": (job or last or own or {}).get("id"), **({"last_try": last["state"]} if last else {}),
                  "all_runs": [{"job_id": j["id"], "state": j["state"] if j["state"] in ENDED else "running",
                                "title": j.get("title") or "", **({"verified": False} if unverified(j) else {})}
                               for _, j in g["runs"]]}
@@ -1380,6 +1458,9 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
                       "error": (job or {}).get("error"), "started": t.get("started"), "ended": t.get("ended"),
                       **({"verified": False} if unverified(job) else {}), **({"check": _check(job)} if unseen(job) else {}),
                       **{k: job[k] for k in ("rungs", "skip_reason") if (job or {}).get(k)}})
+    for key, found in (("waits_for", _waits_for(steps)), ("behind", _behind(planned))):
+        for i, other in found.items():
+            next(s for s in steps if s["id"] == i)[key] = other
     from opentrain.kernel import review
 
     unpriced = [s["label"] for s in steps if not s.get("skipped") and s.get("estimate_usd") is None]
@@ -1405,10 +1486,28 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
             "approved": bool(rec.get("approved")), "approved_at": rec.get("approved_at"),
             "approved_by": rec.get("approved_by") if rec.get("approved") else None,
             "progress": progress(steps), "others": _others(project, rec, planned, loose, active_jobs(project) if active is None else active),
+            "beyond": beyond(project, rec, planned),
             "estimate_usd": round(estimate, 2), "spent_usd": round(spent, 2),
             **({"unpriced": f"not in estimate_usd, no price yet: {'; '.join(unpriced)}"} if unpriced else {}),
             "readiness": _setup(rec.get("readiness"), bool(rec.get("approved"))),
             **({"data_review": checked} if checked else {})}
+
+
+def beyond(project: Any, rec: dict[str, Any], planned: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The chat's training runs and scores started since the plan was approved that are on none of its steps: what
+    the work has become that the plan does not say. Not one a ladder started (``under``), one that is asked about already
+    (``unfiled``), or one filed as for no step."""
+    if not rec.get("approved") or not rec.get("approved_at"):
+        return []
+    from opentrain.kernel.training_runs import trains
+
+    on = {j["id"] for g in planned for _, j in g["runs"]} | set(rec.get("beside") or ())
+    on |= {s["job_id"] for s in rec["steps"] if s.get("job_id") and s.get("fits")}
+    chats = [rec["session_id"], *(s["id"] for s in project.store.find("session", parent_id=rec["session_id"]))]
+    return [{"job_id": j["id"], "title": j.get("title") or j["kind"]}
+            for j in sorted((j for c in chats for j in project.store.find("job", session_id=c)), key=_began)
+            if _began(j) > rec["approved_at"] and j["id"] not in on and not j.get("smoke") and not j.get("under")
+            and (j.get("kind") == "eval" or trains(j))]
 
 
 def progress(steps: list[dict[str, Any]]) -> dict[str, int]:

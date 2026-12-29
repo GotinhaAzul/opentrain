@@ -6,7 +6,8 @@ of starts, stops, failures, reruns, side-by-side jobs, moved jobs, dropped steps
 1. work that runs is on the board exactly once: on one step, or beside the steps;
 2. a step says running exactly when something runs for it, and otherwise what its own latest run came to;
 3. a job whose call named its step is on that step, and one that could be for several is on none until it is put there;
-4. everything that reads the plan (the counts, the agent's state line, whether the plan is finished) agrees with it.
+4. a failure that leaned on work since run again leaves its step to do, not failed;
+5. everything that reads the plan (the counts, the agent's state line, whether the plan is finished) agrees with it.
 """
 
 from __future__ import annotations
@@ -167,7 +168,20 @@ class World:
             own.pop()
             if own[-1][1]["state"] != "cancelled":
                 own = [x for x in own if x[1]["state"] == "succeeded"]
+        if own and own[-1][1]["state"] == "failed" and self.redone(step, own[-1][1]["at"]):
+            return "ready" if self.approved else "planned", None  # what it leaned on was run again since: to do, not failed
         return (own[-1][1]["state"], own[-1][0]) if own else ("ready" if self.approved else "planned", None)
+
+    def redone(self, step, at):
+        """A step kept before this one ran again after ``at``, and its run before that came to nothing or was a training this
+        step measures."""
+        for s in [s for s in list(self.steps.values())[:list(self.steps).index(step)] if not s["skipped"]]:
+            ran = sorted((j["at"], j["state"]) for j in self.jobs.values() if j["step"] == s["id"] and j["smoke"] == s["smoke"]
+                         and j["kind"] == s["kind"])
+            old = [state for t, state in ran if t <= at]
+            if len(old) < len(ran) and (old and old[-1] in ENDED[1:] or s["kind"] == "train" and self.steps[step]["about"] == "version"):
+                return True
+        return False
 
     def check(self):
         shown = plan.show(self.p, "ses")

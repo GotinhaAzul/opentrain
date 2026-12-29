@@ -457,7 +457,7 @@ test("Live is right at every step of a project whose agent never makes a page", 
   await p.close();
 });
 
-test("the plan is approved in Live, then stays drawn as a board that follows the work; reading further down is never interrupted", async () => {
+test("the plan is approved in Live, then stays as a list that follows the work; reading further down is never interrupted", async () => {
   const s = await api(A, "POST", "/api/session", { title: "Plan to bar" });
   const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 700 } });
   const now = () => Date.now() / 1000;
@@ -477,7 +477,8 @@ test("the plan is approved in Live, then stays drawn as a board that follows the
   const approve = live.getByRole("button", { name: /^Approve & run/ });
   await approve.waitFor({ timeout: 8000 });
   assert.equal(await live.getByRole("article").count(), 0, "the plan is the one thing to look at");
-  assert.equal(await board.locator(".board-box").count(), 2, "the drawing is there before the approval");
+  await live.getByText("Waiting for your OK").waitFor();
+  assert.equal(await board.count(), 0, "a plan is on the page once: until it is approved, as the thing to approve");
   await approve.click();
   await board.getByText("0 of 2 done").waitFor();
   assert.equal(await approve.count(), 0);
@@ -502,7 +503,7 @@ test("the plan is approved in Live, then stays drawn as a board that follows the
   await p.close();
 });
 
-test("steps stopped and run again say running, then done, on the board and in the full plan", async () => {
+test("steps stopped and run again say running, then done, in the list and in the full plan", async () => {
   const s = await api(A, "POST", "/api/session", { title: "Run again" });
   const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 700 } });
   const now = () => Date.now() / 1000;
@@ -515,10 +516,10 @@ test("steps stopped and run again say running, then done, on the board and in th
   await p.route("**/api/session/*/plan", r => r.fulfill({ json: plan }));
   await p.goto(page(A, `#/c/${s.id}`));
   const board = p.locator(".live-panel").getByRole("region", { name: "Plan progress" });
-  await board.locator(".board-box.st-stopped").nth(1).waitFor({ timeout: 8000 });
+  await board.locator(".plan-row.st-stopped").nth(1).waitFor({ timeout: 8000 });
   assert.equal(await board.locator(".st-failed").count(), 0, "a stopped job did not fail");
   plan.steps = [again(plan.steps[0], "a3"), again(plan.steps[1], "a4")];
-  await board.locator(".board-box.st-running").nth(1).waitFor({ timeout: 20000 });
+  await board.locator(".plan-row.st-running").nth(1).waitFor({ timeout: 20000 });
   await board.getByText("step 1 of 2").waitFor();
   await board.getByRole("button", { name: "Full plan" }).click();
   await board.locator(".pstep.st-running").nth(1).waitFor(); // the full plan loads when it is opened
@@ -528,12 +529,69 @@ test("steps stopped and run again say running, then done, on the board and in th
   plan.steps[0] = { ...plan.steps[0], state: "succeeded", ended: now() };
   plan.others = [{ job_id: "j-x", title: "A run nobody placed", started: now(), fits: [{ id: "screen", label: "Screen the models" }, { id: "rival", label: "Score the rival" }] },
     { job_id: "j-y", title: "Install the packages", started: now(), fits: [] }];
-  await board.locator(".board-box.st-done").waitFor({ timeout: 20000 });
+  await board.locator(".plan-row.st-done").waitFor({ timeout: 20000 });
   const also = board.getByLabel("Also running");
   await also.getByText("A run nobody placed").waitFor();
   await also.getByText("not on a step yet").waitFor();
   await also.getByText("could be: Screen the models or Score the rival").waitFor();
   await also.getByText("Install the packages").waitFor();
+  await p.close();
+});
+
+test("the recipe page says what is trained now and how it got there, not the recipe first filed", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "Moved on" });
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 900 } });
+  const run = (id, base_model, method, started, more) => ({ id, chat: s.id, title: `Run ${id}`, parent: null, state: "trained", method, base_model, script: false, started, ended: started + 60,
+    cost_usd: 1, cost_estimated: false, models: [], data: [], score: null, scores: [], own_scores: [], settings: { epochs: 3 }, jobs: [], ...more });
+  await p.route("**/api/job", r => r.fulfill({ json: [{ id: "t", session_id: s.id, title: "Run c", kind: "train", state: "succeeded", time: { started: 3000, ended: 3060 } }] }));
+  await p.route(/\/api\/training\?/, r => r.fulfill({ json: { at: 1, other: [], runs: [run("c", "g/Gemma-12B", "dpo", 3000), run("b", "g/Gemma-12B", "sft", 2000), run("a", "q/Qwen-4B", "sft", 1000)] } }));
+  await p.route("**/api/session/*/recipes", r => r.fulfill({ json: { data: {}, history: [], training: { base_model: "q/Qwen-4B", method: "sft" } } }));
+  await p.route("**/api/session/*/plan", r => r.fulfill({ json: { id: "m", session_id: s.id, approved: true, estimate_usd: 0, spent_usd: 0, steps: [],
+    approvals: [{ revision: 1, at: 1900, goal: "", steps: [], differs: { why: "The person chose Gemma after Qwen moved little." } }] } }));
+  await p.route("**/api/artifacts", r => r.fulfill({ json: [{ id: "recipe", session_id: s.id, tab: "live", title: "Train Qwen", version: 1, kind: "recipe_design", links: [], summary: "", created: new Date().toISOString() }] }));
+  await p.goto(page(A, `#/c/${s.id}/recipe`));
+  const live = p.locator(".live-panel");
+  await live.locator(".kt-now").getByText("Gemma-12B").waitFor({ timeout: 8000 });
+  assert.deepEqual(await live.locator(".kt-stages strong:visible").allInnerTexts(), ["Changed to DPO", "Changed to Gemma-12B", "Started with Qwen-4B, SFT"]);
+  assert.equal(await live.getByText("You chose Gemma after Qwen moved little.").count(), 1);
+  assert.equal(await live.locator(".doc-title").isVisible(), false, "the old recipe is folded");
+  await live.getByText("The recipe this chat started from").click();
+  await live.locator(".doc-title").getByText("Train Qwen").waitFor();
+  await p.close();
+});
+
+test("a step says what it waits for, why its last try failed in a sentence, and which runs the plan does not cover", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "Plain plan" });
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 900 } });
+  const now = Date.now() / 1000;
+  const runs = [{ job_id: "a", state: "failed", title: "Train" }, { job_id: "b", state: "running", title: "Resume from step 106" }];
+  const plan = { id: "w", session_id: s.id, approved: true, estimate_usd: 0, spent_usd: 0, goal: "Design", assumes: [], beyond: [{ job_id: "z", title: "Round 2" }], steps: [
+    { id: "one", label: "Score, then train", kind: "command", state: "running", job_id: "b", all_runs: runs },
+    { id: "two", label: "Final test", kind: "command", state: "ready", waits_for: "one", last_try: "failed", job_id: "c", all_runs: [{ job_id: "c", state: "failed", title: "Final test" }] }] };
+  const job = (id, title, state, more) => ({ id, session_id: s.id, title, kind: "command", state, time: { started: now - 900, ...(state === "running" ? {} : { ended: now - 500 }) }, ...more });
+  const log = "RuntimeError: exit code 1. Last log lines:\nv2s296 U1 raw wer 0.053\nImportError: Unsloth needs a newer transformers\nWrote (files created): 0 files under /tmp";
+  let jobs = [job("a", "Train", "failed", { error: log, failure: { kind: "import", evidence: "ImportError: Unsloth needs a newer transformers" } }),
+    job("b", "Resume from step 106", "running"), job("c", "Final test", "failed", { error: log })];
+  await p.route("**/api/session/*/plan", r => r.fulfill({ json: plan }));
+  await p.route("**/api/job", r => r.fulfill({ json: jobs }));
+  await p.goto(page(A, `#/c/${s.id}`));
+  const live = p.locator(".live-panel"), board = live.getByRole("region", { name: "Plan progress" });
+  const two = board.getByRole("button", { name: /Final test/ });
+  await two.getByText("waiting for step 1").waitFor({ timeout: 8000 });
+  await two.getByText("last try failed").waitFor();
+  assert.equal(await board.locator(".plan-row.st-failed").count(), 0);
+  await board.getByText("now: Resume from step 106 · 2 runs, 1 failed").waitFor();
+  await board.getByText(/1 training or scoring run since this plan is not on it/).waitFor();
+  await board.getByRole("button", { name: /Score, then train/ }).click();
+  await board.getByText("A package it needs is missing or the wrong version.").waitFor();
+  await board.getByText("ImportError: Unsloth needs a newer transformers").waitFor();
+  assert.equal(await live.getByText(/Last log lines|v2s296|Wrote \(/).count(), 0, "no raw log on the page");
+  // it ends, and nothing is trying again: the failure stands on its own step, said once
+  jobs = [jobs[0], job("b", "Resume from step 106", "failed", { error: "x", failure: { kind: "timeout", evidence: "" } }), jobs[2]];
+  plan.steps[0] = { ...plan.steps[0], state: "failed", all_runs: [runs[0], { ...runs[1], state: "failed" }] };
+  await board.locator(".plan-row.st-failed > button").getByText("It ran out of time.").waitFor({ timeout: 20000 });
+  await board.getByText("Nothing has tried it again yet.").waitFor();
+  assert.equal(await live.getByRole("region", { name: "Not fixed yet" }).count(), 0);
   await p.close();
 });
 

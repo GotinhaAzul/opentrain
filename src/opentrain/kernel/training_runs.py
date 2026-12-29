@@ -545,15 +545,16 @@ def _settings(main: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
 
 
 def shown(project: Any, chat: str, raw: dict[str, Any], by_job: dict[str, dict[str, Any]], shares: dict[str, int],
-          scores: dict[str, Any], versions: list[dict[str, Any]], candidates: list[dict[str, Any]]) -> dict[str, Any]:
-    """One run as the app and the agent read it: every fact from a record."""
+          scores: dict[str, Any], versions: list[dict[str, Any]], candidates: list[dict[str, Any]], parent_base: str | None = None) -> dict[str, Any]:
+    """One run as the app and the agent read it: every fact from a record. ``parent_base``: the base model of the run
+    it continues, which is its own unless it says another."""
     mine = [(by_job[x["id"]], x) for x in raw["jobs"] if x["id"] in by_job]
     train = [j for j, x in mine if x["trains"]]
     rest = [j for j, x in mine if not x["trains"]]
     main = next((j for j in reversed(train) if not _smoke(j)), train[-1] if train else {})
     names = set().union(*(names_of(j, versions) for j in train)) if train else set()
     ids = {j["id"] for j, _ in mine}
-    base = main.get("base_model") or _dict(main.get("declared")).get("base_model") or main.get("design_base_model")
+    base = main.get("base_model") or _dict(main.get("declared")).get("base_model") or parent_base or main.get("design_base_model")
 
     models = [{"name": v["version"], "kind": "version", "decision": v.get("decision"),
                "partial": _dict(v.get("serving")).get("partial")} for v in versions if v["version"] in names]
@@ -659,9 +660,11 @@ def runs(project: Any, sid: str | None = None) -> dict[str, Any]:
         for r in found:
             for x in r["jobs"]:
                 shares[x["id"]] = shares.get(x["id"], 0) + 1
-        for r in found:
+        bases: dict[str, str | None] = {}
+        for r in found:  # oldest first, so the run one continues is known before it
             try:
-                out.append(shown(project, chat, r, by_job, shares, scores, versions, candidates))
+                out.append(shown(project, chat, r, by_job, shares, scores, versions, candidates, bases.get(r["parent"] or "")))
+                bases[r["id"]] = out[-1]["base_model"]
             except Exception:  # noqa: BLE001 - one odd record never hides the others
                 log.exception("training run %s could not be shown", r["id"])
         other += [{k: by_job[i].get(k) for k in ("id", "title", "kind", "state", "time", "cost_usd")} | {"chat": chat}

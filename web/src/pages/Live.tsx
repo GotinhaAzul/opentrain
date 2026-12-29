@@ -1,9 +1,10 @@
 import { measured } from "./Experiment";
 import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
-import { api, events, Job, Message, Permission, Plan, Proposal, Question, ServerEvent } from "../api";
+import { api, events, Job, Message, Permission, Proposal, Question, ServerEvent } from "../api";
 import { useApp } from "../App";
 import { ago, dur, toastError, useNow } from "../ui";
 import { useResource } from "../useResource";
+import { whyFailed } from "../why";
 import { LiveLog } from "./LiveLog";
 import { JobGraphs } from "./JobGraphs";
 import { LiveRun } from "./LiveRun";
@@ -25,8 +26,10 @@ import { fillMenu, useMenuSlot } from "../menuSlot";
 import { PageIcon } from "./Sidebar";
 import { JobDetail } from "./Jobs";
 import { ended, isWork, openFailures, Spot, spotOf, written } from "./liveOrder";
-import { doneOf, planPending, PlanView, Station, stationOf, stepsOf, usePlan } from "./Plan";
-import { RecipeTable, ThisRun } from "./Recipes";
+import { planPending, PlanView, usePlan } from "./Plan";
+import { PlanList } from "./PlanList";
+import { RecipePage } from "./RecipePage";
+import { ThisRun } from "./Recipes";
 import { RecipeDesignLive } from "./RecipeLive";
 import { isResearch, ResearchLive, runningResearch } from "./Research";
 
@@ -193,7 +196,9 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const dataPages = inTab("data").sort((a, b) => written(b) - written(a)), scorePages = inTab("metrics").sort((a, b) => written(b) - written(a)), runPages = inTab("runs");
   const { main, recipe: filed, earlier } = livePages(artifacts, sid);
   const recipe = filed ?? (main?.kind === "recipe_design" ? main : null);
-  const failures = openFailures(mine, plan);
+  // a failure its step already says is not said twice; a smoke run or a check that broke is not where the step stands
+  const onStep = new Set(plan?.approved ? plan.steps.filter((s) => !s.unfiled && !s.of && (s.state === "failed" || s.last_try === "failed")).flatMap((s) => [s.job_id, ...(s.all_runs ?? []).map((r) => r.job_id)]) : []);
+  const failures = openFailures(mine, plan).filter((j) => !onStep.has(j.id));
   const spot = spotOf({ planPending: pendingPlan, decisions, jobs: mine, plan, data: dataPages, scores: scorePages,
     notes: main === recipe ? null : main, recipe });
 
@@ -261,7 +266,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const overview = <>
     {news && <div className="live-new-wrap"><button className="live-new" onClick={showNew}>{news} ↑</button></div>}
     {(asked > 0 || spot === "decision") && <Waiting page={asked ? undefined : decisions[0]} />}
-    {plan && plan.steps.length > 0 && <PlanBoard sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
+    {plan?.approved && plan.steps.length > 0 && <PlanList sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
     {pendingPlan && <PlanView sid={sid} />}
     {status}
     {running.some((j) => !isResearch(j)) && <section className="live-evidence" aria-label="Current work">
@@ -288,7 +293,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
     { page: "training", label: "Training", icon: ICON.training, on: !!training?.runs.length, n: training?.runs.length, mark: training?.runs.some(isLive) ? "busy" : undefined },
     { page: "evaluations", label: "Evaluations", icon: ICON.evaluations, on: hasScores },
     { page: "data", label: "Data", icon: ICON.data, on: hasData },
-    { page: "recipe", label: "Recipe", icon: ICON.recipe, on: !!recipe },
+    { page: "recipe", label: "Recipe", icon: ICON.recipe, on: !!recipe || runs.length > 0 },
     { page: "notes", label: "Notes", icon: ICON.notes, on: noted.length > 0, n: noted.length },
     { page: "logs", label: "Logs", icon: ICON.logs, on: mine.length > 0, n: mine.length, mark: running.length ? "busy" : undefined },
   ];
@@ -298,13 +303,13 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const here = items.find((x) => x.page === marked) ?? items[0];
   const back = { label: here.label, href: chatHref(sid, here.page) };
   const one = (what: ReactNode) => <Page back={back}>{what}</Page>;
-  const recipePage = (doc: ReactNode) => <Page title="Recipe"><RecipeTable sid={sid} runs={runs} /><section className="kt-doc">{doc}</section></Page>;
+  const recipePage = (doc?: ReactNode) => <RecipePage sid={sid} runs={runs} plan={plan} doc={doc} />;
   const shown = here.page === "" ? overview
     : opened || (page === "notes" && arg) ? here.page === "recipe" ? recipePage(<Artifacts id={arg} />) : one(<Artifacts id={arg} />)
     : here.page === "training" ? <TrainingPage sid={sid} id={arg} data={training} />
     : here.page === "evaluations" ? arg?.startsWith("rows/") ? one(<GridPage dataset={arg.slice(5)} />) : arg ? one(<EvalDetail id={arg} />) : <Evaluations sid={sid} tests={tests} pages={scorePages} work={scored} runs={runs} />
     : here.page === "data" ? arg ? one(<DatasetView name={arg} />) : <ChatData sid={sid} pages={dataPages} runs={runs} />
-    : here.page === "recipe" ? recipe ? recipePage(<Artifacts id={recipe.id} />) : <Page title="Recipe"><p className="rv-muted">No recipe yet.</p></Page>
+    : here.page === "recipe" ? recipePage(recipe && <Artifacts id={recipe.id} />)
     : here.page === "notes" ? <NotesPage notes={noted} />
     : arg ? one(<JobDetail id={arg} />) : <Logs jobs={mine} runs={runs} />;
 
@@ -320,63 +325,6 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
 const startedAt = (j: Job) => j.time?.started || j.time?.created || 0;
 
 const jobEnded = (e: ServerEvent) => e.type === "job.updated" && !!e.data?.state && e.data.state !== "running";
-
-/** The plan drawn as on a whiteboard: a box per step, arrows in the order they run, steps that run side by side stacked
- *  in one place. It is there from the moment there is a plan, and follows the work: done, running, to come. A box
- *  opens to what the step came to; the whole plan (brief, prices, approvals) is a click away once approved. */
-function PlanBoard({ sid, plan, jobs, full, setFull }: { sid: string; plan: Plan; jobs: Job[]; full: boolean; setFull: (on: boolean) => void }) {
-  const [pick, setPick] = useState<string | null>(null);
-  // what each step has come to is the server's word, the same the agent reads; nothing is worked out again here
-  const steps = stepsOf(plan).map((step) => ({ step, state: stationOf(step),
-    jobs: jobs.filter((j) => step.all_runs?.some((r) => r.job_id === j.id) ?? step.job_id === j.id) }));
-  const columns: (typeof steps)[] = [];
-  for (const s of steps) {
-    const last = columns[columns.length - 1];
-    if (s.step.parallel_group && last?.[0].step.parallel_group === s.step.parallel_group) last.push(s);
-    else columns.push([s]);
-  }
-  const running = steps.findIndex((s) => s.state === "running");
-  const chosen = steps.find((s) => s.step.id === pick);
-  return (
-    <section className="plan-board" aria-label="Plan progress">
-      <div className="work-caption">
-        <span>{!plan.approved ? `The plan · ${steps.length} ${steps.length === 1 ? "step" : "steps"}`
-          : running >= 0 ? `Plan · step ${running + 1} of ${steps.length}` : `Plan · ${doneOf(plan)}`}</span>
-        {plan.approved && <button className="link-ish" aria-expanded={full} onClick={() => setFull(!full)}>{full ? "Hide details" : "Full plan"}</button>}
-      </div>
-      <ol className="board">
-        {columns.map((column) => (
-          <li key={column[0].step.id}>
-            {column.map(({ step, state }) => (
-              <button key={step.id} className={`board-box st-${state}`} aria-expanded={pick === step.id} title={step.label}
-                onClick={() => setPick(pick === step.id ? null : step.id)}>
-                <small>{steps.findIndex((s) => s.step.id === step.id) + 1} · {state === "done" ? "✓ " : state === "failed" ? "✕ " : ""}{STATION_WORD[state]}</small>
-                <strong>{step.label}</strong>
-              </button>
-            ))}
-            {column.length > 1 && <small className="branch-label">In parallel</small>}
-          </li>
-        ))}
-      </ol>
-      {(plan.others?.length ?? 0) > 0 && <ul className="board-others" aria-label="Also running">
-        {plan.others!.map((o) => <li key={o.job_id} className="board-box st-running">
-          <small>also running{o.fits.length > 0 ? " · not on a step yet" : ""}</small>
-          <strong>{o.title}</strong>
-          {o.fits.length > 0 && <small className="muted">could be: {o.fits.map((f) => f.label).join(" or ")}</small>}
-        </li>)}
-      </ul>}
-      {chosen && <div className="board-step">
-        {chosen.step.note && <p className="small">{chosen.step.note}</p>}
-        {chosen.step.check && <p className="small">{chosen.step.check}</p>}
-        {chosen.jobs.filter(ended).map((j) => <ResultRow key={j.id} job={j} />)}
-        {!chosen.step.note && !chosen.jobs.some(ended) && <p className="small muted">{chosen.state === "running" ? "Running now, below." : "Nothing ran for this step yet."}</p>}
-      </div>}
-      {plan.approved && full && <PlanView sid={sid} />}
-    </section>
-  );
-}
-
-const STATION_WORD: Record<Station["state"], string> = { done: "done", unseen: "ended, not checked", failed: "failed", stopped: "stopped", running: "running", todo: "planned", skipped: "dropped" };
 
 /** How many runs ended after a page was written (a subagent's job is not news the page has to carry). */
 function endedAfter(jobs: Job[], at: number): number {
@@ -398,16 +346,16 @@ function ResultRow({ job: j }: { job: Job }) {
   const mark = j.state === "failed" ? "failed" : j.state === "cancelled" ? "skipped" : "done";
   const pct = m && m.graded ? m.passed / m.graded : null;
   const r = releaseOf(j);
-  const rel = !r || r.state === "not_needed" || r.state === "unknown" ? null : r.state === "released" ? { text: "machine released", warn: false }
-    : r.state === "failed" ? { text: "machine may still be running", warn: true } : { text: "release unconfirmed", warn: true };
+  const on = ["failed", "pending"].includes(r?.state ?? "") && (!!j.provider || !!j.cost_usd); // free work on this computer rents nothing
+  const why = j.state === "failed" ? whyFailed(j) : null;
   return (
     <div className="live-result-item">
       <button className="live-result" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={`res-dot st-${mark}`} aria-hidden="true">{mark === "failed" ? "✕" : mark === "skipped" ? "–" : "✓"}</span>
         <div><b>{j.title}</b>
           <span>{outcomeOf(j, m)}
-            {j.time?.ended ? ` · ${ago(j.time.ended)}` : ""}{rel && <span className={rel.warn ? "live-rel warn" : "live-rel"}> · {rel.text}</span>}</span>
-          {j.state === "failed" && j.error && <span className="live-err">{j.error.slice(0, 200)}</span>}</div>
+            {j.time?.ended ? ` · ${ago(j.time.ended)}` : ""}{on && <span className="live-rel warn"> · its rented GPU may still be on</span>}</span>
+          {why && <span className="live-err">{why.text}{why.line && <code>{why.line}</code>}</span>}</div>
         {pct !== null && <span className="live-meter" aria-hidden="true"><i style={{ width: `${Math.max(pct * 100, 3)}%` }} /></span>}
         <span aria-hidden="true" className="faint">{open ? "−" : "+"}</span>
       </button>

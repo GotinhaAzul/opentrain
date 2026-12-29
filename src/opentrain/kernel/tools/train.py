@@ -338,7 +338,7 @@ def plan_set(ctx: ToolContext, recipe: str, steps: list[dict[str, Any]], goal: s
     if said and isinstance(out, dict):
         from opentrain.kernel.plan import show
 
-        out = {**(show(ctx.project, ctx.session_id) or out), **{k: out[k] for k in ("note", "ignored") if k in out},
+        out = {**(show(ctx.project, ctx.session_id) or out), **{k: out[k] for k in ("note", "ignored", "names") if k in out},
                "data_review": said}
     if built_in and isinstance(out, dict):
         out = {**out, "built_in_trainer": built_in}
