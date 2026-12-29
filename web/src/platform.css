@@ -66,3 +66,7 @@ a.tr-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px;
   .tr-row.is-score { grid-template-columns: minmax(0, 1fr); }
   .tr-row.is-eval { grid-template-columns: minmax(0, 1fr) auto; } .tr-row.is-eval > .tr-bar { grid-column: 1/-1; grid-row: 2; }
 }
+.pf-page .stage-head { flex-wrap: wrap; gap: 12px; }
+.pf-page .stage-head > .grow { flex: 1 1 100%; }
+.pf-page .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); }
+.pf-page .stat { min-width: 0; }
