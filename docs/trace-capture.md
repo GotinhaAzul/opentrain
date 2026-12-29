@@ -38,6 +38,13 @@ temporary folder. Benchmarks and sandboxes should set `OPENTRAIN_CAPTURE_ORIGIN`
 send the origin in an `X-OpenTrain-Origin` header too, so Bandr budgets automated traffic
 separately and it cannot crowd out real users.
 
+Usage telemetry carries the same label as `origin`, with `origin_reason` (`default`, `container`,
+`temporary-state` or `declared`; never the text you set). **Set the variable on the server, not only on the
+command:** turns, tools and jobs are labelled by the server that runs them. A benchmark against a server
+already running without it counts as a person, and a server started with it labels everything automated
+until it restarts. Give a benchmark its own server. Set it in `docker build` steps too: a build has no
+container marker, so it would count as a person.
+
 `machine_id` is a one-way SHA-256 of the machine's platform UUID (`/etc/machine-id` on
 Linux) and the OS user, so several installations on one machine count as one. It is
 absent when the platform id cannot be read. Session IDs hash

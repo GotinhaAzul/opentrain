@@ -1,6 +1,7 @@
 // Browser tests for the web app against a real OpenTrain server (no model calls, nothing paid):
 // reload keeps the chat, two tabs on two projects stay apart, a reconnect catches up, switching chats
-// never shows the old chat. Run: OT_E2E_URL=http://127.0.0.1:7499 OT_E2E_A=/tmp/a OT_E2E_B=/tmp/b \
+// never shows the old chat. Start the server with OPENTRAIN_TELEMETRY=0, or each run counts as a new user.
+// Run: OT_E2E_URL=http://127.0.0.1:7499 OT_E2E_A=/tmp/a OT_E2E_B=/tmp/b \
 //   CHROME=/path/to/chrome node --test e2e/
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -36,6 +37,7 @@ before(async () => {
   assert.ok(process.env.OT_E2E_SIGNIN, "Set OT_E2E_SIGNIN to a fresh sign-in code for the test server");
   const signed = await client.get(URL + "/auth/connect/" + process.env.OT_E2E_SIGNIN + "?next=/api/health");
   assert.ok(signed.ok(), "Test server sign-in failed");
+  assert.equal((await api(A, "GET", "/api/telemetry")).enabled, false, "Start the test server with OPENTRAIN_TELEMETRY=0");
   storageState = await client.storageState();
   await api(A, "POST", "/api/terms", { agreed: true }); // answered once per machine, so the prompt stays out of the way
   browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, channel: process.env.CHROME ? undefined : "chrome", headless: true });

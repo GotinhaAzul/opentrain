@@ -807,7 +807,8 @@ def cmd_telemetry(a) -> int:
     print(f"telemetry: {'on' if s['enabled'] else 'off'}" + ("" if s["enabled"] else f" ({s['reason']})"))
     if a.what == "status":
         print("what is sent: version, OS, which command and flag names, run kinds, backends and outcomes, "
-              "in ranges. Never prompts, code, traces, paths, names or error messages.")
+              "in ranges, and whether a person or an automated run sent them. Never prompts, code, traces, paths, "
+              "names or error messages.")
         print("turn off: opentrain telemetry off, or OPENTRAIN_TELEMETRY=0, or DO_NOT_TRACK=1")
     return 0
 
