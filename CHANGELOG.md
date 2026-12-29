@@ -21,6 +21,15 @@ says so here.
   chat shows a running research card (time, questions answered, Stop) instead of a finished step, the message box
   says "Waiting for OpenTrain's research" while the agent waits, and Live lists the questions as they are answered.
 - A design cut by a restart tells the chat to start it again, since plans and training still wait for a recipe.
+
+### Live is your chat's platform
+- Beside a chat, Live has pages for its training runs, evaluations, data, recipe, notes and logs, all from what that
+  chat did. A chat no longer sees or changes another chat's work, except the general check, which is shared and locked.
+- Home is one question, the message box and what needs you or is running.
+- Cmd/Ctrl+K, or the chat's name, switches chats: it shows what each one is on and what its agent said last, and you
+  can reply from there.
+- What the app and the agent called a "job" is now a "run". Commands (`ot jobs`), ids and the API keep their names.
+
 ### Fireworks: free training, and coding traces
 - GLM 5.3 Flash and Inkling 2 Small train on Fireworks, on its free tier by default ($0, one run per model at a time,
   behind paid work; Fireworks says through January 7). `training_tier=paid` picks the paid one. A free run Fireworks

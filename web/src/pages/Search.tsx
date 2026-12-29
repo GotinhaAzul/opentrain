@@ -39,13 +39,14 @@ export default function Search({ side, onClose }: { side: SidebarData; onClose: 
 
   const projects = side.projects ?? [];
   const has = (s: string) => s.toLowerCase().includes(q.toLowerCase());
-  const chats: Found[] = q ? (found?.q === q ? found.chats : []) : projects.filter((p) => !p.hidden)
+  const listed = projects.filter((p) => !p.hidden || p === side.here);  // hidden, but you are in it: its chats are the ones you switch between
+  const chats: Found[] = q ? (found?.q === q ? found.chats : []) : listed
     .flatMap((p) => p.recent.map((c) => ({ ...c, root: p.root, project: p.name })))
     .filter((c) => c.id !== side.open).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const stands = (c: Found) => standing(c, side.seen);
   const group = (c: Found) => { const s = stands(c); return s === "need" || s === "fail" ? "Needs you" : s === "work" || s === "job" ? "Working" : "Recent"; };
   if (!q) chats.sort((a, b) => GROUPS.indexOf(group(a)) - GROUPS.indexOf(group(b))).splice(14);
-  const many = projects.filter((p) => !p.hidden).length > 1;
+  const many = listed.length > 1;
   const rows: Row[] = [
     ...chats.map((c) => ({ key: c.id, group: q ? "Chats" : group(c), chat: c, title: displayTitle(c.title, "New chat"), root: c.root,
       note: c.said, side: [many && c.project, standingWord(stands(c), c.job) || ago(c.updated, { short: true })].filter(Boolean).join(" · "), run: () => visit(side, c.root, `#/c/${encodeURIComponent(c.id)}`) })),
