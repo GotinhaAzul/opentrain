@@ -69,14 +69,12 @@ uvx opentrain-cli web
 ```
 
 That's the whole install (it needs [uv](https://docs.astral.sh/uv/)). The app opens in your browser and tells you
-anything it still needs. To train, start it with the place you want to train on:
+anything it still needs. When you're ready to train, add where:
 
 ```bash
-uvx "opentrain-cli[local]" web      # this machine
-uvx "opentrain-cli[modal]" web      # your Modal account (run `uvx modal setup` once to sign in)
+uvx "opentrain-cli[local]" restart      # this machine
+uvx "opentrain-cli[modal]" restart      # your Modal account (run `uvx modal setup` once to sign in)
 ```
-
-Already running? Use `restart` in place of `web` to add one.
 
 ### Let your agent set it up
 

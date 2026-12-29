@@ -423,6 +423,7 @@ def first_run_checks(directory: Path) -> tuple[list[Check], list[Check]]:
     import shutil
 
     from opentrain.evals.harbor import docker_ready
+    from opentrain.install import add_extra
     from opentrain.kernel.engines import claude_signed_in, engine_check
 
     try:
@@ -441,17 +442,8 @@ def first_run_checks(directory: Path) -> tuple[list[Check], list[Check]]:
               "curl -LsSf https://astral.sh/uv/install.sh | sh")]
     if _trainer(directory) == "modal":
         optional.append(Check("the modal package in this OpenTrain install (the Trainfile trains on Modal)",
-                              modal_installed(), _add_modal()))
+                              modal_installed(), f"`{add_extra('modal')}`, then restart the server"))
     return required, optional
-
-
-def _add_modal() -> str:
-    from opentrain import install
-
-    if install.method() in ("uvx", "uv"):
-        return f"`{install.add_extra('modal')}`"
-    return ("`uv pip install modal` in OpenTrain's environment, or reinstall with the modal extra: "
-            "`uv tool install --force \"opentrain-cli[modal]\"`; then restart the server")
 
 
 def print_checks(directory: Path) -> None:
