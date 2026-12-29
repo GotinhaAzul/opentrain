@@ -31,10 +31,10 @@ No machine is reserved for you, so there is nothing to scale down.
 
 - **Where:** on Tinker, as resumable state (weights and optimizer, `save_state`), every 50 steps or 15
   minutes (`extra.checkpoint_*` changes it). Checkpoints are billed for storage, so only the newest 2
-  stay; older ones are deleted. The job record's `resume` names the newest.
+  stay; older ones are deleted. The run record's `resume` names the newest.
 - **No time limit:** nothing is held between calls, so there is no cap to stop before.
 - **Resuming:** training again in the same chat, with the same data and recipe, after a failed or
-  cancelled run goes on from its newest save (weights and optimizer); `extra.resume_from=<job>` names a job.
+  cancelled run goes on from its newest save (weights and optimizer); `extra.resume_from=<job>` names a run.
   SFT skips the steps already trained (the same seed gives the same order); RL and OPD run the steps left.
 
 ## Billing
@@ -59,4 +59,4 @@ tinker session list   # Tinker's own CLI; the console's Sessions page shows the 
 | --- | --- |
 | The SDK isn't installed | `available()` says what to install; nothing starts |
 | The model is retired (e.g. Qwen3-8B, 14 Dec 2026) | The preflight check fails before any spend; pick a listed model |
-| The worker dies mid-run | The job is marked failed at the next status check; nothing keeps billing |
+| The worker dies mid-run | The run is marked failed at the next status check; nothing keeps billing |

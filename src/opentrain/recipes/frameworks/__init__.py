@@ -85,7 +85,7 @@ def default_for(spec: TrainSpec, trainer: str, rows: list[dict[str, Any]] | None
         return native, ""
     extra = spec.extra or {}
     if extra.get("own_loop"):
-        return native, "own loop: the job asks for OpenTrain's loop"
+        return native, "own loop: the run asks for OpenTrain's loop"
     if rows and any("advantage" in r for r in rows):
         return native, "own loop: weighted transcripts (agent RL) train only there"
     from opentrain.recipes.backends import trains_whole_sessions, whole_session
@@ -102,11 +102,11 @@ def default_for(spec: TrainSpec, trainer: str, rows: list[dict[str, Any]] | None
         fb = j.get(FALLBACK_KEY) or {}
         if fb.get("from") == pick and (j.get("spec") or {}).get("base_model") == spec.base_model:
             return native, (f"own loop: {pick} failed before training on {spec.base_model} earlier in this project "
-                            f"({fb.get('error') or 'see job ' + str(j.get('job_id'))})")
+                            f"({fb.get('error') or 'see run ' + str(j.get('job_id'))})")
     try:
         check(replace(spec, framework=pick), trainer)
     except ValueError as exc:
-        return native, f"own loop: {pick} does not run this job as asked ({exc})"
+        return native, f"own loop: {pick} cannot do this run as asked ({exc})"
     # The maintained framework is the default wherever it runs the job; the time against the own loop is said, so
     # a person or agent who wants the shorter start on a tiny job names `own_loop` (or another framework).
     sooner, how = _sooner(spec, rows, jobs, pick, native)
@@ -147,7 +147,7 @@ def _sooner(spec: TrainSpec, rows: list[dict[str, Any]] | None, jobs: list[dict[
     if rows is None and spec.data and Path(spec.data).is_file():
         rows = _rows(Path(spec.data))
     if not rows:
-        return False, "no data to size the job, and the own loop starts sooner"
+        return False, "no data to size the run, and the own loop starts sooner"
 
     mine, theirs = _measured(jobs, spec, native), _measured(jobs, spec, pick)
     if mine and theirs:
@@ -169,7 +169,7 @@ def resolved(spec: TrainSpec, trainer: str, rows: list[dict[str, Any]] | None = 
     A default is written into the spec (``framework``, ``extra.framework_default``), so the launch, the worker and
     the job record all run and say the same loop."""
     if name := named(spec):
-        return spec, {"name": name, "default": False, "why": "named by the job or its recipe"}
+        return spec, {"name": name, "default": False, "why": "named by the run or its recipe"}
     name, why = default_for(spec, trainer, rows, jobs)
     if name == NATIVE.get(trainer, "own"):
         return spec, {"name": name, "default": True, "why": why or "the trainer's own loop"}

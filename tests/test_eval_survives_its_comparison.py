@@ -41,7 +41,7 @@ def test_the_paired_test_holds_past_a_thousand_changed_rows(fixed, lost):
 
 def _wait(c, r):
     assert not r["is_error"], r["output"]
-    jid = r["output"].split("job ")[1].split(" ")[0]
+    jid = r["output"].split("run ")[1].split(" ")[0]
     return json.loads(c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 60}})["output"])
 
 
@@ -56,7 +56,7 @@ def _told(c, jid):
         if said := (c.get(f"/api/job/{jid}").get("news") or {}).get("summary"):
             return said
         time.sleep(0.05)
-    raise AssertionError("the job's end was never told")
+    raise AssertionError("the run's end was never told")
 
 
 def _predictions(proj, name, answer, n):

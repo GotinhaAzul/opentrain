@@ -436,7 +436,7 @@ def test_a_job_whose_step_is_not_known_is_never_guessed_and_can_be_moved(tmp_pat
     assert _start(p, "job_3", "running") == "s1"  # only one step still needs a run: no question
     assert "Filed under plan step s1" in plan.filed(p, "ses_a", "job_3", False)
     assert plan.filed(p, "ses_a", "job_3", True) == ""
-    with pytest.raises(plan.PlanError, match="no job of this chat"):
+    with pytest.raises(plan.PlanError, match="no run of this chat"):
         plan.refile(p, "ses_a", "job_99", "s1")
     with pytest.raises(plan.PlanError, match=r"no step of the plan. Its steps: s1 \(Screen"):
         plan.refile(p, "ses_a", "job_2", "s9")
@@ -507,7 +507,7 @@ def test_scoring_the_base_never_completes_the_step_that_scores_the_trained_versi
         plan.CALL.reset(token)
     p.store.create("job", {"id": "base", "state": "succeeded", "kind": "eval", "session_id": "ses_a", "title": "base"})
     plan.link(p, "ses_a", row, "base")
-    assert not plan.unfiled(p, "ses_a") and "This job scores the base model and no step" in plan.filed(p, "ses_a", "base", False)
+    assert not plan.unfiled(p, "ses_a") and "This run scores the base model and no step" in plan.filed(p, "ses_a", "base", False)
     plan.refile(p, "ses_a", "base", "s2")
     assert "scored the base model, the step scores a trained version" in plan.beside(p, "ses_a", "base")
     assert _states(p)["s2"] == "ready"

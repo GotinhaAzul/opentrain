@@ -173,7 +173,7 @@ def export_weights(state: Path, version: str, out: Path) -> dict[str, Any]:
         store = JobStore(state)
         jid = next((j["job_id"] for j in store.jobs() if j.get("checkpoint") == ck), None)
         if jid is None:
-            raise ValueError(f"{version} has no training job in this project: download it from the Fireworks app")
+            raise ValueError(f"{version} has no training run in this project: download it from the Fireworks app")
         files = download(store, jid, dest)
     elif Path(ck).is_dir():
         shutil.copytree(ck, dest, dirs_exist_ok=True, ignore=shutil.ignore_patterns("checkpoints"))
@@ -292,7 +292,7 @@ def _from_modal(prefix: str, dest: Path) -> list[str]:
                 fh.write(chunk)
         files.append(rel)
     if not files:
-        raise ValueError(f"nothing at {prefix} on the Modal volume {MODAL_VOLUME!r}: the job saved no weights there")
+        raise ValueError(f"nothing at {prefix} on the Modal volume {MODAL_VOLUME!r}: the run saved no weights there")
     return sorted(files)
 
 

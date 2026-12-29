@@ -45,12 +45,12 @@ def _place_name(job: dict[str, Any], folder: str) -> str:
     """Which of the job's folders ``folder`` is, in words with no machine path."""
     try:
         if job.get("outputs") and Path(job["outputs"]).resolve() == Path(folder).resolve():
-            return f"job {job.get('id')}'s output folder"
+            return f"run {job.get('id')}'s output folder"
         if job.get("workdir") and Path(job["workdir"]).resolve() == Path(folder).resolve():
-            return f"job {job.get('id')}'s working folder"
+            return f"run {job.get('id')}'s working folder"
     except OSError:
         pass
-    return f"a folder job {job.get('id')} wrote to"
+    return f"a folder run {job.get('id')} wrote to"
 
 
 def written(job: dict[str, Any], project_dir: Path | None) -> list[dict[str, Any]]:

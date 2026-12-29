@@ -175,7 +175,7 @@ def _finished(job_id: str) -> dict | None:
     if not isinstance(ev, dict) or ev.get("event") != "done" or not os.path.isfile(
             f"{ADAPTERS}/{job_id}/adapter_config.json"):
         return None
-    return {**ev, "replayed": True, "note": "this job's adapter was already saved by an earlier container; it is "
+    return {**ev, "replayed": True, "note": "this run's adapter was already saved by an earlier container; it is "
                                             "returned as it is, not trained again"}
 
 
@@ -245,7 +245,7 @@ class EventLog:
         if self.attempt <= 1:
             return None
         return {"event": "restarted", "attempt": self.attempt,
-                "note": f"Modal started this job's function again (start {self.attempt}): the container running it "
+                "note": f"Modal started this run's function again (start {self.attempt}): the container running it "
                         "before ended without finishing"}
 
     def __call__(self, ev: dict) -> dict:
@@ -467,7 +467,7 @@ if MODE == "train":
                                  else None)
                 if resume:
                     events.put({"event": "log", "note": f"resuming from the save at step {resume[0]}"
-                                + (" this job's earlier container left" if own else "")})
+                                + (" this run's earlier container left" if own else "")})
 
                 def note(n: str) -> None:
                     events.put({"event": "log", "note": n})
@@ -570,7 +570,7 @@ if MODE == "train":
                 extra = dict(spec.get("extra") or {})
                 if (own := _own_save(job_id)) is not None:  # an earlier container of this job saved: go on from it
                     extra["resume_dir"] = _saves_of(job_id)
-                    events.put({"event": "log", "note": f"resuming from the save at step {own[0]} this job's "
+                    events.put({"event": "log", "note": f"resuming from the save at step {own[0]} this run's "
                                                         "earlier container left"})
                 elif extra.get("resume_from"):  # go on from that job's newest save on the volume
                     extra["resume_dir"] = _saves_of(extra["resume_from"])

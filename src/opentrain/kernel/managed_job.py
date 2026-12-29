@@ -47,7 +47,8 @@ of the same input after it (Modal running it again) returns without running the 
 lost the job's local client reads how it ended from it."""
 STARTS_FILE = "opentrain_starts.json"
 """When each container of the job started its entry: more than one means Modal ran the input again."""
-STARTED = "OpenTrain: the job's container is up"
+STARTED = "OpenTrain: the run's container is up"
+_STARTED_AS = re.compile(r"OpenTrain: the (?:run|job)'s container is up")  # "job": a container started by an earlier version
 """The first line the job's container prints, with when by its own clock (``up_at``): before it nothing of the job ran,
 and its GPU time counts from it, however late the line is read."""
 LAUNCHED = "OpenTrain: launched on Modal ("
@@ -355,7 +356,7 @@ else:
             ended = None
         if ended is not None:
             code = int(ended.get("code") or 0)
-            print(f"OpenTrain: this job's entry already ended (exit {code}) in an earlier container; not run again",
+            print(f"OpenTrain: this run's entry already ended (exit {code}) in an earlier container; not run again",
                   flush=True)
             return _wire({"code": code, "kernels": kern})
         try:
@@ -371,7 +372,7 @@ else:
         except Exception:  # noqa: BLE001 - counted here either way
             pass
         if len(starts) > 1:
-            print(f"OpenTrain: container start {len(starts)} for this job (an earlier container ended before the "
+            print(f"OpenTrain: container start {len(starts)} for this run (an earlier container ended before the "
                   "entry did); $OT_OUT keeps what it saved", flush=True)
         if install:  # before the entry: transformers picks a fast path when it imports the modeling code
             said = []
@@ -410,7 +411,7 @@ else:
         """Build ``need`` on a CPU container of the CUDA compiler image with the job's packages: the same file as
         its own small app (``BUILD_CUDA``), run as a separate ``modal run``."""
         if S["image"]:
-            why = ("the job image has no CUDA compiler (nvcc), and a kernel package for a custom image is built only "
+            why = ("the run image has no CUDA compiler (nvcc), and a kernel package for a custom image is built only "
                    "in that image (a CUDA -devel image has nvcc)")
             return {p: f"build failed: {why}" for p in need}
         cuda = ".".join(str(info.get("cuda") or "").split(".")[:2])
@@ -590,7 +591,7 @@ def kernels_line(k: dict[str, Any] | None) -> str:
         return f"Kernels: not available: {k['error']}."
     pk = k.get("packages")
     if pk is not None and not pk:
-        why = "" if k.get("transformers", True) else " (transformers is not in the job image)"
+        why = "" if k.get("transformers", True) else " (transformers is not in the run's image)"
         return f"Kernels: {k.get('base_model')}'s modeling code names no optional kernel packages{why}."
     parts = []
     have = k.get("have") or {}
@@ -599,7 +600,7 @@ def kernels_line(k: dict[str, Any] | None) -> str:
     built = k.get("built") or {}
     if left := [p for p in k.get("not_installed") or [] if p not in done]:
         parts.append("not available: " + "; ".join(
-            f"{p} ({built[p][len('build failed: '):][:200] if str(built.get(p, '')).startswith('build failed') else 'see the job log'})"
+            f"{p} ({built[p][len('build failed: '):][:200] if str(built.get(p, '')).startswith('build failed') else 'see its log'})"
             for p in left))
     where = f" into {k['into']}" if k.get("into") else ""
     return f"Kernels for {k.get('base_model')} ({k.get('image') or 'this image'}){where}: " + "; ".join(
@@ -773,7 +774,7 @@ def left_on_volume(key: str) -> dict[str, Any]:
 
 def up_at(line: str) -> float | None:
     """When the job's container came up, from its first line (``STARTED``); None for any other line."""
-    m = re.match(re.escape(STARTED) + r" \((\d+)\)$", line.strip())
+    m = re.match(_STARTED_AS.pattern + r" \((\d+)\)$", line.strip())
     return float(m.group(1)) if m else None
 
 
@@ -804,7 +805,7 @@ def ran(key: str) -> tuple[bool, float | None, float | None]:
 APP_END = {
     "stopped": "",
     "running": ", before Modal said its app had stopped (what it saved later is not in this)",
-    "not listed": ", and Modal lists no app of this job, so whether it had stopped by then is not known (what it saved "
+    "not listed": ", and Modal lists no app of this run, so whether it had stopped by then is not known (what it saved "
                   "later is not in this)",
     "not asked": ", and Modal's app list did not answer, so whether its app had stopped by then is not known (what it "
                  "saved later is not in this)",

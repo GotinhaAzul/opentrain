@@ -51,7 +51,7 @@ def _wait(env, jid, timeout=30.0):
         if j["state"] in DONE:
             return j
         time.sleep(0.05)
-    raise AssertionError(f"job {jid} did not end: {env.jobs.get(jid)}")
+    raise AssertionError(f"run {jid} did not end: {env.jobs.get(jid)}")
 
 
 # ------------------------------------------------------------------ what the provider says while a job runs
@@ -67,7 +67,7 @@ def test_modal_running_an_input_again_is_a_fact_on_the_job_told_once(env):
         "Worker disappeared, in-progress inputs will be re-scheduled"]  # the same line twice is one event
     said = [t for t in env.told if "): the provider reported" in t]
     assert len(said) == 1 and "re-scheduled" in said[0] and "runs again from its start" in said[0]
-    end = told(env, f"Job {jid}", "succeeded")
+    end = told(env, f"Run {jid}", "succeeded")
     assert "The provider reported: Worker disappeared" in end
     assert j["steps_seen"]["last"][1] == 3  # the new start's steps, not the lost container's 90/90
 
@@ -86,13 +86,13 @@ def test_a_step_line_nobody_declared_is_text_not_progress(env):
     jid = job_command(env.ctx, title="filter", command="echo 'step 40/40 loss=0.1'; sleep 2.5").metadata["job_id"]
     j = _wait(env, jid)
     assert j["state"] == "succeeded" and not j["steps_seen"].get("declared")
-    said = told(env, f"Job {jid}")
+    said = told(env, f"Run {jid}")
     assert "step lines in its text reached 40 of 40" in said and "not read as training steps done" in said
 
 
 def test_provider_events_from_a_trainer_are_told_once_each(env):
     j = env.project.store.create("job", {"session_id": env.sid, "kind": "train", "title": "grpo", "state": "running"})
-    events = [{"kind": "restarted", "attempt": 2, "text": "Modal started this job's function again (start 2)"}]
+    events = [{"kind": "restarted", "attempt": 2, "text": "Modal started this run's function again (start 2)"}]
     env.jobs.say_warnings(j["id"], env.jobs.get(j["id"]), provider_warnings(events))
     env.jobs.say_warnings(j["id"], env.jobs.get(j["id"]), provider_warnings(events))
     said = [t for t in env.told if "the provider reported" in t]
@@ -102,7 +102,7 @@ def test_provider_events_from_a_trainer_are_told_once_each(env):
 def test_the_modal_follower_keeps_a_restart_on_the_job(monkeypatch, tmp_path):
     import test_modal_follow as tmf
 
-    restarted = {"event": "restarted", "attempt": 2, "note": "Modal started this job's function again (start 2)"}
+    restarted = {"event": "restarted", "attempt": 2, "note": "Modal started this run's function again (start 2)"}
     tmf.EVENTS.insert(3, restarted)
     try:
         store, job, _ = tmf._fake(monkeypatch, tmp_path, drop_after=None)
@@ -231,8 +231,8 @@ def test_the_job_app_counts_its_starts_and_does_not_run_an_ended_entry_again(tmp
     (out / mj.EXIT_FILE).unlink()  # a container lost before the entry ended: the next start says it
     mod.run.remote()
     assert ran.read_text() == "attempt 1\nattempt 2\n"  # the start that found it ended ran nothing, counted nothing
-    assert "OpenTrain: container start 2 for this job" in capsys.readouterr().out
-    assert command.PROVIDER_LINE.search("OpenTrain: container start 2 for this job (an earlier container ended")
+    assert "OpenTrain: container start 2 for this run" in capsys.readouterr().out
+    assert command.PROVIDER_LINE.search("OpenTrain: container start 2 for this run (an earlier container ended")
 
 
 def test_a_managed_job_runs_detached_and_is_stopped_on_modal_by_name(tmp_path, monkeypatch):
@@ -302,7 +302,7 @@ def test_a_restart_follows_a_detached_job_still_running_on_modal_and_reads_how_i
     assert got["state"] == "succeeded", got
     assert got["left_on_volume"]["exit"] == {"code": 0} and got["provider_state"]["app"] == "ap-live01"
     assert any("following it there again" in ln for ln in env.jobs.logs(j["id"]))
-    said = told(env, f"Job {j['id']}")
+    said = told(env, f"Run {j['id']}")
     assert "exited 0 on Modal" in said and "saves up to step 250" in said
 
 
@@ -361,7 +361,7 @@ def test_an_unmanaged_job_whose_client_died_says_what_modal_says_of_its_app(env,
     jobs = Jobs(env.project)  # the server comes back
     try:
         err = jobs.get(j["id"])["error"]
-        assert err.startswith("the server restarted during the job; its local process had ended; Modal app "
+        assert err.startswith("the server restarted during the run; its local process had ended; Modal app "
                               "ap-abc123 it started was ephemeral")
         assert "`--detach` keeps it running" in err
     finally:

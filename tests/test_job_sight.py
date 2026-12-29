@@ -133,7 +133,7 @@ def test_a_call_that_has_not_returned_is_running(monkeypatch, raised, state):
 @pytest.mark.parametrize("restarted", [True, False])
 def test_the_first_lines_of_an_app_its_launch_client_showed_too_are_counted_once(env, monkeypatch, log_reads, restarted):
     """Seen on Modal, Dec 25: the client shows the app's first 6 to 8 s, then the log sends them again."""
-    said = ["OpenTrain: the job's container is up (1300)", "OPENTRAIN_METRIC step=1 total=2 loss=0.5"]
+    said = ["OpenTrain: the run's container is up (1300)", "OPENTRAIN_METRIC step=1 total=2 loss=0.5"]
     launch = f"echo building; echo '{mj.LAUNCHED}app ap-1, call fc-1)'; echo \"{said[0]}\"; echo '{said[1]}'; sleep 1.5"
     looks, t = [], time.time()
     path = env.dir / "app.log"
@@ -279,7 +279,7 @@ def test_a_paid_job_with_an_empty_output_folder_is_told_once_with_where_files_di
     r = job_command(env.ctx, title="gen", cost_usd=1, usd_per_hour=1, expected_minutes=5,
                     command="sleep 0.2; echo '{}' > gen/rows.jsonl; sleep 7")
     said = told(env, "output folder ($OT_OUT) is empty")
-    assert "held 0 files" in said and "gen/rows.jsonl" in said and "edits and other jobs" in said
+    assert "held 0 files" in said and "gen/rows.jsonl" in said and "edits and other runs" in said
     jid = r.metadata["job_id"]
     _until(lambda: env.jobs.get(jid)["state"] == "succeeded")
     assert sum("is empty" in t and "still running" in t for t in env.told) == 1
@@ -395,7 +395,7 @@ def busy(live, monkeypatch):
 
 def test_job_news_comes_with_the_call_that_was_running_and_cuts_nothing_short(busy):
     first, second = _Busy.results
-    assert "slept" in first.output and "News of this chat's jobs" in first.output and "it is empty" in first.output
+    assert "slept" in first.output and "News of this chat's runs" in first.output and "it is empty" in first.output
     assert "News" not in second.output
     assert _Busy.turns == 1  # no turn started later to say it again
     msgs = busy.c.get(f"/api/session/{busy.sid}/message")
@@ -582,9 +582,9 @@ def test_the_same_call_sent_twice_is_not_a_second_arm(env):
     with pytest.raises(plan.PlanError, match="this same call is already starting"):
         launch(a)
     linked(a, "s1")
-    with pytest.raises(plan.PlanError, match="this same call already runs as job"):
+    with pytest.raises(plan.PlanError, match="this same call already runs as run"):
         launch(a)
-    with pytest.raises(plan.PlanError, match="this same call already runs as job"):
+    with pytest.raises(plan.PlanError, match="this same call already runs as run"):
         launch(a, smoke=True)
     assert launch(b) not in ("s1", "")
     (env.dir / "t.py").write_text("lr = 2")  # the same command, another script: another arm

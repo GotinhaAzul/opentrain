@@ -83,7 +83,7 @@ LINE = {"ask": "ask the person: a question, an approval with its price, an API k
         "traces": "the person's own coding-agent logs: import, score, what goes wrong",
         "tasks": "verified coding tasks: mine, generate, prove, teach, seal",
         "recipe": "design this run's recipe (existing, datasets, papers), show, export, price it",
-        "run": "run a recipe step as a job: ladder, dataset, build, train, sample, prompt version, command",
+        "run": "run a recipe step in the background: ladder, dataset, build, train, sample, prompt version, command",
         "jobs": "list, status, logs (crash and fix first), wait, stop",
         "eval": "score on sealed rows, compare, try one prompt, why a run went as it did",
         "ship": "the gate: propose or promote, versions, use, export, history",

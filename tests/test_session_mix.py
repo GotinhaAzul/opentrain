@@ -44,7 +44,7 @@ def _trace(trace_id="s1") -> Trace:
         Step("agent", "", [_shell("t2", "uv run pytest -q", "4 passed in 0.1s")]),
         Step("agent", "Dicts take trailing commas now."),
         # 2: investigation, no edit
-        Step("user", "Find out why the nightly export job takes forty minutes on staging and tell me what is slow"),
+        Step("user", "Find out why the nightly export run takes forty minutes on staging and tell me what is slow"),
         Step("agent", "", [_shell("g", "rg -n export jobs/", "jobs/export.py:12: def run()")]),
         Step("agent", "The export reads every row twice: once to count and once to write. I can stream it."),
         # 3: "yes do that": edits, no check after, ended well

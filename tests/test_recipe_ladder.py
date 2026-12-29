@@ -166,7 +166,7 @@ def _climb(t, **inp):
     inp.setdefault("why", "few rows and a callable base: the prompt rungs first, then SFT")
     out = _call(t.c, "run", action="ladder", name="yn", model="fake/task", settings={"gepa": {"budget": 30,
                 "reflection_model": "fake/reflect"}, **inp.pop("settings", {})}, **inp)
-    jid = out.split("job ")[1].split(":")[0]
+    jid = out.split("run ")[1].split(":")[0]
     job = json.loads(t.c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid,
                                                                                     "timeout": 120}})["output"])
     assert job["state"] == "succeeded", job
@@ -206,7 +206,7 @@ def test_the_ladder_stops_at_the_prompt_when_it_meets_the_goal(ladder, monkeypat
     assert "yn" not in ledger.scoreboard(ladder.project.state)
     # the rungs' own jobs did not each wake the chat: the ladder spoke for them
     assert not [s for s in _said(ladder) if s.startswith("Job ") and "(eval:" in s]
-    assert any(s.startswith(f"Job {jid} (ladder") and "prompt meets the goal" in s for s in _said(ladder))
+    assert any(s.startswith(f"Run {jid} (ladder") and "prompt meets the goal" in s for s in _said(ladder))
 
 
 def test_the_ladder_climbs_to_sft_when_the_prompt_falls_short(ladder, monkeypatch):
@@ -246,7 +246,7 @@ def test_any_method_starts_when_planned_with_no_cheaper_one_first(ladder, monkey
     monkeypatch.setattr(complete_mod, "_provider", _provider(KEY))
     ladder.plan("train", 1.0)
     out = _call(ladder.c, "dataset_train", name="yn", method="rejection")  # the recipe is the reason: no skip_reason
-    jid = re.search(r"job (\w+)", out).group(1)
+    jid = re.search(r"(job_\w+)", out).group(1)
     assert ladder.project.store.get("job", jid)["method"] == "rejection"
 
 
@@ -418,7 +418,7 @@ def test_the_custom_rung_trains_on_decontaminated_rows_and_declares_them_to_the_
     seen = tmp_path / "rows.jsonl"
     out = _call(ladder.c, "run", action="ladder", name="long", model="fake/task", rungs=["custom"], why="the design",
                 settings={"custom": {"command": f'cp "$OPENTRAIN_LADDER_TRAIN" {seen}', "weights": "me/lora"}})
-    jid = out.split("job ")[1].split(":")[0]
+    jid = out.split("run ")[1].split(":")[0]
     job = json.loads(ladder.c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid,
                                                                                          "timeout": 120}})["output"])
     assert job["state"] == "succeeded", job
@@ -541,7 +541,7 @@ def test_a_ladder_starts_no_rung_after_the_persons_stop_until_they_write(ladder,
 
     monkeypatch.setattr(jobs, "report", stop)
     out = _call(ladder.c, "run", action="ladder", name="yn", model="fake/task", rungs=["sft"], why="w")
-    jid = out.split("job ")[1].split(":")[0]
+    jid = out.split("run ")[1].split(":")[0]
 
     def until(fn):
         end = time.time() + 60
@@ -577,7 +577,7 @@ def test_a_ladder_the_person_approves_after_their_stop_with_the_mode_off_runs(la
     autonomy.set_mode(ladder.project, ladder.sid, False)
     ladder.plan("ladder", 2.0)
     out = _call(ladder.c, "run", action="ladder", name="yn", model="fake/task", rungs=["sft"], why="w")
-    jid, jobs = out.split("job ")[1].split(":")[0], ladder.project.services["jobs"]
+    jid, jobs = out.split("run ")[1].split(":")[0], ladder.project.services["jobs"]
     end = time.time() + 30
     while jobs.get(jid)["state"] in ("running", "queued") and time.time() < end:
         time.sleep(0.05)

@@ -131,7 +131,7 @@ OOM_LADDER = [
 
 ABOUT: dict[str, str] = {
     "ungraded": "Nothing was graded, so nothing about the model was measured. How one attempt ended (attempt_show, "
-                "or the job's log) shows whether setup, the verifier or a connection stopped it.",
+                "or the run's log) shows whether setup, the verifier or a connection stopped it.",
     "flashinfer": "vLLM's FlashInfer sampler failed (it compiles on first use, and that compile has failed on some "
                   "GPUs). VLLM_USE_FLASHINFER_SAMPLER=0 turns that sampler off. job_command sets it for the command "
                   "itself; a Modal (or other remote) image a script builds runs in its own container, where "
@@ -155,15 +155,15 @@ ABOUT: dict[str, str] = {
     "refused": "The server refused it (the plan, sealed data); the evidence line says what. A refusal is a rule, "
                "so the same request is refused again; the plan changes only with the person.",
     "auth": "A key or permission was refused; the evidence line names the service or status. The same key and "
-            "endpoint get the same answer on a retry (`status` shows which key and service a job uses).",
+            "endpoint get the same answer on a retry (`status` shows which key and service a run uses).",
     "import": "A module or a name in it could not be imported, or a call did not match what the code it called "
               "accepts; the evidence line names which. Either can be a package missing or at another version in the "
-              "job's environment (the versions a job logs at start show what it had), or a file of the project that "
-              "the job's environment does not have (a remote job has only the files shipped with it).",
+              "run's environment (the versions it logs at start show what it had), or a file of the project that "
+              "the run's environment does not have (a remote run has only the files shipped with it).",
     "data": "An error raised while reading rows or their fields; the evidence line names the key, column or value. "
             "Each method reads its own shape (messages for SFT, prompts and a grader that runs in the loop for "
             "RL); `data_build` rebuilds rows.",
-    "timeout": "A timeout fired; the evidence line says which (the job's own time cap, a provider's limit, a "
+    "timeout": "A timeout fired; the evidence line says which (the run's own time cap, a provider's limit, a "
                "library's or a collective operation's wait). A run stopped by its own cap keeps what it saved and "
                "can resume from it; a longer cap or a faster GPU changes when it stops.",
     "server_crash": "The model server's own code failed while starting, before the model ran. The traceback in the "
@@ -182,11 +182,11 @@ ABOUT: dict[str, str] = {
     "infrastructure": "The provider reported a failure of its own (a server error, a lost or preempted worker, a "
                       "container that exited), not the run's code; the evidence line is the provider's words.",
     # failures OpenTrain raises itself (``JobFailure``): known where raised, never read from text
-    "restart_lost": "The OpenTrain server restarted while this job's work ran, and when it came back the provider "
+    "restart_lost": "The OpenTrain server restarted while this run's work ran, and when it came back the provider "
                     "already showed the work stopped, with no record of how its entry ended. The facts say what "
                     "was found on the provider (its state, the files on its volume); work saved there before it "
                     "stopped is still there.",
-    "provider_stopped": "The provider reported this job's app stopped, with no record of its entry ending. The facts say "
+    "provider_stopped": "The provider reported this run's app stopped, with no record of its entry ending. The facts say "
                         "what was found on the provider (its state, the files on its volume).",
     "predict_timeout": "The predict command ran past its time limit (the facts give the limit) and was stopped; no "
                        "predictions were read. How long it takes depends on the rows, the model's speed where the "
@@ -201,7 +201,7 @@ ABOUT: dict[str, str] = {
                       "fixed once held-out rows are scored. The person sets or approves a grader in the OpenTrain "
                       "app.",
     UNKNOWN: "No known sign in the error or the log. The evidence is the last traceback (or, without one, the last "
-             "line) as the job printed it.",
+             "line) as the run printed it.",
 }
 """Per kind, what that kind of failure means and what changes it: facts, never one prescribed next step."""
 
@@ -319,7 +319,7 @@ LOCAL_KINDS = {"eval", "score", "check"}
 not a training run on a GPU: their out-of-memory note is about what they load, not training settings."""
 
 OOM_LOCAL = ("Out of memory while measuring, not training (the evidence line says on which device and how much was "
-             "in use). What this job holds is the model it loads, the rows or requests in flight at once, the answer "
+             "in use). What this run holds is the model it loads, the rows or requests in flight at once, the answer "
              "cap, and anything else on that device at the same time (another eval, a server); a training run's "
              "settings (device_batch, accumulation, checkpointing, the GPU type it trains on) do not change it.")
 
@@ -682,7 +682,7 @@ def forecast(job: dict[str, Any], seen: dict[str, Any] | None, now: float | None
     phase = (job.get("steps_seen") or {}).get("phase") if seen.get("basis") == "steps" else None
     quoted = job.get("estimate_minutes") or job.get("expected_minutes")
     ends = _minutes(now - started + seen["seconds_left"])
-    parts.append((f"this count of phase {phase} ({seen['steps_total']:,} steps) ends about {ends} into the job"
+    parts.append((f"this count of phase {phase} ({seen['steps_total']:,} steps) ends about {ends} into the run"
                   " (its lines do not say whether more follows)" if phase
                   else f"about {ends} in all") + (f", against {quoted:g} min quoted" if quoted else ""))
     left, est = seen.get("usd_left"), job.get("estimate_usd")

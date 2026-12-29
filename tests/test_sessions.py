@@ -146,7 +146,7 @@ def test_injected_turns_are_not_prompts(tmp_path, writer):
 def test_wait_for_background_work_is_not_model_time(tmp_path, writer):
     w = (
         writer("/r")
-        .prompt(0, "run the long job in the background")
+        .prompt(0, "run the long run in the background")
         .say(5, "started; I'll wait")
         .prompt(605, "<task-notification><task-id>x</task-id></task-notification>", promptSource="system")
         .say(610, "it finished")

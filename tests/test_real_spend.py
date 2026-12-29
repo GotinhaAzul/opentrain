@@ -102,10 +102,10 @@ def test_a_finished_command_whose_app_stays_up_is_not_reported_as_running_late(e
     # a slow machine may take past the 0.06 s expected to run the command itself, and that is said; nothing more is
     # said once it finished, though the app stays up many times longer
     assert said_late() == late[0] and warned.count("remote_up") == 1
-    up = [t for t in env.told if t.startswith(f"Job {jid} (command: deploy): its command finished")]
+    up = [t for t in env.told if t.startswith(f"Run {jid} (command: deploy): its command finished")]
     assert len(up) == 1 and "ap-abc123" in up[0] and "opentrain gpus --stop" in up[0] and f"jobs stop {jid}" in up[0]
     assert "still running" not in up[0]
-    ended = told(env, f"Job {jid}", "succeeded")
+    ended = told(env, f"Run {jid}", "succeeded")
     assert "Cost: $" in ended and "(accrued: " in ended  # its run time at the rate its quote implies
     assert j.get("command_done_at")
     # and a finished command is not "quiet" either

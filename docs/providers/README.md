@@ -5,26 +5,26 @@ that nothing is left running.
 
 | Provider | What OpenTrain starts | Bills | Stops by itself | Page |
 | --- | --- | --- | --- | --- |
-| Modal | a training app per job; one serving app per base model | GPU-seconds while a container is up | training: when the job ends; serving: 3 idle minutes after the last request | [modal.md](modal.md) |
-| RunPod | a pod per training job; a pod per served base model | per second from creation to termination | training: when the job ends; serving: after 15 idle minutes, 12 hours at most | [runpod.md](runpod.md) |
+| Modal | a training app per run; one serving app per base model | GPU-seconds while a container is up | training: when the run ends; serving: 3 idle minutes after the last request | [modal.md](modal.md) |
+| RunPod | a pod per training run; a pod per served base model | per second from creation to termination | training: when the run ends; serving: after 15 idle minutes, 12 hours at most | [runpod.md](runpod.md) |
 | Tinker | a training or sampling session (no machine) | per token | when the worker exits | [tinker.md](tinker.md) |
 | Fireworks | a serverless training session and a sampler (no machine) | per token | on exit; the session expires after 10 idle minutes | [fireworks.md](fireworks.md) |
-| Local | a worker process on this machine; `opentrain model serve` | nothing (your hardware) | when the job ends | [local.md](local.md) |
+| Local | a worker process on this machine; `opentrain model serve` | nothing (your hardware) | when the run ends | [local.md](local.md) |
 
 ## Rules every provider follows
 
 1. **Every way out stops the GPU.** Success, failure, cancel, a stop asked by the person, and a worker told to stop
-   (SIGTERM) all run the same teardown. The job log ends with `GPU released: ...`, or says the GPU
+   (SIGTERM) all run the same teardown. The run log ends with `GPU released: ...`, or says the GPU
    may still be billing and how to stop it.
 2. **What OpenTrain starts, it records.** `~/.local/share/opentrain/gpus.json` lists each Modal
-   training app and RunPod pod it starts, with its job, until OpenTrain has stopped it.
+   training app and RunPod pod it starts, with its run, until OpenTrain has stopped it.
 3. **A dead worker cannot leak.** When a worker dies (laptop asleep, killed), the next status check
-   stops its Modal app or RunPod pod and says so in the job. Cancelling such a job stops the GPU
+   stops its Modal app or RunPod pod and says so in the run. Cancelling such a run stops the GPU
    directly, without waiting for the worker.
-4. **The server cleans up when it starts.** It stops any recorded training GPU whose job is over, and
+4. **The server cleans up when it starts.** It stops any recorded training GPU whose run is over, and
    logs every OpenTrain app or pod that is still up, with its price per hour. It never stops a
    serving app on its own.
-5. **A job never ends silent about a server still up.** A job that used a model server ends its log
+5. **A run never ends silent about a server still up.** A run that used a model server ends its log
    with how long that server stays up and what it costs per hour.
 
 ## Check and stop

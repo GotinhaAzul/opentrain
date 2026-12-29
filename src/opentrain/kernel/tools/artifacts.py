@@ -141,7 +141,7 @@ def tools() -> list[Tool]:
         T("artifact_make", "Make an artifact of any other kind, or a new version of one (pass its id): a page of "
           "blocks that leads one step. Put it where it belongs with `tab`: `data` (what the training set is made of, "
           "what was held back, how examples look), `metrics` (scores, comparisons, curves: did it work), `runs` "
-          "(compute, settings, cost of the jobs), `live` (your notes: why this approach, what was found, what it means; Live shows the plan, jobs, "
+          "(compute, settings, cost of the runs), `live` (your notes: why this approach, what was found, what it means; Live shows the plan, runs, "
           "progress and results itself). "
           "Live, beside the chat, shows each in its part, the newest open and the rest folded. Making the same kind again in this chat updates it in place: "
           "keep one page per kind and tab current instead of making new ones. Left out, the tab follows the kind "

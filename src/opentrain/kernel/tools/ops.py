@@ -63,7 +63,7 @@ def _gpu_stop(ctx: ToolContext, id: str = "", all: bool = False) -> Any:  # noqa
     return {"stopped": done, "still_billing": still,
             **({"left_running": left, "left_note": "used by other projects; stopping one stops it for them too, so "
                 "name it (id) only if the person asked for exactly that"} if left else {}),
-            "note": ("A stopped serving app stays stopped: no job redeploys it until serving_start." if not still else
+            "note": ("A stopped serving app stays stopped: no run redeploys it until serving_start." if not still else
                      "Some are still up: say so plainly, do not tell the person they are off.")}
 
 
@@ -121,7 +121,7 @@ def _server_restart(ctx: ToolContext, why: str, force: bool = False) -> ToolResu
     jobs = hub.local_jobs()
     if jobs and not force:
         names = ", ".join(f"{j['id']} ({j.get('kind')}: {j.get('title') or ''})".rstrip(": )") + ")" for j in jobs)
-        raise ToolError(f"these jobs run inside the server and would end with it (marked failed): {names}. Wait for "
+        raise ToolError(f"these are going inside the server and would end with it (marked failed): {names}. Wait for "
                         "them to finish, or ask the person and call again with force=true")
     runner = ctx.project.services.get("runner")
     hub.request_restart(why, after=getattr(runner, "tasks", {}).get(ctx.session_id))
@@ -131,13 +131,13 @@ def _server_restart(ctx: ToolContext, why: str, force: bool = False) -> ToolResu
     return ToolResult(
         f"The server restarts as soon as this turn ends: finish your reply now, in a sentence or two. It comes back on "
         f"the same address within about a minute, running the code in {code}. The person's next message reaches "
-        "the new server. Settings in opentrain.json (such as max_containers) apply at the next job without any "
+        "the new server. Settings in opentrain.json (such as max_containers) apply at the next run without any "
         "restart.", title="restart the server")
 
 
 # What the shell refuses, and the tool to use instead.
 _LONG_GPU = ("a command that runs GPU work and waits for it is killed at the shell's timeout, and killing "
-             "`modal run` cancels the remote job (seen as \"failed to respond to cancellation\" and odd compiler "
+             "`modal run` cancels the remote run (seen as \"failed to respond to cancellation\" and odd compiler "
              "errors that are not the cause). Start it with job_command: it is tracked, keeps running past your turn, "
              "and you are told when it ends.")
 _SERVER = ("the OpenTrain server cannot be stopped or started from your shell: you run inside it, so stopping it "
@@ -246,8 +246,8 @@ def refused(command: str) -> str | None:
 def tools() -> list[Tool]:
     return [
         Tool("gpus", "What OpenTrain has running on a GPU now, whether each is billing, its price per hour, and "
-             "LEFTOVER when its job is over. It lists Modal training and serving apps, Modal apps a job_command started, "
-             "RunPod pods, local servers. `owner_known` false: a Modal app no record here explains, in no job's cost; "
+             "LEFTOVER when its run is over. It lists Modal training and serving apps, Modal apps a job_command started, "
+             "RunPod pods, local servers. `owner_known` false: a Modal app no record here explains, in no run's cost; "
              "gpu_stop takes it by its exact id, never with `all`. Ask this before saying anything is off.",
              schema(), _gpus, title=lambda a: "what is running"),
         Tool("gpu_stop", "Stop something OpenTrain runs on a GPU, by `id` or name from `gpus`, or all=true (this "

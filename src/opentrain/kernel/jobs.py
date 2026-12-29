@@ -279,7 +279,7 @@ class JobContext:
         rid = j.get("reservation") or j.get("holds")
         if rid and not self.cancel_event.is_set() and (seen := at_limit(self.jobs.project.state, rid, usd)):
             self.stop(f"stopped at the ${seen[1]:.2f} spend limit the person set (${seen[0]:.2f} across this chat's "
-                      f"work, this job ${float(usd):.2f})")
+                      f"work, this run ${float(usd):.2f})")
             return
         from opentrain.kernel.plan import spend_now
 
@@ -366,7 +366,7 @@ class Jobs:
                     finish(exp)
                     self.store.update("job", j["id"], {"experiment": exp})
                 note = (self.store.get("job", j["id"]) or {}).get("restart_note")  # what the provider said of it
-                self.store.update("job", j["id"], {"state": "failed", "error": "the server restarted during the job"
+                self.store.update("job", j["id"], {"state": "failed", "error": "the server restarted during the run"
                                                    + (f"; {note}" if note else ""),
                                                    "time": {"ended": _now()}, **self._settle_holds(j),
                                                    # a cut subagent's chat is told below, with where its work is
@@ -426,7 +426,7 @@ class Jobs:
 
         self.store.create("inbox", {"session_id": sid, "delivery": "queue", "status": "pending", "synthetic": True,
                                     "files": [], "time": {"created": _now()},
-                                    "text": speak(f"Job {j['id']} (subagent: {j.get('title')}) was cut by a server "
+                                    "text": speak(f"Run {j['id']} (subagent: {j.get('title')}) was cut by a server "
                                                   f"restart before it reported.{where}")})
 
     def _settle_holds(self, j: dict[str, Any]) -> dict[str, Any]:
@@ -472,7 +472,7 @@ class Jobs:
     def get(self, job_id: str) -> dict[str, Any]:
         j = self.store.get("job", job_id)
         if j is None:
-            raise KeyError(f"no job {job_id}")
+            raise KeyError(f"no run {job_id}")
         return j
 
     REPEAT_FAILURES = 2
@@ -710,7 +710,7 @@ class Jobs:
             finally:
                 self._ending.discard(job["id"])
 
-        threading.Thread(target=work, name=f"job {job['id']}", daemon=True).start()
+        threading.Thread(target=work, name=f"run {job['id']}", daemon=True).start()
         threading.Thread(target=watch, name=f"watch {job['id']}", daemon=True).start()
         return job
 
@@ -911,11 +911,11 @@ class Jobs:
             money = all(w["kind"].startswith(("over_estimate", "over_time", "plan_step_over")) for w in new)
             measured = all(w["kind"].startswith(MEASURED) for w in new)
             if all(w["kind"].startswith(PROVIDER) for w in new):  # what the provider did: said as it was seen
-                self._tell(j, f"Job {job_id} ({j.get('kind')}: {j.get('title')}): "
+                self._tell(j, f"Run {job_id} ({j.get('kind')}: {j.get('title')}): "
                               + "; ".join(w["text"] for w in new) + "." + (f" Last log lines:\n{tail}" if tail else ""))
                 return
             if all(w["kind"] == "remote_up" for w in new):  # the command is done; only what it left up bills
-                self._tell(j, f"Job {job_id} ({j.get('kind')}: {j.get('title')}): "
+                self._tell(j, f"Run {job_id} ({j.get('kind')}: {j.get('title')}): "
                               + "; ".join(w["text"] for w in new) + ". What it left up bills until it is stopped "
                               "(job_stop); tell the person if you keep it up, and why.")
                 return
@@ -936,7 +936,7 @@ class Jobs:
                       "An image build or a weights download early on looks quiet too (`jobs logs` shows which). "
                       + acts + "Tell the person what you saw, what you did, and why.")
             lead = "is running: " if measured else "is still running but: "
-            self._tell(j, f"Job {job_id} ({j.get('kind')}: {j.get('title')}) {lead}"
+            self._tell(j, f"Run {job_id} ({j.get('kind')}: {j.get('title')}) {lead}"
                           + "; ".join(w["text"] for w in new) + ". " + (saved + " " if saved else "") + advice
                           + (f" Last log lines:\n{tail}" if tail and not measured else ""))
 
@@ -1038,14 +1038,14 @@ class Jobs:
         if under and under.get("state") not in TERMINAL:
             return True  # a ladder's rung: the ladder reports it with the others, once per rung
         # that it ended is the news; every other part is a help, and one that cannot be written is left out
-        lines = [f"Job {job_id} ({j.get('kind')}: {j.get('title')}) {j['state']}."]
+        lines = [f"Run {job_id} ({j.get('kind')}: {j.get('title')}) {j['state']}."]
         for part in (self._error_lines, self._measured_lines, lambda _: [summary] if summary else [],
                      self.left_lines, self._weights_lines, self._run_lines, self._spent_lines, self._cost_lines, self._graph_lines):
             try:
                 lines += part(j)
             except Exception:  # noqa: BLE001
                 log.exception("part of job %s's news could not be written", job_id)
-                lines.append(f"(Part of this report could not be written; `jobs` shows job {job_id} in full.)")
+                lines.append(f"(Part of this report could not be written; `jobs` shows run {job_id} in full.)")
         if (self.store.get("session", sid).get("metadata") or {}).get("outside"):
             # an outside agent (opentrain mcp) waits with job_wait; record the result, wake no model
             msg = self.store.create("message", {"session_id": sid, "role": "synthetic", "time": {"created": time.time()}})
@@ -1085,7 +1085,7 @@ class Jobs:
             return [f"Measured outcome: nothing was graded ({measured['ungraded']} ungraded): nothing about the "
                     "model was measured."]
         return [f"Measured outcome: {measured['passed']}/{measured['graded']} graded attempts passed; "
-                f"{measured['ungraded']} ungraded. Only graded attempts say how the model did, not the job's state."]
+                f"{measured['ungraded']} ungraded. Only graded attempts say how the model did, not the run's state."]
 
     @staticmethod
     def left_lines(j: dict[str, Any]) -> list[str]:

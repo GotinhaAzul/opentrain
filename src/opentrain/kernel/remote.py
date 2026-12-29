@@ -140,16 +140,16 @@ class ModalJob:
     def cannot_start(self, ref: dict[str, Any]) -> str | None:
         """Why the job's container cannot start, once several ended before the job's own first line; None while that
         is not known. Modal starts such a container again without end and never tells the caller."""
-        from opentrain.kernel.managed_job import STARTED
+        from opentrain.kernel.managed_job import _STARTED_AS
         from opentrain.recipes.backends import modal_backend as mb
 
         if not ref.get("app_id"):
             return None
         log = mb._app_log(str(ref["app_id"]))
         n, why = mb.startup_crashes(log)
-        if n < mb.STARTUP_CRASHES or STARTED in log:
+        if n < mb.STARTUP_CRASHES or _STARTED_AS.search(log):
             return None
-        return f"{n} containers ended before the job's command ran, each at startup. The last one said: {why}"
+        return f"{n} containers ended before the run's command ran, each at startup. The last one said: {why}"
 
     def stop(self, ref: dict[str, Any]) -> tuple[bool, str]:
         from opentrain.kernel import managed_job as mj

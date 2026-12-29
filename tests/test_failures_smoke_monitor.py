@@ -185,7 +185,7 @@ def test_a_failed_training_job_carries_its_diagnosis_to_the_agent(jobs):
     job = j.track_backend(sid, "b1", "fake", "train", None, 1.0)
     j.append_log(job["id"], "step 2/10 loss=1.1")
     j.append_log(job["id"], "torch.OutOfMemoryError: CUDA out of memory")
-    statuses.append({"state": "failed", "detail": "the job died"})
+    statuses.append({"state": "failed", "detail": "the run died"})
     assert j.refresh(job["id"])
     rec = j.get(job["id"])
     assert rec["failure"]["kind"] == "oom" and "out of memory" in rec["failure"]["evidence"]

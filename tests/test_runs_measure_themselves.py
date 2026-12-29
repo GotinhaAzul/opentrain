@@ -551,7 +551,7 @@ def test_a_run_that_ran_out_of_memory_or_failed_never_becomes_a_known_fit():
     from opentrain.recipes import measured
 
     assert measured.record(_finished(state="failed", error="OutOfMemoryError: CUDA out of memory")) is None
-    rec = measured.record(_finished(state="failed", error="the server restarted during the job"))
+    rec = measured.record(_finished(state="failed", error="the server restarted during the run"))
     assert rec["device_batch"] is None and rec["tokens_per_s"] == 150  # its pace counts, not its micro-batch
     assert measured.hints("org/Some-4B", "sft", 8, 75, SHAPE) == {}
 

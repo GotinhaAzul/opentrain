@@ -1,3 +1,4 @@
+import { workKind } from "../kinds";
 import { JobGraphs } from "./JobGraphs";
 import { ExperimentCard, Outcome } from "./Experiment";
 import { api, Job, ServerEvent } from "../api";
@@ -10,7 +11,6 @@ import { whyFailed, whyInShort } from "../why";
 import { JobCard } from "./Transcript";
 import { JobLog } from "./JobLog";
 import { Copy, Facts, Pairs, Pill, type State, Tell } from "./kit";
-import { workKind } from "./RunRows";
 import { runHref, settingText, useTraining } from "../training";
 
 export default function Jobs({ id }: { id?: string }) {
@@ -31,7 +31,7 @@ export default function Jobs({ id }: { id?: string }) {
             <tbody>
               {done.map((j) => (
                 <tr key={j.id} className="click" onClick={() => go("jobs", j.id)}>
-                  <td><span className="badge">{j.kind}</span></td>
+                  <td><span className="badge">{workKind(j)}</span></td>
                   <td>{j.title}</td>
                   <td className="small">{result(j)}</td>
                   <td className="num muted">{j.time?.started && j.time?.ended ? dur(j.time.ended - j.time.started) : ""}</td>

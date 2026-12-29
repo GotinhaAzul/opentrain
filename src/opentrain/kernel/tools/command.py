@@ -75,12 +75,12 @@ METRIC = re.compile(r"\bOPENTRAIN_METRIC\s+(.*)")
 (and ``total=``) it is the job's declared progress, tagged with its ``phase=`` (prep, train, eval...)."""
 _PHASE = re.compile(r"\bphase=([A-Za-z][\w.-]{0,40})")
 PROVIDER_LINE = re.compile(r"Worker disappeared|in-progress inputs will be re-?scheduled|inputs? (?:was|were|will be) "
-                           r"re-?scheduled|\b(?:was|been|being) preempted\b|OpenTrain: container start \d+ for this job",
+                           r"re-?scheduled|\b(?:was|been|being) preempted\b|OpenTrain: container start \d+ for this (?:job|run)",
                            re.IGNORECASE)
 """What a provider prints when it runs a function's input again in a new container (Modal: "Worker disappeared,
 in-progress inputs will be re-scheduled"; OpenTrain's own job app: "container start N"): machine output."""
 RESCHEDULED = ("When Modal re-schedules an input, the function runs again from its start in a new container, and "
-               "what the job showed before (its steps, its progress) restarts with it")
+               "what the run showed before (its steps, its progress) restarts with it")
 
 
 def _provider_event(job: JobContext, line: str) -> None:
@@ -611,7 +611,7 @@ def command_checks(ctx: ToolContext, command: str | None, workdir: str | None = 
     if log_file is not None:
         guard(ctx.project, log_file)
     if (usd_per_hour or cost_command) and not cost_usd:  # billed either way: priced and approved before it runs
-        raise ToolError("a billed job (usd_per_hour or cost_command) needs cost_usd too: what you expect it to cost "
+        raise ToolError("a billed run (usd_per_hour or cost_command) needs cost_usd too: what you expect it to cost "
                         "in all, the estimate the person approves. The meter shows what it has spent as it runs")
     if (launch := paid_launch(command)) and not (cost_usd and expected_minutes):
         raise ToolError(f"`{launch}` starts work a provider bills, so it cannot run as free or open-ended: give "
@@ -620,8 +620,8 @@ def command_checks(ctx: ToolContext, command: str | None, workdir: str | None = 
                         "person are told; it is never stopped for it). Add usd_per_hour or cost_command so its spend "
                         "is seen as it runs")
     if leaves_remote(command) and not cancel_command:
-        raise ToolError(f"`{paid_launch(command)}` starts work that keeps running (and billing) after this job's own "
-                        "process stops, so stopping the job alone cannot stop it: give cancel_command, the provider's "
+        raise ToolError(f"`{paid_launch(command)}` starts work that keeps running (and billing) after this run's own "
+                        "process stops, so stopping the run alone cannot stop it: give cancel_command, the provider's "
                         "own stop (e.g. `modal app stop <app>`, `runpodctl remove pod <id>`). It runs at the timeout "
                         "and on cancel")
     _Progress(None, cwd, progress_regex, None, None)  # a bad regex fails here, before anything starts
@@ -642,7 +642,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                 view: list[dict[str, Any]] | None = None, until_stopped: bool = False) -> ToolResult:
     """``env``: more environment for the command (a ladder's custom rung: where its rows are); not an argument the
     agent sees. ``gpu``, ``image``, ``pip`` or ``apt``: the command is an entry point run on Modal in that
-    image (``managed_job``); OpenTrain writes the Modal app. Every job gets an output folder (``OT_OUT``), its
+    image (``managed_job``); OpenTrain writes the Modal app. Every run gets an output folder (``OT_OUT``), its
     predictions file checked and recorded, and its lineage. ``base_model`` and ``kernels`` (a Modal job): the kernel
     check (``managed_job.kernel_spec``). ``wake_on_metrics``: metric names whose new lines wake the agent
     (``job_facts``). ``view``: the graphs the agent designed for it (``kernel.views``); what
@@ -798,7 +798,7 @@ def job_command(ctx: ToolContext, title: str, command: str | None = None, workdi
                                             env={**SAFE_ENV, **os.environ, "OPENTRAIN_AGENT": ctx.agent.name,
                                                  "OPENTRAIN_JOB": job.job_id, **(env or {})})
                 job.note(pid=proc.pid, out_path=str(out_file), out_pos=0, log_pos=0, keeps_exit=True)
-                procs.record(ctx.project.state, proc.pid, owner=job.job_id, what=f"job {job.job_id}: {command}",
+                procs.record(ctx.project.state, proc.pid, owner=job.job_id, what=f"run {job.job_id}: {command}",
                              log_path=str(out_file), resumable=True)
                 out_pos, out_saved, out_seen = 0, time.time(), 0
 
@@ -1312,7 +1312,7 @@ def _report(j: dict[str, Any], cwd: Path, project: Any) -> str:
     try:
         return report(j, cwd, project=project)
     except Exception as exc:  # noqa: BLE001 - the job's result stands without it
-        return f"(the end-of-job report could not be made: {type(exc).__name__}: {exc})"
+        return f"(the end-of-run report could not be made: {type(exc).__name__}: {exc})"
 
 
 def _with_report(text: str, j: dict[str, Any], cwd: Path, project: Any) -> str:
@@ -1347,7 +1347,7 @@ def unsafe_image(command: str | None, cwd: Path) -> str | None:
     if all(k in src for k in SAFE_ENV):
         return None
     return (f"Note: {m.group(1)} builds a Modal image for vLLM or transformers without OpenTrain's known-crash "
-            f"settings, and this job's environment does not reach the container. Add `{SAFE_ENV_CODE}` to the "
+            f"settings, and this run's environment does not reach the container. Add `{SAFE_ENV_CODE}` to the "
             "image (FlashInfer's sampler and hub kernels crashed runs on Modal GPUs before).")
 
 
@@ -1758,7 +1758,7 @@ def _follow_managed(job: JobContext, key: str, local_out: Path, cancel_command: 
     backend = rm.ModalJob(key)
     ref = backend.launched(local_out)
     if ref is None:
-        job.log(f"the launch exited 0 but left no {mj.LAUNCH_FILE}; the job is followed by its app's name on Modal",
+        job.log(f"the launch exited 0 but left no {mj.LAUNCH_FILE}; the run is followed by its app's name on Modal",
                 own=True)
         ref = {"provider": "modal", "app_id": None, "function_call_id": None}
     else:
@@ -1830,7 +1830,7 @@ def resume_managed(jobs: Any, j: dict[str, Any]) -> bool:
         pid = j.get("pid")
         ref = j.get("provider_ref") if isinstance(j.get("provider_ref"), dict) else None
         if ref is None and isinstance(pid, int) and _alive(pid, True):  # the launch itself is still running
-            job.log(f"the server restarted while this job's launch (process {pid}) ran; following it again", own=True)
+            job.log(f"the server restarted while this run's launch (process {pid}) ran; following it again", own=True)
             job.note(seen={"by": "local process", "at": time.time(), "state": "launching"})
             pos, _ = prog.take_over(j, out)
             while _alive(pid, True):

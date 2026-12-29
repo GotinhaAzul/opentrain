@@ -1,3 +1,4 @@
+import { workKind } from "../kinds";
 import type { ReactNode } from "react";
 import type { Job } from "../api";
 import type { Artifact } from "./Artifacts";
@@ -66,10 +67,6 @@ export function WorkRows({ work, runOf }: { work: Job[]; runOf?: Map<string, str
     </a>
   ))}</div>;
 }
-
-const KINDS: Record<string, string> = { train: "Training", eval: "Scoring", sample: "Attempts", command: "Script", subagent: "Subagent", prove: "Task checks", generate: "Data generation", teach: "Teacher answers", mine: "Task mining", research: "Research" };
-/** What sort of work it was, in a word. */
-export const workKind = (j: Pick<Job, "kind">) => KINDS[j.kind] ?? j.kind[0].toUpperCase() + j.kind.slice(1).replace(/_/g, " ");
 
 /** The pages the agent wrote about one thing: a training run, a version or a dataset. */
 export function Notes({ about, also = [] }: { about: { kind: "run" | "model" | "dataset"; id: string }[]; also?: Artifact[] }) {

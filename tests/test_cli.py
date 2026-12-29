@@ -89,7 +89,7 @@ def test_run_follows_a_job_to_the_end(live):
     ScriptedProvider.register("cli6", [[{"tool": "dataset_eval", "input": {"name": "fj", "model": "scripted/fj-model"}}],
                                        ["started"]])
     r = _run(live, "run", "--yes", "--detach", "--model", "scripted/cli6", "x")
-    assert r.returncode == 0 and "waiting for the job" not in r.stderr
+    assert r.returncode == 0 and "waiting for the run" not in r.stderr
 
 
 def test_run_follows_a_timed_run_through_its_rests_to_the_final_report(live, monkeypatch):

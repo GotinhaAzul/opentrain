@@ -254,7 +254,7 @@ def test_dataset_tools_end_to_end(live, monkeypatch):
     assert len(shown["rows"]) == 2 and "sealed" in shown["note"]
     ScriptedProvider.register("answerer", [])
     t, sid = _tool_call(live, "dt4", "dataset_eval", {"name": "qa", "model": "scripted/answerer"})
-    assert t["state"] == "completed" and "Started job" in t["output"]
+    assert t["state"] == "completed" and "Started run" in t["output"]
     c = live.client(live.proj)
     for _ in range(100):
         jobs = [j for j in c.get("/api/job") if j["kind"] == "eval"]

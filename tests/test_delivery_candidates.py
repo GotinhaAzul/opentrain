@@ -61,7 +61,7 @@ def test_a_job_that_wrote_a_model_folder_lists_it_as_written_by_that_job(tmp_pat
     assert c["where"] == "models/nano-dev-r1" and c["used_by"][0]["job"] == "job_export"
     assert facts["live"] is None and facts["versions"] == []  # listed, not picked or put live
     readme = (out / "README.md").read_text()
-    assert "### `models/nano-dev-r1`" in readme and "Written by job job_export (Export r1)" in readme
+    assert "### `models/nano-dev-r1`" in readme and "Written by run job_export (Export r1)" in readme
     assert str(tmp_path) not in readme and str(tmp_path) not in json.dumps(facts)  # no machine paths
     assert "bench.py" not in readme  # no commands
     assert "1 model folder(s)" in delivery.line(state)

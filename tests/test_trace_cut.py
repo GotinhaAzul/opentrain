@@ -38,7 +38,7 @@ def _session() -> Trace:
         Step("user", "why was it so slow before? can you go deep into it?"),
         Step("agent", "It was slow because the tokenizer is rebuilt on every call."),
         # 2: investigation: commands, no edit
-        Step("user", "Find out why the nightly export job takes forty minutes on staging and tell me what is slow"),
+        Step("user", "Find out why the nightly export run takes forty minutes on staging and tell me what is slow"),
         Step("agent", "", [_shell("g", "rg -n export jobs/", "jobs/export.py:12: def run()")]),
         Step("agent", "The export reads every row twice."),
         # 3: a follow-up that edits and ends well, but makes no sense alone

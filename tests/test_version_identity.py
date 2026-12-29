@@ -198,7 +198,7 @@ def test_a_job_launched_for_a_named_step_is_bound_to_it_or_refused(tmp_path):
     plan.link(p, "ses_a", "s2", "job_2")
     beside = plan.require(p, "ses_a", "train", prefer="s2", named=True)  # a second arm of s2 while the first runs
     step = next(s for s in plan._record(p, "ses_a")["steps"] if s["id"] == beside)
-    assert step["of"] == "s2" and step["note"] == "beside s2's job job_2, running"
+    assert step["of"] == "s2" and step["note"] == "beside s2's run job_2, running"
     p.store.update("job", "job_2", {"state": "cancelled"})
     again = plan.require(p, "ses_a", "train", prefer="s2", named=True)  # a rerun of s2, never s1
     step = next(s for s in plan._record(p, "ses_a")["steps"] if s["id"] == again)

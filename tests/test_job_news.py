@@ -37,7 +37,7 @@ def _end(env, result=None, kind="eval", summarize=lambda r: "The score is 0.8195
         if j["state"] != "running" and job["id"] not in env.jobs._ending:
             return j
         time.sleep(0.01)
-    raise AssertionError("the job did not end")
+    raise AssertionError("the run did not end")
 
 
 def test_a_measured_value_reaches_the_chat(env):

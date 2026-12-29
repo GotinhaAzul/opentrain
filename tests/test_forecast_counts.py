@@ -71,7 +71,7 @@ def test_a_count_keeps_its_percent_and_time_left_under_its_phases_name(job):
     assert (j["progress"], j["progress_of"], j["detail"]) == (0.5, "score", "score step 60/120")
     (text,) = _said(job, 754, estimate_usd=5.0)
     assert "60 of 120 steps of phase score left ≈ 6 min more, read 0 s ago" in text
-    assert ("this count of phase score (120 steps) ends about 19 min into the job (its lines do not say whether more "
+    assert ("this count of phase score (120 steps) ends about 19 min into the run (its lines do not say whether more "
             "follows), against 70 min") in text
     assert " in all" not in text and "to go in this count" in text
 

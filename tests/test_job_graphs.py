@@ -111,15 +111,15 @@ def test_a_container_run_again_starts_a_new_line_and_shows_the_agent_its_graph_a
     monkeypatch.setattr(views, "FIRST_S", 0.0)
     view = [{"kind": "line", "x": "step", "y": "loss", "color_by": "start", "title": "Is it learning?"}]
     jid, prog = _printed(env, [f"OPENTRAIN_METRIC step={i} loss=1.{i}" for i in range(1, 9)], views=view)
-    assert len([t for t in env.told if "First rows of this running job" in t]) == 1
+    assert len([t for t in env.told if "First rows of this run" in t]) == 1
     prog.tick()
     for line in ("Worker disappeared, in-progress inputs will be re-scheduled",
-                 "OpenTrain: container start 2 for this job", *[f"OPENTRAIN_METRIC step={i} loss=2.{i}" for i in range(4, 12)]):
+                 "OpenTrain: container start 2 for this run", *[f"OPENTRAIN_METRIC step={i} loss=2.{i}" for i in range(4, 12)]):
         prog.line(line)
     prog.tick()
     prog.tick()
     assert {r["start"] for r in rows.read(env.jobs.dir, jid)} == {1, 2}  # two provider lines, one new start
-    again = [t for t in env.told if "ran this job again (start 2)" in t]
+    again = [t for t in env.told if "started this again (start 2)" in t]
     assert len(again) == 1 and "Is it learning?" in again[0] and ".view.png" in again[0]
     s = _drawn(env, jid, view[0])[0]["panels"][0]["series"]
     assert [(x["name"], x["n"]) for x in s] == [("start 1", 8), ("start 2", 8)]
@@ -157,7 +157,7 @@ def test_a_spike_is_never_thinned_away_and_the_rows_stay_whole(env):
 
 @pytest.mark.parametrize("bad, said", [
     ([], "at least one graph"), ([{"kind": "none"}], "needs `note`"), ([{"kind": "line", "x": "step"}], "needs x and y"),
-    ([{"kind": "line", "x": "a", "y": "b", "jobs": ["job_gone"]}], "no job job_gone"),
+    ([{"kind": "line", "x": "a", "y": "b", "jobs": ["job_gone"]}], "no run job_gone"),
     ([{"kind": "line", "x": "a", "y": "b", "layers": [{}, {"kind": "table"}]}], "graph of its own"),
     ([{"kind": "points", "x": "a", "y": "b", "colors": {"m": "red"}}], "#rrggbb"),
     ([{"kind": "points", "x": "a", "y": "b", "y_range": [5, 1]}], "[low, high]")])
@@ -497,7 +497,7 @@ def test_rows_after_the_provider_ran_the_job_again_are_the_new_starts_though_the
     prog = server()
     prog.line("OPENTRAIN_METRIC step=1 loss=2")
     rec.update(prog.rows.record())
-    prog.line("OpenTrain: container start 2 for this job")
+    prog.line("OpenTrain: container start 2 for this run")
     prog = server()
     prog.line("OPENTRAIN_METRIC step=1 loss=3")
     rec.update(prog.rows.record())
@@ -531,7 +531,7 @@ def test_a_job_starts_whatever_is_wrong_with_how_it_is_drawn(live, given, said):
     r = c.post("/api/outside/call", {"name": "job_command", "input": {
         "title": "x", "command": "echo OPENTRAIN_METRIC a=1 b=2", **given}})
     assert not r["is_error"] and said in r["output"] and "charts" in r["output"]
-    jid = r["output"].split("job ")[1].split(" ")[0]
+    jid = r["output"].split("run ")[1].split(" ")[0]
     assert c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})["output"].count("succeeded")
     drawn = [g for g in c.get(f"/api/job/{jid}/graphs")["graphs"] if g["kind"] != "none"]
     assert len(drawn) == ("view" in given and given["view"][-1:] == [good])
@@ -543,7 +543,7 @@ def test_live_gets_what_a_launch_draws(live):
     c = live.client(live.proj)
     r = c.post("/api/outside/call", {"name": "job_command", "input": {
         "title": "x", "command": "echo OPENTRAIN_METRIC a=1 b=2", "view": [{"kind": "points", "x": "a", "y": "b"}]}})
-    jid = r["output"].split("job ")[1].split(" ")[0]
+    jid = r["output"].split("run ")[1].split(" ")[0]
     c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})
     got = c.get(f"/api/job/{jid}/graphs")
     assert got["rows"] == 1 and got["graphs"][0]["panels"][0]["series"][0]["segs"] == [[[1.0, 2.0, 0]]]
@@ -552,7 +552,7 @@ def test_live_gets_what_a_launch_draws(live):
 def _twice(env, title="bench", **rec):
     """A job whose provider ran it again: the second start prints the first one's rows once more."""
     said = [f"OPENTRAIN_METRIC model={m} step={i} secs={i}" for m in "ab" for i in range(1, 6)]  # 15 a model, 30 in all
-    return _printed(env, [*said, "OpenTrain: container start 2 for this job", *said], title, **rec)[0]
+    return _printed(env, [*said, "OpenTrain: container start 2 for this run", *said], title, **rec)[0]
 
 
 def _panel(g):
@@ -579,7 +579,7 @@ def test_a_job_the_provider_ran_again_is_not_counted_twice(env):
 def _starts(env, *starts, **rec):
     """A job the provider ran again after each of ``starts`` but the last: what each printed."""
     lines = [x for i, rows_ in enumerate(starts, 1)
-             for x in ([f"OpenTrain: container start {i} for this job"] if i > 1 else []) + _metric(*rows_)]
+             for x in ([f"OpenTrain: container start {i} for this run"] if i > 1 else []) + _metric(*rows_)]
     return _printed(env, lines, **rec)[0]
 
 

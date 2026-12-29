@@ -302,7 +302,7 @@ def wall(text: str) -> str | None:
     return None
 
 
-DEP_ROUTE = ("Packages that conflict with the training environment can run as a separate job with their own "
+DEP_ROUTE = ("Packages that conflict with the training environment can run separately, with their own "
              "image: `run command` with `image`/`pip` (and `gpu`) runs your entry point in that image on Modal, or a researched framework (`recipe framework`); `recipe deps` checks, "
              "for free, whether a set of pins installs together.")
 

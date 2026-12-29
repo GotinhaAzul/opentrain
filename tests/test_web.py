@@ -43,7 +43,7 @@ def state(tmp_path: Path) -> Path:
     r1 = rec.open("manual", {"goal": "speed"})
     r1.add("data", task_ids=["t-train-1", "t-train-2"], hash="abc123")
     r1.add("recipe", method="sft", epochs=2, lora_rank=32)
-    r1.add("spend", usd=1.25, what="training job", tokens=12000)
+    r1.add("spend", usd=1.25, what="training run", tokens=12000)
     r1.add("job", job_id="job-1", backend="tinker", state="succeeded")
     r1.add("checkpoint", checkpoint="tinker://ckpt/1")
     r1.add("eval", version="v1", task_id="h1", passed=True, seconds=40.0)

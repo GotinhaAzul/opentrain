@@ -496,7 +496,7 @@ def test_a_bookkeeping_error_after_a_paid_launch_does_not_fail_the_tool_or_invit
         job = ctx.project.store.create("job", {"session_id": ctx.session_id, "kind": "train", "title": "rl",
                                                "state": "running"})
         started.append(job["id"])
-        return ToolResult(f"Training job {job['id']} launched", metadata={"job_id": job["id"]})
+        return ToolResult(f"Training run {job['id']} launched", metadata={"job_id": job["id"]})
 
     def broken(*a, **k):
         raise OSError("library folder is read-only")
@@ -540,7 +540,7 @@ def test_a_run_on_another_method_is_credited_with_what_the_agent_set_not_the_met
         job = ctx.project.store.create("job", {"session_id": ctx.session_id, "kind": "train", "title": "rl",
                                                "state": "running"})
         started.append(job["id"])
-        return ToolResult(f"Training job {job['id']} launched", metadata={"job_id": job["id"]})
+        return ToolResult(f"Training run {job['id']} launched", metadata={"job_id": job["id"]})
 
     monkeypatch.setattr("opentrain.kernel.tools.train.job_start", job_start)
     monkeypatch.setattr("opentrain.kernel.tools.data._plan_step", lambda ctx, kind, smoke=False: "s1")

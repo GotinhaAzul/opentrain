@@ -850,7 +850,7 @@ async def recipe_design(ctx, goal: str | None = None, tried: str = "",
     if running := _running_design(ctx, chat):
         from opentrain.kernel.tools.train import WAIT, _researching
 
-        return ToolResult(speak(f"OpenTrain's research is already running for this chat as job {running['id']} "
+        return ToolResult(speak(f"OpenTrain's research is already running for this chat as run {running['id']} "
                                 f"({_researching(running)}). " + WAIT + f" job_stop {running['id']} stops it."),
                           title="recipe: researching", metadata={"job_id": running["id"]})
     if not getattr(ctx.agent, "primary", True) or (ctx.project.session(ctx.session_id) or {}).get("parent_id"):
@@ -860,11 +860,11 @@ async def recipe_design(ctx, goal: str | None = None, tried: str = "",
         raise ToolError("the brief repeats text from a sealed task; say what the model should do in your own words")
     job = background(ctx, chat, "recipe: " + (said or "design")[:60],
                      lambda bg: design(bg, goal, tried, observations, asked_for))
-    waits = (f" It waits up to {MAP_WAIT / 60:.0f} minutes for map job {on['id']}, and starts from its table if one is "
+    waits = (f" It waits up to {MAP_WAIT / 60:.0f} minutes for map run {on['id']}, and starts from its table if one is "
              "filed.") if (on := _map_running(ctx, chat)) else ""
     from opentrain.kernel.tools.train import RESEARCH_TAKES, WAIT
 
-    return ToolResult(speak(f"OpenTrain's research started as job {job['id']}: a lead splits the work into questions, "
+    return ToolResult(speak(f"OpenTrain's research started as run {job['id']}: a lead splits the work into questions, "
                             "researchers read in parallel, the lead reviews what they found and sends follow-ups, and "
                             f"the recipe agent files the recipe ({RESEARCH_TAKES}). Plans and training are held until "
                             "it is filed." + waits + " " + WAIT + f" job_stop {job['id']} stops it."),
@@ -1073,7 +1073,7 @@ async def field_map(ctx, question: str = "") -> ToolResult:
     if not getattr(ctx.agent, "primary", True) or (ctx.project.session(ctx.session_id) or {}).get("parent_id"):
         raise ToolError("subagents cannot start subagents")
     if running := _map_running(ctx, chat):
-        return ToolResult(f"A map is already running for this chat as job {running['id']}. You will get a "
+        return ToolResult(f"A map is already running for this chat as run {running['id']}. You will get a "
                           "system reminder with its table.", title="map: already running", metadata={"job_id": running["id"]})
     question = " ".join(question.split())
     if not question and not person_words(ctx):
@@ -1082,7 +1082,7 @@ async def field_map(ctx, question: str = "") -> ToolResult:
         raise ToolError(why)
     job = background(ctx, chat, "map: " + (question or "how others do this")[:60], lambda bg: map_field(bg, question),
                      mark="field_map")
-    return ToolResult(speak(f"The map started as job {job['id']}: an explorer searches and opens sources in the "
+    return ToolResult(speak(f"The map started as run {job['id']}: an explorer searches and opens sources in the "
                             "background. You will get a system reminder with its table. Every other tool stays "
                             f"open meanwhile, and you can answer now with what you know. job_stop {job['id']} stops it."),
                       title="map: exploring", metadata={"job_id": job["id"]})
@@ -1763,9 +1763,9 @@ def tools() -> list[Tool]:
           "and files one recipe (datasets, data steps, method and settings, eval), every choice "
           "with its source. The recipe becomes this chat's data and training recipe (its settings the starting points "
           "for its method's rung) and a page in Live. "
-          "It returns at once: the research runs in the background as a job (often 10 to 40 minutes), and the recipe "
-          "wakes you when it is filed (one design runs per chat at a time). Until then a plan that trains and every "
-          "job that trains are held: tell the person it is running and end your turn; the recipe is OpenTrain's "
+          "It returns at once: the research runs in the background (often 10 to 40 minutes), and the recipe "
+          "wakes you when it is filed (one design runs per chat at a time). Until then a plan that trains and any "
+          "training are held: tell the person it is running and end your turn; the recipe is OpenTrain's "
           "answer, so give none of your own meanwhile. "
           "The recipe agent reads the person's own messages in this chat: only those make a choice theirs. "
           "Their messages are kept whole. `asked_for` (optional): the sentence(s) that say what they want, copied "
@@ -1781,7 +1781,7 @@ def tools() -> list[Tool]:
         T("field_map", "Map how others do something, from sources that are opened: who built what, on which model, how it "
           "was trained, what was measured, with links. For an open question about a field (how are people doing this, "
           "what exists, ideas), where a few searches show titles. It picks no recipe and trains nothing. It returns at "
-          "once: an explorer works in the background as a job, usually for some minutes, on the person's model "
+          "once: an explorer works in the background, usually for some minutes, on the person's model "
           "account, and its table reaches you as a reminder. `question`: what to map, in a line, without their code, "
           "repo names or data; by default the person's own messages in this chat.",
           S({"question": {"type": "string"}}), field_map,

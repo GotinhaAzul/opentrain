@@ -430,7 +430,7 @@ def _hold(project: Any, root: str, step: dict[str, Any]) -> None:
     if r.get("job_id"):
         project.store.update("job", r["job_id"], {"holding": label})  # waited for: nobody is pushed to carry on
     raise Held(f"Not started yet, and nothing was spent: a separate agent is checking the data \"{label}\" would "
-               f"learn from (job {r.get('job_id')}, up to {float(r.get('minutes') or MINUTES):g} min). Its verdict wakes "
+               f"learn from (run {r.get('job_id')}, up to {float(r.get('minutes') or MINUTES):g} min). Its verdict wakes "
                "you: end your turn, or do other work. Then run this again, or fix the data first. This happens once for "
                "the same data: making the same call again now starts it without the verdict, if you have a reason to.")
 
@@ -517,7 +517,7 @@ def start(project: Any, root: str, rec: dict[str, Any], fp: str, limit: float,
                                                summarize=lambda r: for_builder(r if isinstance(r, dict) else None))
     project.store.update("job", job["id"], {"subagent_session": child["id"], "data_review": token})
     _patch(project, root, token, {"job_id": job["id"]})
-    return (f"A data review started by itself (job {job['id']}): a separate agent checks the training data with "
+    return (f"A data review started by itself (run {job['id']}): a separate agent checks the training data with "
             "free checks. Its verdict reaches you as a reminder and shows on the plan beside the training step.")
 
 

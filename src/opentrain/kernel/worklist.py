@@ -63,7 +63,7 @@ class WorkError(ValueError):
 
 def _unsettled(i: dict[str, Any]) -> str:
     """Why an item whose jobs all ended is still open: nobody saw how they came out."""
-    return (f"job {', '.join(i['unsettled'])} ended without its outcome being seen: `plan item` settles it, from the job's "
+    return (f"run {', '.join(i['unsettled'])} ended without its outcome being seen: `plan item` settles it, from the run's "
             "own output") if i.get("unsettled") else ""
 
 
@@ -394,7 +394,7 @@ def _from_jobs(project: Any, i: dict[str, Any]) -> dict[str, Any]:
                             **({"eval": ev} if (ev := _job_eval(project, j)) else {})} for j in jobs]
         if status == "failed":  # every launch failed: the reason is what the jobs recorded, not a verdict on the idea
             kinds = dict.fromkeys(str((j.get("failure") or {}).get("kind") or j.get("state")) for j in jobs)
-            new["reason"] = f"{len(jobs)} job{'s' if len(jobs) != 1 else ''} ended without success: " + \
+            new["reason"] = f"{len(jobs)} run{'s' if len(jobs) != 1 else ''} ended without success: " + \
                 ", ".join(k.replace("_", " ") for k in kinds)
             new["reason_from"] = "jobs"
         elif new.pop("reason_from", None):  # a job of it succeeded since: the launch failures are no longer why
@@ -525,7 +525,7 @@ def update(project: Any, sid: str, item: str, status: str, reason: str = "", evi
         if status == "scored" and not any(x["type"] == "eval" or (x["type"] == "job" and x.get("state") == "succeeded")
                                           for x in refs):
             raise WorkError("Not recorded: nothing bound to this item or named in `evidence` has a recorded eval "
-                            "or a succeeded job, so it cannot be scored yet. Name the eval or job (eval:<id>, "
+                            "or a succeeded run, so it cannot be scored yet. Name the eval or run (eval:<id>, "
                             "job:<id>), or run it with `item: " + it["id"] + "`")
         if status in NEEDS_REASON and not reason:
             raise WorkError(f"To mark it {status}, say why in a sentence (`reason`)")
@@ -761,7 +761,7 @@ def _self_scored_text(project: Any, sid: str) -> str:
                 newest[sc["metric"]] = (sc["value"], r.get("job") or "")
     if not newest:
         return "nothing scored"
-    said = ", ".join(f"{m} {v:.4g} (job {j})" for m, (v, j) in newest.items())
+    said = ", ".join(f"{m} {v:.4g} (run {j})" for m, (v, j) in newest.items())
     return f"no recorded score; self-scored by its own scripts (not frozen): {said}"
 
 
@@ -866,5 +866,5 @@ def bind_tools(reg: Any) -> None:
         if t is None or BIND in t.schema.get("properties", {}):
             continue
         t.schema = {**t.schema, "properties": {**t.schema.get("properties", {}), BIND: {
-            "type": "string", "description": "the work item (or plan step) this job is for"}}}
+            "type": "string", "description": "the work item (or plan step) this run is for"}}}
         t.binds = True

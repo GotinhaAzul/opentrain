@@ -23,7 +23,7 @@ const NEEDS: Record<string, RegExp> = {
 /** An exception that is a mistake in the code, whatever words are in it. */
 const MISTAKE = /^(Attribute|Type|Name|UnboundLocal|Key|Index|Syntax|Indentation|ZeroDivision|Assertion|Recursion)Error\b/;
 /** What OpenTrain itself adds under a job's output (what it billed, saved and wrote): never why it failed. */
-const REPORT = /^(\[opentrain\]|Wrote \(|Kernels: |Saved weights: |Read from its output: |Training read from its output: |a Modal app named |the job ended, but |Modal app .* was started by this job|OPENTRAIN_METRIC )/;
+const REPORT = /^(\[opentrain\]|Wrote \(|Kernels: |Saved weights: |Read from its output: |Training read from its output: |a Modal app named |the (?:job|run) ended, but |Modal app .* was started by this (?:job|run)|OPENTRAIN_METRIC )/;
 /** Lines a person looks for when something broke. A count of zero ("0 errors") is not one. */
 const WRONG = /(error|exception)\b|\b(traceback|failed|fatal|killed|out of memory|oom)\b/i, NONE = /\b(0|no|without) (errors?|failed|exceptions?)\b|\berrors?['"]?\s*[:=]\s*0\b/i;
 export const looksWrong = (line: string) => WRONG.test(line) && !NONE.test(line);

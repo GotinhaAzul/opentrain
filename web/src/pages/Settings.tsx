@@ -103,11 +103,11 @@ function Project() {
       {asText ? <AsText data={data} onSaved={() => { setAsText(false); after(); }} /> : (
         <>
           {data.spent != null && (
-            <Row title="Spent" explain="What this project's work has cost: GPU time for training, serving and scoring, and the API calls jobs make. Each chat shows its own. Never capped: paid work stops only when you stop it.">
+            <Row title="Spent" explain="What this project's work has cost: GPU time for training, serving and scoring, and the API calls it makes. Each chat shows its own. Never capped: paid work stops only when you stop it.">
               <div className="spend">
                 <span className="small muted">
                   {`$${data.spent.toFixed(2)} of GPU time in this project so far`}
-                  {data.api_spent ? ` · $${data.api_spent.toFixed(2)} on model APIs by jobs` : ""}
+                  {data.api_spent ? ` · $${data.api_spent.toFixed(2)} on model APIs` : ""}
                 </span>
                 <span className="small faint">The agent's own model is not counted here.</span>
               </div>

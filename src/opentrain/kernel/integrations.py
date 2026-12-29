@@ -219,7 +219,7 @@ PURPOSE = {
     "codex": ("agent", "The same, on your ChatGPT plan: pick a codex model in a chat."),
     "cursor": ("agent", "The same, on your Cursor plan: pick a cursor model in a chat."),
     "modal": ("compute", "GPUs on your Modal account: serves the model, trains it, scores it."),
-    "runpod": ("compute", "GPU pods on your RunPod account, for the same jobs."),
+    "runpod": ("compute", "GPU pods on your RunPod account, for the same runs."),
     "tinker": ("compute", "Managed training on Thinking Machines' service."),
     "river": ("compute", "Managed training and serving on River AI's service, Tinker-style."),
     "fireworks": ("compute", "One API key. Chats run on Fireworks models, and fine-tunes, coding traces included, run on its serverless trainer: free for some models."),

@@ -65,7 +65,7 @@ TURNED_ON = ("Autonomous mode is now on for this chat: the person will not appro
 
 KEEP_GOING = ("The run is still on and nobody will write to you, so do not wait or hold: do the next thing that would "
               "move the goal most.")
-JOB_GOING = ("The run is still on and a job of it is going; its result will wake you. Nobody will write to you: if "
+JOB_GOING = ("The run is still on and part of it is going; its result will wake you. Nobody will write to you: if "
              "something else would move the goal meanwhile, do it.")
 NO_ROOM = "The person's spend limit has no room for another paid step; work that costs nothing can go on."
 TIMED = ("The person gave this run {limit}, counted from its start, to reach the goal. OpenTrain stops it when that "
@@ -76,7 +76,7 @@ TIMED_END = ("Recorded, and the run goes on: the person gave it a time limit, an
              "or their own word ends it. Do the next thing that would move the goal most. If the goal is met and "
              "checked, call it again with `goal_met`; if the person did ask you to stop, with `person_asked`.")
 GOAL_MET = ("Recorded: the goal is met, so the run ends with this turn. What still runs is stopped, and you are asked "
-            "for the final report. Two things keep it going: a new job you start, and any message from the person before "
+            "for the final report. Two things keep it going: new work you start, and any message from the person before "
             "then, a thank you too. Answer it, and end the run again with `goal_met` if that still holds.")
 WROTE_FIRST = ("The run goes on: the person wrote as you were ending it, and you have not read that yet. Read it and "
                "answer; then call `plan end` again if it still holds.")

@@ -10,9 +10,9 @@ from opentrain.kernel.tools import artifacts as page_tools
 
 
 def test_two_chats_build_separate_training_sets(tmp_path):
-    a, _ = training_set(tmp_path, "run-a")
+    a, _ = training_set(tmp_path, "job-a")
     b, _ = training_set(tmp_path, "run-b")
-    assert a != b and a.parent.name == "run-a" and b.parent.name == "run-b"
+    assert a != b and a.parent.name == "job-a" and b.parent.name == "run-b"
     assert training_set(tmp_path, None)[0] == tmp_path / "data" / "train.jsonl"  # the command line, as before
 
 
@@ -43,9 +43,9 @@ def test_a_decision_in_one_chat_never_approves_another(tmp_path, monkeypatch):
 def test_deleting_a_chat_removes_its_pages_and_drafts_only(tmp_path):
     _plan(tmp_path, "ses_a")
     card = artifacts.save(tmp_path, kind="data_card", title="Data", blocks=[{"type": "text", "text": "z"}])
-    data, _ = training_set(tmp_path, "run-a")
+    data, _ = training_set(tmp_path, "job-a")
     data.parent.mkdir(parents=True)
     data.write_text("{}\n")
-    gone = forget_run(tmp_path, "run-a", "ses_a")
+    gone = forget_run(tmp_path, "job-a", "ses_a")
     assert gone == {"pages": 1, "drafts": 1} and not data.parent.exists()
     assert [a["id"] for a in artifacts.list_all(tmp_path)] == [card["id"]]

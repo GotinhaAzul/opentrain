@@ -212,7 +212,7 @@ def test_starting_a_score_says_sft_is_ready_alongside(tmp_path):
     assert _sft_ready_alongside(ctx) == ""  # not approved: nothing runs
     plan.approve(project, sid)
     hint = _sft_ready_alongside(ctx)
-    assert '"SFT"' in hint and "does not wait for this job" in hint
+    assert '"SFT"' in hint and "does not wait for this run" in hint
     _job(project, sid, "running", kind="train", title="sft")
     assert _sft_ready_alongside(ctx) == ""  # training already runs
 

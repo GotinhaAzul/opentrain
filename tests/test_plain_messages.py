@@ -147,5 +147,5 @@ def test_the_check_catches_what_it_is_for():
     assert len(_problems(bad)) == 8
     good = [("a", "Prices read 2026-11-27."), ("b", "SWE-bench Verified 73.4%"), ("c", "color #fafaf8"),
             ("d", "so that that one runs"),
-            ("e", "- PROXY GAIN: the eval shares the mistake"), ("f", "REPORTING A RUN THAT NEVER RAN: a job")]
+            ("e", "- PROXY GAIN: the eval shares the mistake"), ("f", "REPORTING A RUN THAT NEVER RAN: a run")]
     assert _problems(good) == []

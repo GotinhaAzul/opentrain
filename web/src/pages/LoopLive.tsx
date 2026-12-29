@@ -62,7 +62,7 @@ export function UsageStrip({ sid }: { sid: string }) {
       {open && (
         <div className="usage-pop chat-usage" role="group" aria-label="Context and spend">
           <div className="usage-c">
-            <div title="GPU time for training, serving and scoring, and the API calls jobs make. The agent's own model is not counted here. Never capped: only you stop paid work.">
+            <div title="GPU time for training, serving and scoring, and the API calls it makes. The agent's own model is not counted here. Never capped: only you stop paid work.">
               This chat spent <b>{b ? money(b.total_usd) : "—"}</b></div>
             <span>{b ? parts : "Unavailable"}</span>
           </div>

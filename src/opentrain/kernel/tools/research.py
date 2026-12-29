@@ -164,7 +164,7 @@ def team_reading(ctx) -> str | None:
     running = train.design_running(ctx.project, ctx.session_id)
     if not running:
         return None
-    return (f"Not read: OpenTrain's research team is reading for this chat now (job {running['id']}, "
+    return (f"Not read: OpenTrain's research team is reading for this chat now (run {running['id']}, "
             f"{train._researching(running)}), and its recipe answers what to train and how. " + train.WAIT)
 
 
@@ -322,7 +322,7 @@ def page_read(ctx, url: str, find: str = "", offset: int = 0, local: bool = Fals
 PRICE_SAMPLE = 20_000
 """Rows a training quote is worked out on; a larger size is scaled from it (its run time grows with the rows)."""
 PRICE_NOTE = ("Estimates before anything ran, often off by several times either way; a run's real numbers (shown "
-              "in job results) replace them.")
+              "in run results) replace them.")
 
 
 def research_price(ctx, base_model: str | None = None, rows: int | None = None, tokens_per_row: int | None = None,
@@ -349,7 +349,7 @@ def research_price(ctx, base_model: str | None = None, rows: int | None = None, 
         seen = costs.measured_for(ctx.project, method, base_model)
         for o in out["train"].get("options") or []:  # each GPU's quote says what it stands on
             here = {costs.name(u, r.get("title")): r for u, r in seen.items() if u.split(costs.SEP)[3] == o["gpu"]}
-            o["source"] = ("formula; what jobs of this method, model and GPU cost here (at their own sizes) is in "
+            o["source"] = ("formula; what runs of this method, model and GPU cost here (at their own sizes) is in "
                            "measured_here" if here else "formula, not measured")
             if here:
                 o["measured_here"] = here
@@ -452,7 +452,7 @@ def tools() -> list[Tool]:
           "recipe needed). `base_model` + `rows` + `tokens_per_row` + `epochs` (+ `method`, `gpu`): a training run's "
           "minutes and dollars on each Modal GPU that holds it. `teacher` + `generate_rows` + `max_tokens`: what "
           "that many teacher answers cost. Always: every GPU's hourly price and what work in this project measured "
-          "to cost. Estimates can be off several times; real job numbers replace them.",
+          "to cost. Estimates can be off several times; real run numbers replace them.",
           S({"base_model": {"type": "string"}, "rows": {"type": "integer"}, "tokens_per_row": {"type": "integer"},
              "method": {"type": "string"}, "epochs": {"type": "integer"}, "gpu": {"type": "string"},
              "teacher": {"type": "string"}, "generate_rows": {"type": "integer"}, "max_tokens": {"type": "integer"}},

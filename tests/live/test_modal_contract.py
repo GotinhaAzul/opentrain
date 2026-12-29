@@ -196,7 +196,7 @@ def test_a_job_whose_log_client_dies_twice_misses_no_line_and_repeats_none(tmp_p
     ctx = SimpleNamespace(project=project, session_id=sid, agent=SimpleNamespace(name="train"))
     out = command.job_command(ctx, "ticks", command="python3 ticks.py", workdir="work", pip=["packaging"],
                               cost_usd=0.05, expected_minutes=6, timeout_minutes=15).output
-    jid = out.split("job ")[1].split(" ")[0]
+    jid = out.split("Started run ")[1].split(" ")[0]
 
     def lines():
         return jobs.logs(jid, 5000)

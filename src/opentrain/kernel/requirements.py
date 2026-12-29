@@ -233,7 +233,7 @@ def record_result(project: Any, check_id: str, result: str, evidence: str, *, by
     if result not in ("pass", "fail", "unverified"):
         raise RequestError("result is pass, fail or unverified")
     if not str(evidence or "").strip():
-        raise RequestError("a check's result needs the record it rests on (a score, a job, a scored answer)")
+        raise RequestError("a check's result needs the record it rests on (a score, a run, a scored answer)")
     rec = load(project)
     for e in rec["entries"]:
         for c in e["checks"]:

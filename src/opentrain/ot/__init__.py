@@ -28,7 +28,7 @@ VERBS: dict[str, tuple[str, dict[str, str]]] = {
     # ---------------------------------------------------------------- talking to the person, the plan, pages
     "ask": ("Ask the person, only when they alone can answer",
             {"question": "question", "approve": "propose", "key": "key_request"}),
-    "plan": ("This chat's plan: one step per paid or long job, each with its estimate; approved "
+    "plan": ("This chat's plan: one step per paid or long run, each with its estimate; approved "
              "once by the person, then every approved step runs without asking again",
              {"set": "plan_set", "show": "plan_show", "approve": "plan_approve", "limit": "plan_limit",
               "item": "plan_item", "file": "plan_file", "end": "plan_end"}),
@@ -69,15 +69,15 @@ VERBS: dict[str, tuple[str, dict[str, str]]] = {
                 "file": "recipe_file", "map": "explore_file", "fit": "recipe_fit", "framework": "framework_design",
                 "frameworks": "frameworks_list", "framework_file": "framework_file", "chat": "chat_read", "deps": "deps_check",
                 "request": "request_lock"}),
-    "run": ("Run a recipe step as a job: it returns at once and you are woken when it ends. `build` then `train` "
+    "run": ("Run a recipe step in the background: it returns at once and you are woken when it ends. `build` then `train` "
             "is the coding training set and its run. Read an action's `help` before its first paid run: the "
             "pre-flight and the order rules it checks are there",
             {"ladder": "dataset_ladder", "dataset": "dataset_train", "build": "data_build", "train": "job_start",
              "sample": "sample_run", "rl": "rl_update", "prompt": "prompt_version", "command": "job_command"}),
-    "jobs": ("Jobs: `runs`, this chat's training runs (what each made, its score against the base, its jobs); what runs, one job's state and charts (a sampling or scoring job: its attempts so far and its "
+    "jobs": ("Jobs: `runs`, this chat's training runs (what each made, its score against the base, the ids of its pieces); what is going, one run's state and charts (a sampling or scoring run: its attempts so far and its "
              "model server's load), its log (cleaned, the crash and its known fix first); "
              "`charts`: look at and redraw the graphs the person sees for a run; `watch`: what wakes you "
-             "while a job's attempts run",
+             "while a run's attempts are going",
              {"list": "jobs", "runs": "training_runs", "status": "job_status", "logs": "job_logs", "wait": "job_wait", "stop": "job_stop",
               "charts": "job_charts", "watch": "job_watch"}),
     "eval": ("Measure: freeze a test, score on sealed rows or tasks, past results, the before/after page, one "

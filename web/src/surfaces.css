@@ -36,15 +36,13 @@
 }
 .rv-list:has(> .rv-list-h:first-child) { padding: 0; }
 .rv-list > .rv-list-h ~ .rv-list-row { padding-inline:16px; }
-.rv-list > .rv-list-h:first-child, .attention > h2:first-child {
+.rv-list > .rv-list-h:first-child{
   font: 550 13px/1.45 var(--sans);
   letter-spacing: 0;
   color: var(--muted);
   border-bottom: 1px solid var(--line);
 }
-.attention-row { padding: 14px 16px; border-bottom: 0; }
-.attention-row + .attention-row { border-top: 1px solid var(--line); }
-.attention-row:last-child, .ws-run:last-child, .rv-list-row:last-child {
+.ws-run:last-child, .rv-list-row:last-child{
   border-bottom-left-radius: calc(var(--frame-radius) - 1px);
   border-bottom-right-radius: calc(var(--frame-radius) - 1px);
 }

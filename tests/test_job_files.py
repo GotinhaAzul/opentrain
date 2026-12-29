@@ -140,7 +140,7 @@ def test_live_plays_a_part_of_a_clip_and_never_runs_a_page(live):
     r = c.post("/api/outside/call", {"name": "job_command", "input": {"title": "x", "view": view, "command": (
         "printf 0123456789 > $OT_OUT/a.wav; echo '<script>1</script>' > $OT_OUT/p.html; "
         "echo OPENTRAIN_METRIC a=1 file=a.wav; echo OPENTRAIN_METRIC a=2 file=p.html")}})
-    jid = r["output"].split("job ")[1].split(" ")[0]
+    jid = r["output"].split("run ")[1].split(" ")[0]
     c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})
     about = c.get(f"/api/job/{jid}/file?path=a.wav&about=1")
     assert about["kind"] == "audio" and about["bytes"] == 10

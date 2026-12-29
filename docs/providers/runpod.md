@@ -17,7 +17,7 @@ The pod is given your key in its environment, visible only to your account, so i
 
 | Thing | Pod name | GPU |
 | --- | --- | --- |
-| A training job | `opentrain-<job id>` | community cloud first, then secure; the GPUs that hold the run, by published peak until two are measured, then by measured $ x minutes, unless one is chosen |
+| A training run | `opentrain-<job id>` | community cloud first, then secure; the GPUs that hold the run, by published peak until two are measured, then by measured $ x minutes, unless one is chosen |
 | A model server | `opentrain-serve-<model>`, or the training pod kept after success | the GPUs that hold the model, highest published peak first, unless `serve gpu` is set |
 
 Image: `vllm/vllm-openai:v<SERVE_VLLM>` (the vLLM in `recipes/models.py`, the one Modal serves with), 80 GB
@@ -26,7 +26,7 @@ disk, no network volume. peft and transformers are pinned at boot to the Modal i
 ## Lifecycle
 
 **Training.**
-- **Create:** the pod id goes into the job file (`pod`) and `gpus.json`.
+- **Create:** the pod id goes into the run file (`pod`) and `gpus.json`.
 - **While training:** the worker follows the agent's events.
 - **Failure, cancel, a stop the person asked for, or SIGTERM to the worker:** the pod is **terminated**
   (`DELETE /v2/pods/{id}`), not stopped. A stopped pod still bills for its disk.
@@ -41,7 +41,7 @@ disk, no network volume. peft and transformers are pinned at boot to the Modal i
   with no request while not training (default 900), and after `OPENTRAIN_RUNPOD_MAX_HOURS` (default
   12) in any case.
 - **Failed start:** if a new serving pod fails to start, is cancelled or is stopped, it is deleted.
-- **What OpenTrain tells you:** a job that used the pod ends its log with how long it stays up and
+- **What OpenTrain tells you:** a run that used the pod ends its log with how long it stays up and
   its price per hour.
 
 ## Saves and resuming
@@ -51,7 +51,7 @@ disk, no network volume. peft and transformers are pinned at boot to the Modal i
 - **The time limit:** a pod ends itself after `OT_MAX_HOURS` (12). Training is told the hours left and
   saves and stops before then, so the adapter is downloaded rather than lost. A run estimated at over 80%
   of the limit is refused at launch.
-- **No resuming:** a failed or cancelled job's pod is deleted, and its saves with it, so RunPod jobs are not
+- **No resuming:** a failed or cancelled run's pod is deleted, and its saves with it, so RunPod runs are not
   offered as something to resume and `extra.resume_from` is refused. Train on Modal to keep saves on a volume.
 
 ## Billing
@@ -63,7 +63,7 @@ From RunPod's [pricing](https://docs.runpod.io/pods/pricing) and [manage pods](h
   terminated, and their data is lost.
 
 OpenTrain's estimates use `HOURLY` (community-cloud list prices). The pod's own `cost` from RunPod is
-what the job records.
+what the run records.
 
 ## Check that nothing is running
 
@@ -82,4 +82,4 @@ runpodctl pod delete <pod-id>             # terminate one
 | The worker dies after the pod is created | The status check or cancel terminates it; the agent also deletes an idle pod after 15 minutes |
 | No capacity for a GPU | Tries each GPU type in community, then secure cloud; reports every refusal |
 | Balance too low (402) | Fails at once with the reason; nothing is created |
-| The pod exits while starting | Detected through `GET /v2/pods/{id}`; the job fails and the pod is deleted |
+| The pod exits while starting | Detected through `GET /v2/pods/{id}`; the run fails and the pod is deleted |

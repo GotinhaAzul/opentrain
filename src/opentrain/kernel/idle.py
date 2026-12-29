@@ -34,6 +34,6 @@ def status(project: Any, sid: str) -> str:
 
 
 def stalled_note(n: int) -> str:
-    return (f"Stopped: the last {n} turns started without you (reminders, job warnings) and none of them started a "
-            "job, wrote a file or changed the plan, so the agent is waiting for you. Jobs already running go on, "
+    return (f"Stopped: the last {n} turns started without you (reminders, warnings) and none of them started any "
+            "work, wrote a file or changed the plan, so the agent is waiting for you. Work already started goes on, "
             "and the agent is woken when one ends. Write to it to carry on.")

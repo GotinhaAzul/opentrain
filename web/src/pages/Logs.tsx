@@ -1,9 +1,10 @@
+import { workKind } from "../kinds";
 import { useState } from "react";
 import type { Job } from "../api";
 import { plural, type TrainingRun } from "../training";
 import { ended } from "./liveOrder";
 import { Chips } from "./kit";
-import { Page, workKind, WorkRows } from "./RunRows";
+import { Page, WorkRows } from "./RunRows";
 
 const startedAt = (j: Job) => j.time?.started || j.time?.created || 0;
 const dayOf = (t: number) => {

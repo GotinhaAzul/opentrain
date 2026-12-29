@@ -35,7 +35,7 @@ def test_every_action_line_is_a_whole_sentence_that_says_what_it_does():
     assert len(seen) >= sum(len(a) for _, a in ot.VERBS.values())
     for verb, action, said in seen:
         assert len(said.split()) >= 3, (verb, action, said)
-        assert not re.fullmatch(r"(a )?job", said, re.I), (verb, action, said)
+        assert not re.fullmatch(r"(a )?run", said, re.I), (verb, action, said)
         for o, c in ("()", "[]", "{}"):
             assert said.count(o) == said.count(c), f"{verb} {action} is cut mid-bracket: {said}"
         assert len(said) <= ot.SUMMARY_MAX, f"{verb} {action}: write a shorter first sentence ({len(said)})"
@@ -45,8 +45,8 @@ def test_every_action_line_is_a_whole_sentence_that_says_what_it_does():
 def test_summary_takes_the_first_whole_sentence():
     from opentrain.ot import summary
 
-    assert summary("Job: run a model (v3, e.g. a version. Or not) on rows. More here.") == \
-        "Job: run a model (v3, e.g. a version. Or not) on rows"
+    assert summary("Background run: run a model (v3, e.g. a version. Or not) on rows. More here.") == \
+        "Background run: run a model (v3, e.g. a version. Or not) on rows"
     assert summary("Restart it, e.g. after an edit. Then wait.") == "Restart it, e.g. after an edit"
 
 

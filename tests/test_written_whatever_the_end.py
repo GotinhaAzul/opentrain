@@ -25,7 +25,7 @@ def _call(c, tool, **inp):
 
 def _job_id(r):
     assert not r["is_error"], r["output"]
-    return r["output"].split("job ")[1].split(" ")[0]
+    return r["output"].split("run ")[1].split(" ")[0]
 
 
 def _wait(c, jid, timeout=30):
@@ -41,7 +41,7 @@ def test_a_job_that_saved_weights_then_failed_lists_the_folder_with_its_end(live
     (u,) = cand["used_by"]
     assert u["job"] == jid and u["job_state"] == "failed"
     readme = (live.proj / "opentrain-delivery" / "README.md").read_text()
-    assert f"Written by job {jid}" in readme and "did not finish cleanly (failed)" in readme
+    assert f"Written by run {jid}" in readme and "did not finish cleanly (failed)" in readme
 
 
 def test_a_job_stopped_at_its_timeout_after_a_save_lists_the_folder_as_timed_out(live):

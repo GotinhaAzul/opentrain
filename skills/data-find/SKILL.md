@@ -7,7 +7,7 @@ description: A goal with no data, or thin data (a few dozen rows, one narrow sou
 
 Start: "make org/model better at X" with no data, or with too little to train and measure on. For a
 coding agent the same search finds trajectories (`data public_traces`) and task environments with tests
-(`tasks import`, `preview` first) that fit what the person works on. The job:
+(`tasks import`, `preview` first) that fit what the person works on. The run:
 data that teaches X and data that measures X, honestly. Searching is free; when the person's own data
 already covers the task well, skip it.
 

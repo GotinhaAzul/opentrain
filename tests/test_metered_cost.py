@@ -359,7 +359,7 @@ def test_research_price_takes_the_methods_other_names_and_says_what_a_quote_stan
     _cmd(project, sid, 3.3, 50, method="rl", design_base_model="Qwen/Qwen3-4B", metered_gpu=gpu)
     r = research_price(ctx, base_model="Qwen/Qwen3-4B", rows=1000, tokens_per_row=500, epochs=1, method="GRPO")
     o = next(o for o in r["train"]["options"] if o["gpu"] == gpu)
-    assert o["source"].startswith("formula; what jobs of this method") and list(o["measured_here"].values())[0]["usd"] == 3.3
+    assert o["source"].startswith("formula; what runs of this method") and list(o["measured_here"].values())[0]["usd"] == 3.3
     with pytest.raises(ToolError, match="grpo for rl"):
         research_price(ctx, base_model="Qwen/Qwen3-4B", rows=1000, tokens_per_row=500, epochs=1, method="ppo-x")
 

@@ -142,7 +142,7 @@ def test_runpod_does_not_offer_a_resume_its_pod_deletion_would_break(tmp_path):
     agent = (ROOT / "backends" / "runpod_agent.py").read_text()
     assert "resume_dir" not in agent
     spec = TrainSpec(base_model="Qwen/Qwen3.5-4B", data=_data(tmp_path), extra={"resume_from": "runpod-x"})
-    with pytest.raises(ValueError, match="RunPod jobs cannot resume"):
+    with pytest.raises(ValueError, match="RunPod runs cannot resume"):
         check("runpod", spec)
 
 

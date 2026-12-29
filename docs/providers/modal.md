@@ -13,7 +13,7 @@ store (`OPENTRAIN_MODAL_KEY`).
 
 | Thing | Modal app name | Kind | GPU |
 | --- | --- | --- | --- |
-| A training job | `opentrain-train` (one per job, started with `detach=True`) | ephemeral app | the GPUs that hold the run, by published peak until two are measured, then by measured $ x minutes, unless one is chosen |
+| A training run | `opentrain-train` (one per run, started with `detach=True`) | ephemeral app | the GPUs that hold the run, by published peak until two are measured, then by measured $ x minutes, unless one is chosen |
 | A model server | `opentrain-serve-<base model>` (one per base model; adapters added to it) | deployed app | the GPUs that hold the model, highest published peak first, unless `serve gpu` is set |
 
 Training also writes the adapter to the `opentrain` volume and events to the `opentrain-events` Dict.
@@ -22,11 +22,11 @@ Neither bills for compute.
 ## Lifecycle
 
 **Training.** A detached worker runs the app and follows its events.
-- **Start:** the app id is recorded in the job file (`modal_app`) and in `gpus.json` before the first step.
-- **Success:** the adapter is saved, then `modal app stop -y <app>` runs, then the job log says `GPU released`.
+- **Start:** the app id is recorded in the run file (`modal_app`) and in `gpus.json` before the first step.
+- **Success:** the adapter is saved, then `modal app stop -y <app>` runs, then the run log says `GPU released`.
 - **Failure, cancel, a stop the person asked for, or the worker getting SIGTERM:** the same stop runs from a `finally`.
 - **Dropped connection:** the app keeps going on Modal. The worker follows the Dict, and stops the app
-  when the job ends, or after 3 hours with no news.
+  when the run ends, or after 3 hours with no news.
 - **Worker dead** (laptop asleep, process killed): the next status check, or a cancel, stops the app
   from the server.
 - **Hard limits:** the function times out after 6 hours (SFT) or 12 hours (rejection sampling,
@@ -39,7 +39,7 @@ Neither bills for compute.
   and the weights download: 10+ minutes for a 27B model. After that, about a minute.
 - **Idle:** the container stays up for `OT_SERVE_SCALEDOWN` seconds (default 180) after its last
   request, then scales to zero. A deployed app at zero containers costs nothing.
-- **What OpenTrain tells you:** a job that used the server ends its log with how long the server
+- **What OpenTrain tells you:** a run that used the server ends its log with how long the server
   stays up and its price per hour. `min_containers` is not set, so nothing is kept warm.
 
 ## Saves and resuming
@@ -53,10 +53,10 @@ Neither bills for compute.
   before it, and ends "stopped at the time cap, adapter saved at step N". A run estimated at over 80% of
   its limit is refused at launch, with how to make it fit.
 - **After a failure:** the error names the last save. Training again in the same chat, with the same
-  data and recipe, goes on from it; `extra.resume_from=<job>` names a job explicitly. Nothing from a
+  data and recipe, goes on from it; `extra.resume_from=<job>` names a run explicitly. Nothing from a
   failed run becomes a version unless you train on from it.
 - **Images:** every package in the training images is pinned to an exact version (`TRAIN_PACKAGES`,
-  `LOOP_PACKAGES` in `opentrain_modal.py`); the job log's first line shows what loaded.
+  `LOOP_PACKAGES` in `opentrain_modal.py`); the run log's first line shows what loaded.
 
 ## Billing
 
@@ -66,11 +66,11 @@ From Modal's [billing guide](https://modal.com/docs/guide/billing):
 - A deployed app persists until stopped, but with zero containers it costs nothing ([apps guide](https://modal.com/docs/guide/apps)).
 
 OpenTrain's estimates use the list prices in `RATES` (read 2026-11-26). Modal's bill is the truth,
-and the server reconciles finished jobs against it every 10 minutes.
+and the server reconciles finished runs against it every 10 minutes.
 
-An app is billed to a `job_command` when OpenTrain launched it for that job, or when the job's output has the page Modal
-prints for an app it starts (`modal.com/apps/…/ap-…`). An app a job starts without printing that page (`modal run -q`, or
-its output cut by `| tail`) is "owner not known" in `opentrain gpus` while it runs, and in no job's cost.
+An app is billed to a `job_command` when OpenTrain launched it for that run, or when the run's output has the page Modal
+prints for an app it starts (`modal.com/apps/…/ap-…`). An app a run starts without printing that page (`modal run -q`, or
+its output cut by `| tail`) is "owner not known" in `opentrain gpus` while it runs, and in no run's cost.
 
 ## Check that nothing is running
 
@@ -87,5 +87,5 @@ modal app stop -y <app-id>     # stop one (-y matters, see below)
 | `modal app stop` without `-y` asks for confirmation, and with no terminal (a detached worker) it aborts and stops nothing. Before Dec 2026, OpenTrain's stop did exactly this. | Always passes `-y` with stdin closed. Checks the result, counts "already stopped" as stopped, retries twice, and logs a failure with the command to run by hand. |
 | A cancel during a cold start was not seen until the server answered | The wait loop checks for a cancel every second and stops polling (each poll keeps the GPU starting) |
 | The worker dies mid-run | The status check or cancel stops the app; the server-start cleanup catches anything left |
-| A first cold start on a big model looks like a hang | The job log streams the server's own startup lines (download, load, ready) |
-| A stale serving URL from another workspace or profile | Answers 401/403/404 after 90 s: the job fails fast and the next run redeploys |
+| A first cold start on a big model looks like a hang | The run log streams the server's own startup lines (download, load, ready) |
+| A stale serving URL from another workspace or profile | Answers 401/403/404 after 90 s: the run fails fast and the next run redeploys |

@@ -58,7 +58,7 @@ def _place(job: dict[str, Any], said: str) -> str | None:
             rel = path[len(head):].lstrip("/")
     rel = posixpath.normpath(rel) if rel else None
     if rel and (rel in (".", "..") or rel.startswith("../") or "\0" in rel):
-        raise NoFile(f"{said} is outside the job's output folder")
+        raise NoFile(f"{said} is outside the run's output folder")
     return rel
 
 
@@ -72,12 +72,12 @@ def find(project: Any, job: dict[str, Any], said: str, fresh: bool = True) -> Pa
     from opentrain.kernel.tools.paths import sealed, secret
 
     if not said or not named(project, job, said):
-        raise NoFile("No row of this job names that file")
+        raise NoFile("No row of this run names that file")
     rel = _place(job, said)
     out = Path(job["outputs"]) if job.get("outputs") else None
     if _on_modal(job):
         if rel is None:
-            raise NoFile(f"{said} is not in the job's output folder ($OT_OUT), so it stayed in its container")
+            raise NoFile(f"{said} is not in the run's output folder ($OT_OUT), so it stayed in its container")
         try:
             with using(job.get("modal_profile")):  # the account it ran in: the active one may be another by now
                 return _from_volume(project, job, rel, said, fresh)
@@ -91,7 +91,7 @@ def find(project: Any, job: dict[str, Any], said: str, fresh: bool = True) -> Pa
         if root and Path(root).is_absolute() and (got := _inside(Path(root), Path(root) / said)) \
                 and kind_of(got.name)[0] in ("audio", "video", "image") and not secret(got) and not sealed(project, got):
             return got
-    raise NoFile(f"{said} is not in the job's output folder, and not sound, an image or video in the folder it ran in")
+    raise NoFile(f"{said} is not in the run's output folder, and not sound, an image or video in the folder it ran in")
 
 
 def trouble(project: Any, job: dict[str, Any], said: str, ask: bool = False) -> str | None:
@@ -151,7 +151,7 @@ def _from_volume(project: Any, job: dict[str, Any], rel: str, said: str, fresh: 
             if there is None:
                 running = job.get("state") == "running"
                 raise NoFile(f"{said} is not on the Modal volume" + (
-                    " yet: what a running job saves in $OT_OUT gets there every few seconds" if running else ""))
+                    " yet: what a run saves in $OT_OUT while it is going gets there every few seconds" if running else ""))
             size, date = there
             if size > MAX:
                 raise NoFile(f"{said} is {size / 1e6:.0f} MB; files up to {MAX / 1e6:.0f} MB open here")

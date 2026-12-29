@@ -27,7 +27,7 @@ LABELS = ("state_line", "numbers_with_units", "recommendation_with_alternative",
 BRIEF = LABELS[:6]
 
 _MONEY = re.compile(r"\$\s?\d")
-_STATE = re.compile(r"\b(spent|so far|cost|nothing (is )?running|still running|running now|no jobs?)\b", re.I)
+_STATE = re.compile(r"\b(spent|so far|cost|nothing (is )?running|still running|running now|no (?:jobs?|runs?))\b", re.I)
 _NUM_UNIT = re.compile(r"(\$\s?\d[\d,.]*|\b\d[\d,.]*\s?(%|percent|points?|pp|tasks?|rows?|examples?|steps?|epochs?|"
                        r"min(utes?)?|h(ours?)?|s(ec(onds?)?)?|tokens?|[kKM]\b|GB|x\b|×))")
 _RECOMMEND = re.compile(r"\b(i('d| would)? recommend|recommended|my recommendation|i suggest|i'd (go|do|start)|"

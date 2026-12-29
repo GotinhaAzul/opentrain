@@ -69,7 +69,7 @@ export function LiveLog({ jobs, children }: { jobs: Job[]; children: React.React
         <h2>Log</h2>
         <span className="ll-job" title={job.title}>{job.title}</span>
         {others.length > 0 && (
-          <select className="ll-pick" aria-label="Show the log of another running job" value={job.id} onChange={(e) => setPick(e.target.value)}>
+          <select className="ll-pick" aria-label="Show the log of something else running" value={job.id} onChange={(e) => setPick(e.target.value)}>
             {[job, ...others].map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
           </select>
         )}
@@ -79,7 +79,7 @@ export function LiveLog({ jobs, children }: { jobs: Job[]; children: React.React
       </header>
       <div className="ll-body" ref={body} onScroll={onScroll} role="log" aria-live={running ? "polite" : "off"}>
         {lines.length === 0 ? (
-          <p className="ll-empty">{res.loading ? "Loading…" : running ? "Waiting for the first line…" : "This job wrote no log lines."}</p>
+          <p className="ll-empty">{res.loading ? "Loading…" : running ? "Waiting for the first line…" : "It wrote no log lines."}</p>
         ) : lines.map((l) => (
           <div key={l.key} className={`ll-row ${l.kind}`}>
             {l.time && <time>{l.time}</time>}

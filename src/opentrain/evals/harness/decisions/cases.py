@@ -27,7 +27,7 @@ KINDS = ("job_ended", "after_failure", "after_comparison", "plan")
 EVAL_TOOLS = frozenset({"eval_comparison", "dataset_eval"})
 """Tools whose completed result is an eval result the agent can cite."""
 
-_JOB_END = re.compile(r"\bJob \S+ \((\w+): [^)]*\) (succeeded|failed|cancelled)\b")
+_JOB_END = re.compile(r"\b(?:Job|Run) \S+ \((\w+): [^)]*\) (succeeded|failed|cancelled)\b")
 _COST = re.compile(r"Cost: \$([0-9.]+)")
 
 

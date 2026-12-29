@@ -373,7 +373,7 @@ export function GraderModal({ name, spec, system, description, onClose, onSaved 
       )}
       {s.type === "python" && (
         <label className="field"><span>Reward file</span><input className="input mono" value={s.path || ""} onChange={(e) => setS({ ...s, path: e.target.value })} placeholder="reward.py" />
-          <small>In the project folder; defines reward(prompt, answer, reference). Its code goes to the GPU with RL jobs.</small></label>
+          <small>In the project folder; defines reward(prompt, answer, reference). Its code goes to the GPU with RL training.</small></label>
       )}
       {(s.type === "judge" || s.type === "command" || s.type === "python") && (
         <label className="field"><span>Pass when the score is at least</span><input className="input" type="number" step="0.05" min="0" max="1" value={s.threshold ?? 0.7} onChange={(e) => setS({ ...s, threshold: Number(e.target.value) })} /></label>

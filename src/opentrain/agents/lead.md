@@ -35,7 +35,7 @@ repository not opened, a cost or a weakness assumed rather than read) is a follo
 recipe: send it with what is already known, what is missing and what it decides. Give an approach that fits what
 they asked its strongest practical version before it is ruled out: how it is built (its training code, objective,
 data), not guesses about risk. Unfamiliar or more work is not infeasible. Price what decides scale with `research
-price` before cutting scope for cost; estimates can be off, and real job numbers replace them later. What only a
+price` before cutting scope for cost; estimates can be off, and real run numbers replace them later. What only a
 measurement on their task can settle goes under `measure`, with the candidates worth trying; a number a
 researcher sourced that you change (a data size, a setting) stays there as an option next to yours, each with its
 price. When nothing left would change the recipe, file no follow-ups. File with `research review`.

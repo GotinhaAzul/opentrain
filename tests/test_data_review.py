@@ -312,7 +312,7 @@ def test_reviews_cut_by_restarts_never_make_a_job_refused_and_the_plan_says_so(t
     p, sid = _real(tmp_path)
     for _ in range(3):
         p.store.create("job", {"session_id": sid, "kind": "subagent", "title": review.TITLE, "state": "failed",
-                               "error": "the server restarted during the job", "data_review": "rv",
+                               "error": "the server restarted during the run", "data_review": "rv",
                                "time": {"created": 1.0}})
     me = SimpleNamespace(store=p.store, project=p, REPEAT_FAILURES=2, REFUSALS_TO_STOP=3, _refusals={})
     Jobs._refuse_repeat(me, sid, "subagent", review.TITLE)  # not refused
@@ -323,7 +323,7 @@ def test_reviews_cut_by_restarts_never_make_a_job_refused_and_the_plan_says_so(t
     except ToolError:
         pass
     else:
-        raise AssertionError("the same failures from another job are refused")
+        raise AssertionError("the same failures from another run are refused")
 
     plan.set_plan(p, sid, "sft", TRAIN)
     review._put(p, sid, {"state": "running", "token": "rv1"})

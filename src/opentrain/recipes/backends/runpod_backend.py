@@ -428,7 +428,7 @@ def run(store: JobStore, job: dict[str, Any]) -> None:
     from opentrain.serve.gpus import release_record
 
     store.update(jid, pod=pod["id"], detail=f"pod {pod['id']} starting on {pod['gpu_id']}",
-                 release=release_record("pending", f"pod {pod['id']} is held by this job until it ends"))
+                 release=release_record("pending", f"pod {pod['id']} is held by this run until it ends"))
     t0, per_s = time.time(), pod["hourly"] / 3600
     keep = False
     try:
@@ -488,7 +488,7 @@ def run(store: JobStore, job: dict[str, Any]) -> None:
                 elif ev["event"] == "checkpoint":
                     # a save on the pod's disk: it survives a crash of the trainer, not the pod, which is deleted
                     # when the job fails or is cancelled. So it is not recorded as something to resume from.
-                    log(f"{saved_note(ev['step'])} on the pod ({ev['path']}); RunPod jobs cannot resume from it")
+                    log(f"{saved_note(ev['step'])} on the pod ({ev['path']}); RunPod runs cannot resume from it")
                     store.update(jid, cost_usd=cost)
                 elif ev["event"] == "error":
                     if ev.get("trace"):

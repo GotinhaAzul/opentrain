@@ -390,11 +390,11 @@ def claim_final(state: Path, dataset: str, pick: str, bases: list[str], job_aliv
                               f"{', '.join(f['evals'].values())}); that is the reported result. Practice results "
                               "stay open; another final needs a new test (freeze with replaces=)")
         if f.get("job") and job_alive is not None and job_alive(f["job"]):
-            raise FrozenError(f"the final slice is being scored now (job {f['job']})")
+            raise FrozenError(f"the final slice is being scored now (run {f['job']})")
         chosen = list(dict.fromkeys([pick, *(picks or [])]))
         evals = {k: v for k, v in (f.get("evals") or {}).items() if k in [*bases, *chosen]}
         if (spent := [p for p in picks_of(f) if p in (f.get("evals") or {})]) and set(chosen) != set(picks_of(f)):
-            raise FrozenError(f"the final slice of {t['id']} was already scored on {', '.join(spent)} before that job "
+            raise FrozenError(f"the final slice of {t['id']} was already scored on {', '.join(spent)} before that run "
                               f"died: only the same pick(s) can be finished ({', '.join(picks_of(f))})")
         rec = {"test": t["id"], "pick": pick, "picks": chosen, "bases": list(bases), "evals": evals,
                "claimed": time.time()}
@@ -1093,7 +1093,7 @@ def _own_entries(r: dict[str, Any]) -> list[tuple[str, str, str, Any]]:
         out.append((SEP, "UNVERIFIED: no frozen test and no score OpenTrain recorded itself, so no score here comes "
                     "from OpenTrain's record. Numbers the scripts printed are notes, not results", "", None))
     for e in r["self_scored"]:
-        out.append((SEP, f"self-scored (not frozen) by job {e['job']}: "
+        out.append((SEP, f"self-scored (not frozen) by run {e['job']}: "
                     + ", ".join(f"{s['metric']} {s['value']:.4g}" for s in e["scores"]), "", None))
     for c in r["data_checks"]:
         out.append((SEP, f"data check {c['id']} on {c['source']}: {c['wrong']} of {c['checked']} sampled rows judged "

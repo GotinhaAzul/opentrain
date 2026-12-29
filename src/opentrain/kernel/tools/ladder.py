@@ -197,7 +197,7 @@ async def dataset_ladder(ctx: ToolContext, name: str, rungs: list[str] | None = 
                                                 **({"designed": designed} if designed else {})})
     _plan_link(ctx, step, job)
     return ToolResult(
-        f"Started job {job['id']}: the recipe ladder on {name}, rungs {', '.join(climb)} (estimates: {priced}; about "
+        f"Started run {job['id']}: the recipe ladder on {name}, rungs {', '.join(climb)} (estimates: {priced}; about "
         f"${total:.2f} in all), goal {goal if goal is not None else 'none'}, "
         f"{'stopping at' if on_no_gain == 'stop' else 'going on past'} a training rung whose interval rules out a gain "
         f"(an undecided one goes on), dev slice of {len(dev)} training rows kept out of every rung's training, "
@@ -287,9 +287,9 @@ class _Climb:
                 raise JobCancelled()
             time.sleep(POLL)
         if j["state"] != "succeeded":
-            raise RuntimeError(f"job {jid} {j['state']}: {(j.get('error') or '')[:300]}")
+            raise RuntimeError(f"run {jid} {j['state']}: {(j.get('error') or '')[:300]}")
         if said := (j.get("result") or {}).get("log_ends_in"):  # nobody looks at its output before the climb would use it
-            raise RuntimeError(f"job {jid} exited 0, but its log ends in an error: {said[:300]}")
+            raise RuntimeError(f"run {jid} exited 0, but its log ends in an error: {said[:300]}")
         return j
 
     def rung(self, rung: str) -> dict[str, Any]:
@@ -319,7 +319,7 @@ class _Climb:
                 j = self.wait(ids[-1])
                 v = (j.get("result") or {}).get("version") or j.get("version")
                 if not v:
-                    raise RuntimeError(f"job {ids[-1]} ended without a version")
+                    raise RuntimeError(f"run {ids[-1]} ended without a version")
             row["version"] = v
             ids.append(self.eval(self.name, v, split="train", ids=self.dev))
             rec = get(self.ctx.project.state, self.wait(ids[-1])["result"]["eval"])
@@ -578,14 +578,14 @@ def tools() -> list[Tool]:
 
     S = schema
     return [Tool(
-        "dataset_ladder", "Job: climb the rungs you planned on a dataset, measured. You choose the rungs and their "
+        "dataset_ladder", "Background run: climb the rungs you planned on a dataset, measured. You choose the rungs and their "
         "order (rungs) and say why they suit this data and base model (why): the base model with a "
         "hand-written system prompt (prompt), GEPA on that prompt (gepa), sft, then opd, rejection and rl where the "
         "recipe has them, and custom when the chat's filed design is custom (its own script: settings.custom {command, "
-        "weights, workdir?, cost_usd?, expected_minutes?, kind?, base_model?}, run as a command job given the training "
+        "weights, workdir?, cost_usd?, expected_minutes?, kind?, base_model?}, run as a script given the training "
         "rows without the dev slice in OPENTRAIN_LADDER_TRAIN, the weights it writes registered as a version). The "
         "prompt rungs, when asked for, run first and together as the bar; the training rungs run in your order. Each "
-        "rung is an ordinary job scored on a dev slice of training rows kept out of every rung's training (never the "
+        "rung is an ordinary run scored on a dev slice of training rows kept out of every rung's training (never the "
         "held-out rows; size it with dev_rows). Each rung's result is reported and the climb goes on through your "
         "rungs; it stops early when a rung meets the goal, or, with on_no_gain stop, at a training rung whose paired "
         "interval against the best so far rules out a gain (one the dev rows cannot tell from noise goes on; the "

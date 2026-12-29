@@ -162,8 +162,8 @@ def name(u: str, title: str | None = None) -> str:
         return f"a training run ({parts[1]}) of {parts[2]} on {parts[3]}"
     if len(parts) == 4 and parts[0] == "command":
         if parts[1]:
-            return f"a command job ({parts[1]}) of {parts[2]} on {parts[3]}"
-        return f"a rerun of the command job \"{title or parts[2]}\" on {parts[3]}"
+            return f"a script run ({parts[1]}) of {parts[2]} on {parts[3]}"
+        return f"a rerun of the command run \"{title or parts[2]}\" on {parts[3]}"
     return NAMES.get(u, u)
 
 
@@ -183,7 +183,7 @@ def _mins(m: float | None) -> str:
 
 def _rate_text(u: str, r: dict[str, Any]) -> str:
     return (f"{name(u, r.get('title'))} ≈ {_usd(r['usd'])}{_mins(r['minutes'])} "
-            f"({r['jobs']} job{'s' if r['jobs'] != 1 else ''})")
+            f"({r['jobs']} run{'s' if r['jobs'] != 1 else ''})")
 
 
 def _chat(project: Any, sid: str) -> str:

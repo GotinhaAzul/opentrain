@@ -28,7 +28,9 @@ export function mostPressing(all: Standing[]): Standing {
   return ORDER.find((s) => all.includes(s)) ?? "idle";
 }
 
-const DOING: Record<string, string> = { train: "training", eval: "scoring" };
+const DOING: Record<string, string> = { train: "training", eval: "scoring", score: "scoring", sample: "sampling", command: "script running", research: "researching",
+  generate: "making data", teach: "making data", label: "making data", import: "importing", mine: "finding tasks", prove: "checking tasks", ladder: "comparing",
+  check: "checking data", lint: "checking tasks", rewrite: "rewriting tasks", subagent: "subagent working" };
 
 /** The word beside a chat's title; empty when its time says enough. */
 export function standingWord(s: Standing, job?: SideJob | null): string {
@@ -36,11 +38,11 @@ export function standingWord(s: Standing, job?: SideJob | null): string {
   if (s === "fail") return "stopped";
   if (s !== "job" || !job) return "";
   const pct = job.progress != null && job.progress > 0 && job.progress < 1 ? `${job.progress_of ? ` · ${job.progress_of}` : ""} ${Math.round(job.progress * 100)}%` : "";
-  return (DOING[job.kind] ?? "job running") + pct;
+  return (DOING[job.kind] ?? "running") + pct;
 }
 
 /** Said to a screen reader and on hover, where the mark alone would not be. */
 export const STANDING_TEXT: Record<Standing, string> = {
-  need: "Needs you", fail: "The last turn ended with an error", work: "Working", job: "A job is running",
+  need: "Needs you", fail: "The last turn ended with an error", work: "Working", job: "Something is running",
   unread: "New reply", idle: "",
 };

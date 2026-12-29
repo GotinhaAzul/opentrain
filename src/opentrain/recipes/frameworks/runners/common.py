@@ -258,7 +258,7 @@ def durable(trainer: Any, spec: dict[str, Any], out: str) -> tuple[tuple[int, st
     # and that run goes on from where the lost one saved instead of from step 0
     own = checkpoints.latest(root)
     if own:
-        log(f"resuming from the save at step {own[0]} this job's earlier container left")
+        log(f"resuming from the save at step {own[0]} this run's earlier container left")
         return own, capped
     job = extra.get("resume_from")
     if not job:

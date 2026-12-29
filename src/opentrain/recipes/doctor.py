@@ -549,8 +549,8 @@ def rule_infrastructure(s: Signals) -> Finding | None:
     if state == "failed" and (t.get("failure") or {}).get("kind") not in (None, "infrastructure", "other", "unknown") \
             and not runaway and not others:
         return None  # the failure was read and named: rule_failure says it with its fix
-    what = ("the training job " + state if state in ("failed", "cancelled") else
-            "training cost far past its estimate" if runaway else f"a {others[0].get('kind')} job failed")
+    what = ("the training run " + state if state in ("failed", "cancelled") else
+            "training cost far past its estimate" if runaway else f"a {others[0].get('kind')} run failed")
     return Finding(
         "job_failed", "infrastructure",
         f"Infrastructure: {what}" + (f" ({err[:160]})" if err else "") + ". Its result says nothing about the recipe.",
@@ -609,7 +609,7 @@ def rule_failure(s: Signals) -> Finding | None:
         return None
     kind = "infrastructure" if f["kind"] in ("cold_start", "refused", "connection") else "setup"
     return Finding(f"failed_{f['kind']}", kind,
-                   f"The training job failed: {f['kind'].replace('_', ' ')}. The run says nothing about the recipe.",
+                   f"The training run failed: {f['kind'].replace('_', ' ')}. The run says nothing about the recipe.",
                    {"evidence": f.get("evidence"), "error": str(t.get("error") or "")[:160]},
                    about(f), [], PRIORITY[kind] + 8)
 
@@ -639,7 +639,7 @@ def diagnose(s: Signals) -> list[Finding]:
     return sorted(out, key=lambda f: -f.weight)
 
 
-ORDER = ("Findings are listed in the doctor's ranking: a broken setup or a dead job first, since it explains every "
+ORDER = ("Findings are listed in the doctor's ranking: a broken setup or a dead run first, since it explains every "
          "number after it, then budgets, verifiers and noise, then claims about the data, each also by the share of "
          "the attempts it explains. The ranking is not a recommendation; which lever to pull, if any, is the "
          "agent's call.")

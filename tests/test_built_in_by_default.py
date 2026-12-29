@@ -319,7 +319,7 @@ def test_pick_scores_versions_and_their_average_on_practice(live, monkeypatch):
     c.post(f"/api/session/{sid}/plan/approve", {})
     r = call("eval", action="pick", name="t", versions=["v1", "v2"], average=["v1", "v2"])
     assert not r["is_error"], r["output"]
-    jid = r["output"].split("job ")[1].split(":")[0]
+    jid = r["output"].split("run ")[1].split(":")[0]
     job = json.loads(call("job_wait", job_id=jid, timeout=60)["output"])
     assert job["state"] == "succeeded", job
     res = job["result"]

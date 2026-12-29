@@ -509,7 +509,7 @@ def run(state: Path, directory: Path, dataset: str, target: str, *, split: str =
         raise CompletionError(f"{down[0][:600]}. The eval stopped instead of waiting on every row; read the "
                               "server's log lines above, fix the cause and run it again.")
     if why:
-        raise CompletionError(f"{why}. The eval stopped instead of waiting; nothing was saved. Read the job log (the "
+        raise CompletionError(f"{why}. The eval stopped instead of waiting; nothing was saved. Read the run log (the "
                               "server's own lines), then run it again; OPENTRAIN_EVAL_STALL and OPENTRAIN_EVAL_DEADLINE "
                               "(seconds) give a slow model longer.")
     results = [f.result() for f in futs]

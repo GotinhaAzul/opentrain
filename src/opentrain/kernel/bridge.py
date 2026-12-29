@@ -114,8 +114,8 @@ What the tools are for:
   (the user shares data and wants to understand it), data/tasks (their data or documents, turned into training data), data/triage (is this data good enough), train/env (a reward
   for RL).
 
-Jobs run on the OpenTrain server and return at once; job_wait waits up to its timeout (call it
-again if the job is still running), jobs / job_status / job_logs look. The user watches the same
+Work runs on the OpenTrain server and returns at once; job_wait waits up to its timeout (call it
+again if it is still going), jobs / job_status / job_logs look. The user watches the same
 project in the web app (opentrain web). Ask the user before any call that spends money, uploads
 their data, trains or changes what is live; say the price (dataset_recipe gives it for training).
 The server counts what each call spends and never lets anyone read held-out rows."""

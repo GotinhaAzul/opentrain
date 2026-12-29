@@ -181,7 +181,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
     def place(j: dict[str, Any]) -> tuple[str, str, str | None]:
         under = next((r["id"] for r in runs.values() if any(x["id"] == j.get("under") for x in r["jobs"])), None)
         if under:
-            return under, "started by a job of this run", None
+            return under, "started by work in this training run", None
         src = came_from(j)
         if src:
             run, why = src
@@ -650,7 +650,7 @@ def said(r: dict[str, Any]) -> str:
     at = f" at step {steps['done']} of {steps['of']}" if steps.get("done") and steps.get("of") else ""
     state = f"stopped early{at}" if r.get("stopped_early") else r["state"]
     return (f"{r['id']} · {r['title']} · {state}{f' · {how}' if how else ''} · {score} · model: "
-            f"{', '.join(m['name'] for m in r['models']) or 'none recorded'} · ${r['cost_usd']:.2f} · jobs: "
+            f"{', '.join(m['name'] for m in r['models']) or 'none recorded'} · ${r['cost_usd']:.2f} · runs: "
             f"{', '.join(j['id'] for j in r['jobs'])}")
 
 

@@ -53,7 +53,7 @@ KINDS = {
               "and reflection models",
     "ladder": "climb the rungs the agent chose (`run ladder`), each measured on a dev slice, stopping when one is "
               "good enough",
-    "command": "a command or script run as a job (the user's own environment, harness, cluster): its cost counts",
+    "command": "a command or script run in the background (the user's own environment, harness, cluster): its cost counts",
     "rewrite": "send commit diffs to Claude to write clearer task instructions (code leaves this machine)",
     "serve": "deploy a model server on Modal (bills while a container is up)",
 }
@@ -841,7 +841,7 @@ def require(project: Any, sid: str, kind: str, smoke: bool = False, about: str |
             of, _, taken = key.rpartition(":")
             if of == root and held[0] is not call and _held(root, taken) and call.tool \
                     and held[0].mark(project) == call.mark(project):
-                raise PlanError(f"Not run (plan step): this same call is already starting its job for {taken}. "
+                raise PlanError(f"Not run (plan step): this same call is already starting its run for {taken}. "
                                 "Another arm beside it needs something that differs")
         step = _require(project, sid, kind, smoke, about, root, prefer, named)
         if step and call is not None:
@@ -931,7 +931,7 @@ def _named_step(project: Any, rec: dict[str, Any], kind: str, smoke: bool, about
         for s in (s for s in steps if _root(steps, s["id"]) == _root(steps, step["id"])):
             running = project.store.get("job", s["job_id"]) if s.get("job_id") else None
             if running and running.get("plan_call") == mine and running.get("state") not in ("succeeded", "failed", "cancelled"):
-                raise PlanError(f"Not run (plan step): this same call already runs as job {running['id']} "
+                raise PlanError(f"Not run (plan step): this same call already runs as run {running['id']} "
                                 f"({s['id']}). Another arm beside it needs something that differs")
     if step["kind"] != kind or _is_smoke(step) != smoke or (about is not None
                                                             and _is_base(step, steps) != (about == "base")):
@@ -947,10 +947,10 @@ def _named_step(project: Any, rec: dict[str, Any], kind: str, smoke: bool, about
     if _open(step, root):
         return step["id"]
     job = project.store.get("job", step["job_id"]) if step.get("job_id") else None
-    note = (f"beside {step['id']}, whose job is starting" if job is None else
-            f"run again after {step['id']}'s job {job['id']} {job['state']}"
+    note = (f"beside {step['id']}, whose run is starting" if job is None else
+            f"run again after {step['id']}'s run {job['id']} {job['state']}"
             if job.get("state") in ("succeeded", "failed", "cancelled") else
-            f"beside {step['id']}'s job {job['id']}, {job.get('state') or 'starting'}")
+            f"beside {step['id']}'s run {job['id']}, {job.get('state') or 'starting'}")
     return _add_row(project, rec, root, kind, step["label"], note, smoke, about, of=_root(steps, step["id"]))
 
 
@@ -1272,7 +1272,7 @@ def refile(project: Any, sid: str, job_id: str, step_id: str) -> dict[str, Any]:
         if rec is None:
             raise PlanError("this chat has no plan")
         if job is None or not job.get("session_id") or root_session(project, job["session_id"]) != root:
-            raise PlanError(f"{job_id!r} is no job of this chat")
+            raise PlanError(f"{job_id!r} is no run of this chat")
         steps = rec["steps"]
         if step_id == "none":
             row = next((s for s in steps if s.get("job_id") == job_id), None)
@@ -1316,10 +1316,10 @@ def beside(project: Any, sid: str, job_id: str) -> str:
     if not row or not step or _own_run(step, row, _job(project, row) or {}):
         return ""
     if row["kind"] != step["kind"]:
-        return f"the job is {row['kind']}, the step is {step['kind']}"
+        return f"the run is {row['kind']}, the step is {step['kind']}"
     if _is_smoke(row) != _is_smoke(step):
         return "one is a smoke run, the other is not"
-    return (f"the job scored {ABOUT_WORDS[row['about']]}, the step scores {ABOUT_WORDS[step['about']]}; if the step is "
+    return (f"the run scored {ABOUT_WORDS[row['about']]}, the step scores {ABOUT_WORDS[step['about']]}; if the step is "
             f"wrong about that, set the plan again with about: {row['about']} on it")
 
 
@@ -1334,9 +1334,9 @@ def filed(project: Any, sid: str, job_id: str, named: bool) -> str:
     if is_loose(row):
         if not row.get("fits"):
             return "" if not row.get("about") else (
-                f"This job scores {ABOUT_WORDS[row['about']]} and no step of the plan is for that, so it is beside the steps.")
+                f"This run scores {ABOUT_WORDS[row['about']]} and no step of the plan is for that, so it is beside the steps.")
         could = "; ".join(f"{s['id']} ({s['label']})" for s in steps if s["id"] in row["fits"])
-        return (f"Job {job_id} is on no step of the plan yet: you named none and it is not clear which it is for. Put it on its "
+        return (f"Run {job_id} is on no step of the plan yet: you named none and it is not clear which it is for. Put it on its "
                 f"step now: `plan file job={job_id} step=<id>` (`step=none`: it is for none of them). Could be: {could}. Next time name it in the call "
                 "(`item`: the step's id).")
     if named:
@@ -1371,7 +1371,7 @@ def unverified(job: dict[str, Any] | None) -> bool:
     return unseen(job) and not job.get("judged")
 
 
-UNVERIFIED = ("ended without its outcome being seen, so it is not a step done; its job's result says where its "
+UNVERIFIED = ("ended without its outcome being seen, so it is not a step done; its run's result says where its "
               "own output is")
 
 
@@ -1392,8 +1392,8 @@ def settle(project: Any, sid: str, step_id: str, status: str, reason: str = "") 
     step = next((s for s in show(project, sid)["steps"] if s["id"] == step_id), None)
     job = project.store.get("job", step["job_id"]) if step and step.get("job_id") else None
     if job is None or job.get("state") not in ENDED or not unseen(job):
-        raise PlanError(f"step {step_id} takes its state from its job ({(step or {}).get('state', 'not run')}): only one whose "
-                        "job ended without its outcome being seen is yours to settle")
+        raise PlanError(f"step {step_id} takes its state from its run ({(step or {}).get('state', 'not run')}): only one whose "
+                        "run ended without its outcome being seen is yours to settle")
     if status not in ("done", "failed"):
         raise PlanError("a plan step is settled as done or failed")
     if status == "failed" and not reason.strip():
@@ -1404,7 +1404,7 @@ def settle(project: Any, sid: str, step_id: str, status: str, reason: str = "") 
 
 def unsettled(project: Any, sid: str) -> list[dict[str, str]]:
     """The plan's ``unverified`` steps, as the reminders name open work."""
-    return [{"id": s["id"], "title": f"{s['label']} (plan step: its job ended, what it came to is not recorded)"}
+    return [{"id": s["id"], "title": f"{s['label']} (plan step: its run ended, what it came to is not recorded)"}
             for s in (show(project, sid) or {}).get("steps") or []
             if s.get("verified") is False and not s.get("of") and not s.get("skipped")]
 
@@ -1412,7 +1412,7 @@ def unsettled(project: Any, sid: str) -> list[dict[str, str]]:
 def unseen_ends(project: Any, sid: str) -> list[str]:
     """The plan's steps whose job ended ``unseen``, one line each, for what is said when a run ends."""
     steps = (show(project, sid) or {}).get("steps") or []
-    return [f"{s['id']} {s['label']} [job {s['job_id']}]: {s['check']}" for s in steps
+    return [f"{s['id']} {s['label']} [run {s['job_id']}]: {s['check']}" for s in steps
             if s.get("check") and not s.get("of") and not s.get("skipped")]
 
 

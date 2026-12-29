@@ -1,6 +1,6 @@
 ---
 name: data/explain
-description: Explain data someone shares, so they understand it. Load it whenever they point at files or a dataset without naming a training job, before opening or charting them - "check this out", "go through these and lmk", "what is this", "help me understand", "what do these fields mean", "what can we do with it", "show me what's in here". Covers any format - logs, tables, chats, preference pairs, RL tasks, traces, token files. Not for judging whether answers are good enough (data/triage) or building training rows (data/tasks).
+description: Explain data someone shares, so they understand it. Load it whenever they point at files or a dataset without naming a training run, before opening or charting them - "check this out", "go through these and lmk", "what is this", "help me understand", "what do these fields mean", "what can we do with it", "show me what's in here". Covers any format - logs, tables, chats, preference pairs, RL tasks, traces, token files. Not for judging whether answers are good enough (data/triage) or building training rows (data/tasks).
 ---
 
 # data/explain

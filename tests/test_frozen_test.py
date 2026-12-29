@@ -191,7 +191,7 @@ def _call(c, tool, **inp):
 
 
 def _wait(c, r):
-    jid = r["output"].split("job ")[1].split(" ")[0]
+    jid = r["output"].split("run ")[1].split(" ")[0]
     job = c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": jid, "timeout": 30}})
     return json.loads(job["output"])
 
@@ -337,7 +337,7 @@ def test_scores_a_script_printed_itself_are_self_scored_and_offer_the_freeze_onc
     assert again["offer"] is None and "eval freeze" not in frozen.self_scored_line(again)  # once per script
     assert frozen.record_self_scored(state, "job_3", ["no metric here"]) is None
     line = frozen.report_line(state, "ses_1")
-    assert line.startswith("UNVERIFIED") and "self-scored (not frozen) by job job_1: reward 0.64" in line
+    assert line.startswith("UNVERIFIED") and "self-scored (not frozen) by run job_1: reward 0.64" in line
 
 
 def test_opentrains_own_held_out_evals_count_as_recorded_scores(tmp_path):

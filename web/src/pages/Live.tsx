@@ -42,7 +42,7 @@ export type Step = { id: string; name: string; title: string; label?: string; er
 const ACTION: Record<string, string> = {
   traces_scan: "Find sessions", traces_import: "Import sessions", tasks_mine: "Mine tasks",
   tasks_from_history: "Build tasks from commits", eval_request: "Start evaluation", dataset_train: "Start training",
-  job_wait: "Wait for job", data_card: "Summarize data", artifact_make: "Update findings", propose: "Propose a step",
+  job_wait: "Wait for a result", data_card: "Summarize data", artifact_make: "Update findings", propose: "Propose a step",
   question: "Ask for input", read: "Read file", bash: "Run command", grep: "Search files", status: "Check project",
   backends: "Check compute options", students: "Check model fit", train_estimate: "Estimate training cost",
   tasks_list: "List tasks", themes_set: "Group failures", themes_choose: "Choose a focus",
