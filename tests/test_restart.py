@@ -35,6 +35,7 @@ def test_the_shell_allows_the_rest(command):
 
 
 def test_stop_waits_until_the_old_server_is_gone(tmp_path, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "80")  # a narrow terminal must not cut the server's name off its command line
     monkeypatch.setenv("OPENTRAIN_SERVICE_FILE", str(tmp_path / "service.json"))
     # a stand-in server that takes a moment to shut down after SIGTERM, as the real one does
     code = "import signal,sys,time\nsignal.signal(signal.SIGTERM, lambda *a: (time.sleep(1.0), sys.exit(0)))\ntime.sleep(60)"

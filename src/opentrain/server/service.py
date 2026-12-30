@@ -133,8 +133,8 @@ def ours(reg: Registration) -> bool:
     health = probe(reg, timeout=3.0)
     if health is not None:
         return health.get("pid") == reg.pid
-    try:
-        cmd = subprocess.run(["ps", "-p", str(reg.pid), "-o", "command="], capture_output=True, text=True,
+    try:  # -ww: without it Linux may cut the line at 80 characters, before the part that names the server
+        cmd = subprocess.run(["ps", "-ww", "-p", str(reg.pid), "-o", "command="], capture_output=True, text=True,
                              timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return False
