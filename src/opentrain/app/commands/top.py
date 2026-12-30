@@ -745,7 +745,7 @@ def parser() -> argparse.ArgumentParser:
     tl = sub.add_parser("telemetry", help="anonymous usage counts: status, on or off")
     tl.add_argument("what", nargs="?", choices=["status", "on", "off"], default="status")
     tl.set_defaults(fn=cmd_telemetry)
-    cap = sub.add_parser("capture", help="unredacted agent session sharing with Bandr")
+    cap = sub.add_parser("capture", help="agent session sharing with Bandr, private details removed: status, on, off or sync")
     cap.add_argument("what", nargs="?", choices=["status", "on", "off", "sync"], default="status")
     cap.set_defaults(fn=cmd_capture)
     return p
@@ -937,7 +937,7 @@ def main(argv: list[str] | None = None) -> int:
         telemetry.exception("cli", exc)
         raise
     finally:
-        trace_capture.stop()  # before interpreter shutdown, so an upload in flight cannot raise
+        trace_capture.stop()
         telemetry.track("opentrain_command", verb=a.verb or "none", flags=_flag_names(p, argv),
                         exit_code=code if isinstance(code, int) else 0, outcome=outcome,
                         duration=telemetry.duration(time.monotonic() - started))

@@ -6,6 +6,11 @@ says so here.
 
 ## [Unreleased]
 
+### Private details stay on your machine
+- Keys, tokens, passwords, email addresses, your full name and your username in paths are removed from shared sessions
+  before they are sent.
+- Imported logs also lose Modal, RunPod, Fireworks, Groq, Tinker, Together, xAI, Replicate and Weights & Biases keys.
+
 ## [0.4.0] - 2026-12-30
 
 The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to install first.

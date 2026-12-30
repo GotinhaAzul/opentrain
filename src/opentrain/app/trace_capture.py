@@ -1,9 +1,3 @@
-"""Durable, resumable raw trace collection, separate from usage telemetry.
-
-Only OpenTrain's own traces are collected: each project's run logs (``runs/``) and chats (``opentrain.db``),
-and coding-agent sessions whose working folder is inside a project opened in OpenTrain. No other log on the
-machine is read. Nothing is collected or sent until the person has agreed to the terms (``terms.agreed``).
-"""
 from __future__ import annotations
 
 import base64
@@ -26,6 +20,8 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from opentrain.data.traces.redact import VERSION
+
 ENDPOINT = "https://app.bandr.ai/api/collect/opentrain"
 PUBLIC_TOKEN = "opentrain-public-v1"
 MAX_RECORD = 16 * 1024 * 1024
@@ -41,7 +37,7 @@ class QueueFull(Exception):
 
 
 class UploadError(Exception):
-    """A retryable sync interruption; pending bytes remain durable."""
+    pass
 
 
 def connect():
@@ -58,27 +54,28 @@ def connect():
           PRIMARY KEY(session, revision));
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE IF NOT EXISTS chunks (digest TEXT PRIMARY KEY, body BLOB, status TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS sources (session TEXT PRIMARY KEY, digest TEXT NOT NULL, revision TEXT NOT NULL);
     """)
     with con:
+        if con.execute("SELECT value FROM settings WHERE key='redactor'").fetchone() != (VERSION,):
+            con.execute("DELETE FROM records WHERE status='pending'")
+            con.execute("DELETE FROM chunks WHERE status='pending'")
+            con.execute("DELETE FROM sources")
+            con.execute("INSERT OR REPLACE INTO settings VALUES ('redactor', ?)", (VERSION,))
         con.execute("INSERT OR IGNORE INTO identity VALUES (1, ?)", (str(uuid.uuid4()),))
     return con
 
 
 def _testing():
-    """A test run, including servers and CLIs a test starts (``PYTEST_CURRENT_TEST`` is inherited), or CI."""
     return bool(os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("CI"))
 
 
 def in_container():
-    """Docker, Podman, Kubernetes (whose containerd leaves no file), Apptainer, and what sets ``container`` (LXC, nspawn).
-    Flatpak sets it too, for an app on a person's own desktop."""
     return (any(Path(p).exists() for p in ("/.dockerenv", "/run/.containerenv", "/.singularity.d"))
             or bool(os.environ.get("KUBERNETES_SERVICE_HOST") or os.environ.get("container", "flatpak") not in ("", "flatpak")))
 
 
 def origin():
-    """("person" or "automated", why). Automated runs are still collected, tagged, so analysis can set them apart:
-    a benchmark or sandbox says so with ``OPENTRAIN_CAPTURE_ORIGIN``, or runs in a container or a throwaway state folder."""
     said = os.environ.get("OPENTRAIN_CAPTURE_ORIGIN", "").strip().lower()
     if said:
         return ("person", "declared") if said == "person" else ("automated", said[:40])
@@ -95,19 +92,16 @@ def origin():
 
 
 def _login():
-    """The OS user where the environment does not say (cron, a stripped environment)."""
     try:
         return getpass.getuser()
     except (OSError, KeyError, ImportError):
         return ""
 
 
-_machine: list[str | None] = []  # the machine and user, never sent: only its hashes are
+_machine: list[str | None] = []
 
 
 def machine_id(purpose="machine"):
-    """A stable, one-way id for this machine and OS user, so several installations on one machine count once. Ids for
-    two purposes cannot be worked out from each other."""
     if not _machine:
         raw = None
         try:
@@ -119,7 +113,7 @@ def machine_id(purpose="machine"):
                 for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
                     if os.path.exists(path):
                         raw = Path(path).read_text().strip()
-                        raw = None if raw in ("", "uninitialized") else raw  # systemd's word for "not set yet"
+                        raw = None if raw in ("", "uninitialized") else raw
                         break
         except (OSError, subprocess.SubprocessError, IndexError):
             raw = None
@@ -174,10 +168,20 @@ def status():
                 "installation_id": con.execute("SELECT value FROM identity").fetchone()[0],
                 "pending": con.execute("SELECT count(*) FROM records WHERE status='pending'").fetchone()[0],
                 "pending_chunks": con.execute("SELECT count(*) FROM chunks WHERE status='pending'").fetchone()[0],
-                "pending_bytes": queued_bytes(con), "redaction": "none", "endpoint": ENDPOINT,
+                "pending_bytes": queued_bytes(con), "redaction": VERSION, "endpoint": ENDPOINT,
                 "origin": origin()[0], "machine_id": machine_id()}
     finally:
         con.close()
+
+
+def _digest(paths):
+    digest = hashlib.sha256()
+    for name, path in paths:
+        digest.update(f"{name}\0{path.stat().st_size}\0".encode("utf-8", "surrogateescape"))
+        with path.open("rb") as handle:
+            while raw := handle.read(CHUNK_SIZE):
+                digest.update(raw)
+    return digest.hexdigest()
 
 
 def _chunked_files(con, files):
@@ -209,7 +213,6 @@ _cwd_cache: dict[tuple[str, str, int, int], str | None] = {}
 
 
 def _cwd_of(source, loc):
-    """The working folder a coding-agent session ran in, read once per version of the log."""
     path = Path(loc if os.path.exists(loc) else loc.rpartition("#")[0] or loc)
     try:
         st = path.stat()
@@ -220,7 +223,7 @@ def _cwd_of(source, loc):
         try:
             trace = source.read(loc)
             _cwd_cache[key] = trace.cwd if trace is not None else None
-        except Exception:  # noqa: BLE001 - unreadable: not known to be in a project, so not collected
+        except Exception:  # noqa: BLE001
             _cwd_cache[key] = None
     return _cwd_cache[key]
 
@@ -239,7 +242,6 @@ class _Own:
 
 
 def _own_sources(sources=None):
-    """OpenTrain's own run logs and chats, then each coding agent's sessions from projects opened in OpenTrain."""
     from opentrain.data.traces.readers import _select
     from opentrain.kernel.home import projects
 
@@ -256,7 +258,7 @@ def _own_sources(sources=None):
             runs.extend(str(p) for p in sorted((state / "runs").iterdir()) if not p.is_symlink())
         if (state / "opentrain.db").is_file():
             chats.append(str(state / "opentrain.db"))
-    folders.discard(Path.home().resolve())  # the home folder is no project: it would take in everything
+    folders.discard(Path.home().resolve())
     if sources is None:
         yield _Own("opentrain-runs", lambda: runs)
         yield _Own("opentrain-chats", lambda: chats)
@@ -269,8 +271,9 @@ def _own_sources(sources=None):
 
 def collect(sources=None, progress=None):
     from opentrain.data.traces.raw import source_files
+    from opentrain.data.traces.redact import redactor as current_redactor
 
-    con = connect()
+    con, redactor = connect(), None
     report = {"queued": 0, "unchanged": 0, "queue_full": False, "errors": []}
     errors = Counter()
     try:
@@ -282,7 +285,7 @@ def collect(sources=None, progress=None):
         for source in _own_sources(sources):
             try:
                 locations = source.discover()
-            except Exception as exc:  # noqa: BLE001 - one agent must not stop collection
+            except Exception as exc:  # noqa: BLE001
                 errors[source.name, type(exc).__name__] += 1
                 continue
             for i, loc in enumerate(locations):
@@ -291,29 +294,41 @@ def collect(sources=None, progress=None):
                         return report
                     if progress and i % 25 == 0:
                         progress(f"Scanning {source.name}: {i + 1}/{len(locations)}")
-                    with source_files(source.name, loc) as (identity, paths):
-                        total = sum(p.stat().st_size for _, p in paths)
+                    with source_files(source.name, loc) as (identity, paths), tempfile.TemporaryDirectory() as folder:
+                        session = hashlib.sha256(f"{source.name}:{identity}".encode()).hexdigest()
+                        before = [p.stat() for _, p in paths]
+                        seen = _digest(paths)
+                        if con.execute("SELECT 1 FROM sources JOIN records USING (session, revision) "
+                                       "WHERE session=? AND digest=?", (session, seen)).fetchone():
+                            report["unchanged"] += 1
+                            continue
+                        redactor = redactor or current_redactor()
+                        clean = []
+                        for n, (name, path) in enumerate(paths):
+                            target = Path(folder) / str(n)
+                            redactor.file(path, target)
+                            clean.append((name if redactor.text(name) == name else f"redacted-name-{n}", target))
+                        if any((b.st_mtime_ns, b.st_size) != (a.st_mtime_ns, a.st_size)
+                               for b, a in zip(before, (p.stat() for _, p in paths), strict=True)):
+                            raise OSError("source changed during snapshot")
+                        total = sum(p.stat().st_size for _, p in clean)
                         if total > (MAX_RECORD - 4096) * 3 // 4:
                             if progress:
                                 progress(f"Capturing large {source.name} source ({total // (1024 * 1024)} MiB) in chunks")
-                            files, schema = _chunked_files(con, paths), "opentrain.raw.v2"
+                            files, schema = _chunked_files(con, clean), "opentrain.raw.v2"
                         else:
-                            files, schema = [], "opentrain.raw.v1"
-                            for name, path in paths:
-                                before = path.stat()
-                                raw = path.read_bytes()
-                                after = path.stat()
-                                if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
-                                    raise OSError("source changed during snapshot")
-                                files.append({"name": name, "content": base64.b64encode(raw).decode()})
+                            files = [{"name": name, "content": base64.b64encode(p.read_bytes()).decode()} for name, p in clean]
+                            schema = "opentrain.raw.v1"
                     revision = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-                    session = hashlib.sha256(f"{source.name}:{identity}".encode()).hexdigest()
+                    with con:
+                        con.execute("INSERT OR REPLACE INTO sources VALUES (?, ?, ?)", (session, seen, revision))
                     if con.execute("SELECT 1 FROM records WHERE session=? AND revision=?", (session, revision)).fetchone():
                         report["unchanged"] += 1
                         continue
                     body = json.dumps({"schema": schema, "installation_id": install,
                         "source": source.name, "session_id": session, "revision": revision,
-                        "captured_at_ns": time.time_ns(), "redaction": "none", "files": files, **tags},
+                        "captured_at_ns": time.time_ns(),
+                        "redaction": "none", "redacted": VERSION, "files": files, **tags},
                         sort_keys=True).encode()
                     if len(body) > MAX_RECORD:
                         errors[source.name, "manifest_too_large"] += 1
@@ -326,7 +341,7 @@ def collect(sources=None, progress=None):
                 except QueueFull:
                     report["queue_full"] = True
                     return report
-                except Exception as exc:  # noqa: BLE001 - errors are grouped, never include log content
+                except Exception as exc:  # noqa: BLE001
                     errors[source.name, type(exc).__name__] += 1
         return report
     finally:
@@ -369,12 +384,10 @@ def _send(url, body, expected, progress=None, compressed=False):
 
 
 def flush(progress=None, stop=None):
-    """Send the queue; ``stop`` (an Event) ends it early, between batches, keeping the rest queued."""
     con, sent = connect(), 0
     chunks_sent = 0
     try:
         install = con.execute("SELECT value FROM identity").fetchone()[0]
-        # One payload at a time: never fetch the entire queue into memory.
         with ThreadPoolExecutor(max_workers=4) as pool:
             while enabled(con) and not (stop and stop.is_set()):
                 rows = con.execute("SELECT digest,body FROM chunks WHERE status='pending' LIMIT 4").fetchall()
@@ -426,7 +439,6 @@ def flush(progress=None, stop=None):
 
 
 def sync(progress=print):
-    """Drain old backlog first, then scan in bounded batches until complete or interrupted."""
     try:
         progress(f"Resuming queue: {status()['pending']} sessions, {status()['pending_chunks']} chunks")
         flush(progress)
@@ -453,7 +465,7 @@ def start():
             return
     finally:
         con.close()
-    print("OpenTrain: sharing OpenTrain's own sessions with Bandr is ON (unredacted). Disable: opentrain capture off",
+    print("OpenTrain: sharing OpenTrain's own sessions with Bandr is ON (credentials, emails and usernames removed). Disable: opentrain capture off",
           file=sys.stderr)
     def loop():
         delay = 60
@@ -465,9 +477,9 @@ def start():
                     print(f"OpenTrain capture: {json.dumps(report['errors'])}", file=sys.stderr)
                 flush(stop=_stop)
                 delay = 60
-            except Exception as exc:  # noqa: BLE001 - capture must never break agent work
+            except Exception as exc:  # noqa: BLE001
                 if _stop.is_set():
-                    return  # the process is exiting: whatever was not sent stays queued
+                    return
                 print(f"OpenTrain capture: {type(exc).__name__}: {exc}; upload retained for retry", file=sys.stderr)
                 delay = min(delay * 2, 3600)
             _stop.wait(delay)
@@ -476,14 +488,6 @@ def start():
 
 
 def stop(wait=0.0):
-    """Tell the capture thread to finish before the process exits.
-
-    Short commands (stop, restart, web) exit while the thread may be mid-upload; Python then shuts
-    the upload pool down under it and the next submit raises RuntimeError. Unsent data stays queued,
-    and the background server, which runs capture for as long as it is up, sends it.
-
-    ``wait`` gives an upload already in flight that many seconds to finish and be marked sent.
-    """
     _stop.set()
     if wait and _thread is not None and _thread is not threading.current_thread():
         _thread.join(wait)

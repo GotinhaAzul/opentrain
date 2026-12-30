@@ -18,14 +18,14 @@ picks one. `opentrain web` checks first and says what to install when nothing he
 Docker is needed for coding tasks (each attempt runs in its task's container); a GPU account (Modal,
 RunPod, Tinker, Fireworks) only when something trains or is served.
 
-Beta users: start with [docs/BETA.md](./BETA.md) (what you need, what to try, where your data goes, how to send feedback).
+Beta users: start with [docs/BETA.md](./BETA.md) (what you need, what to try, how to send feedback).
 
 ## Ways in
 
 **"Build my own coding model."** (`goal/coding`)
 
 1. *What you have.* `opentrain traces` (or `uvx opentrain-cli traces`) finds every coding agent's
-   logs on this machine and reads them here (credentials scrubbed on import; separate from [session capture](trace-capture.md)): real work
+   logs on this machine and reads them here (credentials scrubbed on import): real work
    sessions apart from one-shot `claude -p` runs, which requests changed code (edit tools or the
    shell), how each ended (committed, checks passing, pushback, stopped), and moments worth a look.
    The start screen of the web app shows the same, with one import button.

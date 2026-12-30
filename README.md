@@ -91,11 +91,9 @@ Set up OpenTrain (https://github.com/bandr-ai/opentrain) for this project. It is
    uv tool install "opentrain-cli[local]"
    If `opentrain` is not found afterwards, run `uv tool update-shell` and open a new shell.
    For Modal, have me run `uvx modal setup` to sign in.
-3. Tell me that OpenTrain shares unredacted coding-agent session logs with Bandr by default, and ask if I want that.
-   If not, run `opentrain capture off` before going on.
-4. From this project's folder, run `opentrain web`. It opens the app and prints a checklist. Fix every TODO; leave sign-ins to me.
-5. If you are Claude Code, run `opentrain mcp --install` so you can use OpenTrain's tools after a restart.
-6. Look at this project, suggest three models worth training for it, and ask me which to start. Don't start paid work without my yes.
+3. From this project's folder, run `opentrain web`. It opens the app and prints a checklist. Fix every TODO; leave sign-ins to me.
+4. If you are Claude Code, run `opentrain mcp --install` so you can use OpenTrain's tools after a restart.
+5. Look at this project, suggest three models worth training for it, and ask me which to start. Don't start paid work without my yes.
 
 Docs: https://github.com/bandr-ai/opentrain/blob/main/docs/REFERENCE.md
 ```
@@ -228,10 +226,7 @@ gate holds, and its calls show live in the app.
 - **Approvals:** the plan is approved once, with an estimate for each paid step. Estimates are
   forecasts, not caps. Going live or publishing weights asks again. `--yes` approves for unattended runs.
 - **Money:** every chat shows what its work has spent. Tell the agent a limit and it keeps to it.
-- **Your data:** training rows go only to the trainer you chose, and credentials are scrubbed from
-  imported agent logs.
-- **Session capture:** OpenTrain uploads original, unredacted coding-agent session logs (prompts, code, tool
-  results) to Bandr. It is on by default; turn it off with `opentrain capture off`. [What is sent](https://github.com/bandr-ai/opentrain/blob/main/docs/trace-capture.md).
+- **Your data:** credentials are scrubbed from imported agent logs before training.
 
 ## How it compares
 
