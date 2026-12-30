@@ -36,6 +36,9 @@ log = logging.getLogger("opentrain.training_runs")
 
 ENDED = ("succeeded", "failed", "cancelled")
 TOKEN = re.compile(r"[\w.\-]+")
+USES = "its command uses "
+NUMBERED = re.compile(r"v?\d+")
+"""The name every model gets when it is registered (v1, v2): also how an API's address, a folder or a flag is numbered."""
 OUTPUTS = "outputs.json"
 """A file a script may write in its output folder to say what it made (``declared``)."""
 CODE = (".py", ".sh", ".yaml", ".yml", ".toml")
@@ -100,6 +103,15 @@ def own_cost(job: dict[str, Any], jobs: Any) -> float:
     """What the job itself cost. The figure of a job that starts others (a ladder, a comparison) is theirs again, and stays at
     their estimates when their bills come in: only what it noted as its own counts beside them."""
     return float(job.get("own_usd" if any(j.get("under") == job["id"] for j in jobs) else "cost_usd") or 0)
+
+
+def _named(name: str, command: str) -> bool:
+    """Whether a command names the model ``name``. A numbered one counts only as a whole value (``--model v1``,
+    ``opentrain/v1``, ``version:v1``), never as part of an address or a path (``https://api.example.com/v1``)."""
+    if not NUMBERED.fullmatch(name):
+        return name in {t.strip(".") for t in TOKEN.findall(command)}
+    return name.startswith("v") and bool(re.search(
+        rf"(?:^|[\s=,'\"]|(?:^|[\s=,'\"])(?:opentrain/|version:|modal://)){name}(?=$|[\s,;'\")])", command))
 
 
 def _there(p: Path) -> bool:
@@ -169,13 +181,13 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
             if m in names:
                 out.setdefault(names[m], f"works on {m}")
         for p in _read(j):
-            hit = wrote.get(p) or names.get(p) or next((names[x] for x in Path(p).parts if x in names), None)
+            hit = wrote.get(p) or names.get(p) or next((names[x] for x in Path(p).parts if x in names and not NUMBERED.fullmatch(x)), None)
             if hit:
                 out.setdefault(hit, f"reads {Path(p).name}, which this run wrote")
-        said = {t.strip(".") for t in TOKEN.findall(str(j.get("command") or ""))}
-        for t in sorted(said & set(names)):
-            if not (t.isdigit() or len(t) < 2):
-                out.setdefault(names[t], f"its command uses {t}")
+        command = str(j.get("command") or "")
+        for t in sorted({t.strip(".") for t in TOKEN.findall(command)} & set(names)):
+            if len(t) > 1 and _named(t, command):
+                out.setdefault(names[t], f"{USES}{t}")
         return list(out.items())
 
     def place(j: dict[str, Any]) -> tuple[str, str, str | None]:
@@ -211,7 +223,9 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
     for j in sorted(jobs, key=lambda j: (_at(j), j["id"])):
         if j.get("kind") == "subagent":
             continue  # the agent's own work (a review, a search): never a step of a run
-        kept = [x for x in j.get("run_links") or [] if isinstance(x, dict) and x.get("run")]
+        # a link kept from when any "v1" in a command was read as the model v1 is worked out again
+        kept = [x for x in j.get("run_links") or [] if isinstance(x, dict) and x.get("run") and not (
+            (said := str(x.get("why") or "")).startswith(USES) and not _named(said.removeprefix(USES), str(j.get("command") or "")))]
         if kept:
             for x in kept:
                 add(x["run"], j, x.get("why") or "", x.get("parent"))

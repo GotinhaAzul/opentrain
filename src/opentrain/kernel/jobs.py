@@ -270,14 +270,20 @@ class JobContext:
         (``failures.overruns``); the job goes on, unless its chat's work is now at the limit the person set: then it
         stops. ``final``: the job is ending, so no "still running" alert and nothing to stop."""
         self.jobs.store.update("job", self.job_id, {"cost_usd": round(float(usd), 4), "cost_source": source})
+        from opentrain.kernel.failures import overruns
+        from opentrain.kernel.spend import METERED, Ledger, at_limit, open_chat_run
+
+        project, j = self.jobs.project, self.jobs.get(self.job_id)
+        rid, run_id = j.get("reservation") or j.get("holds"), None
+        if not rid and usd > 0 and j.get("kind") == "command":
+            # nobody priced it, so nothing was reserved: what it has cost is booked as it goes, under the key its bill
+            # replaces (``cost.book``), so the limit counts it while it runs
+            run_id = j.get("run_id") or open_chat_run(project, j.get("session_id"))
+            Ledger(project.state).correct(f"bill:{self.job_id}", round(float(usd), 4 if final else 2), str(j.get("title") or self.job_id),
+                                          run_id, how=METERED if source == METERED else None)
         if final:
             return
-        from opentrain.kernel.failures import overruns
-        from opentrain.kernel.spend import at_limit
-
-        j = self.jobs.get(self.job_id)
-        rid = j.get("reservation") or j.get("holds")
-        if rid and not self.cancel_event.is_set() and (seen := at_limit(self.jobs.project.state, rid, usd)):
+        if (rid or run_id) and not self.cancel_event.is_set() and (seen := at_limit(project.state, rid, usd, run_id)):
             self.stop(f"stopped at the ${seen[1]:.2f} spend limit the person set (${seen[0]:.2f} across this chat's "
                       f"work, this run ${float(usd):.2f})")
             return

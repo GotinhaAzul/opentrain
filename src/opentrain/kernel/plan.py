@@ -603,8 +603,9 @@ STEP_FIELDS = ("id", "kind", "label", "title", "note", "estimate_usd", "minutes"
 """What a step given to ``set_plan`` may hold (``title`` is read as ``label``). Anything else is named back in the
 result's ``ignored``, never dropped silently."""
 PLAIN_LABEL = 70
-_CODE = re.compile(r"[@_=\\]|\S/\S+/")
-"""What a step's label holds when it is written for the agent and not for the person: ids, settings, paths."""
+_CODE = re.compile(r"[@_=\\]|(?<!\S)(?![A-Za-z]+(?:/[A-Za-z]+)+[,.;:)]*(?:\s|$))\S*/\S+/")
+"""What a step's label holds when it is written for the agent and not for the person: ids, settings, paths. Plain words
+with slashes between them ("train/val/test") are words."""
 ABOUT = ("base", "version")
 TRAINS = ("train", "ladder", "prompt", "sample_version")
 MEASURES = ("eval", "sample_base")

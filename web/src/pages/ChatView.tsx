@@ -1,6 +1,6 @@
 import { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { store, stored, useApp } from "../App";
-import { chatHref, parse } from "../place";
+import { chatHref, inChat, parse } from "../place";
 import { useMedia } from "../ui";
 import { AgentPanel } from "./Agent";
 import { UsageStrip } from "./LoopLive";
@@ -16,7 +16,7 @@ const RECORD_KINDS = new Set(["canonical_plan", "experiment"]);
 
 /** Pages of the app that a chat's own platform has too, and what they are called there. */
 const INSIDE: Record<string, (id: string) => [page: string, arg: string]> = {
-  jobs: (id) => ["logs", id], evals: (id) => ["evaluations", id], a: (id) => ["notes", id], grid: (dataset) => ["evaluations", `rows/${dataset}`] };
+  jobs: (id) => ["logs", id], evals: (id) => ["evaluations", id], a: (id) => ["notes", id], data: (name) => ["data", name], grid: (dataset) => ["evaluations", `rows/${dataset}`] };
 
 export default function ChatView({ sid, page, arg }: { sid: string; page: string; arg?: string }) {
   const { artifacts, needsYou } = useApp();
@@ -60,8 +60,12 @@ export default function ChatView({ sid, page, arg }: { sid: string; page: string
     const a = (e.target as Element).closest?.<HTMLAnchorElement>('a[href^="#/"]:not([target])');
     if (!a) return;
     const to = parse(a.getAttribute("href")!.replace("?", "%3F")); // a page's version is part of what is asked for
+    // the address may be the one it already has: a click on a page of this chat brings Live back all the same
+    const mine = inChat(to);
+    if (mine?.sid === sid && mine.page) showLive();
     if (!INSIDE[to.page] || !to.arg) return;
     e.preventDefault();
+    showLive();
     window.location.hash = chatHref(sid, ...INSIDE[to.page](to.arg));
   };
 

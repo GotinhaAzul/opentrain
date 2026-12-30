@@ -405,3 +405,29 @@ def test_doing_better_on_practice_is_not_better_until_the_test_says_so(project):
     for i, (who, good) in enumerate((("org/base", 10), ("mine", 38))):
         score(project, f"eval_{i}", who, good, slice="practice", session_id=project.sid)
     assert tr.runs(project)["runs"][0]["score"]["verdict"] == "practice"
+
+
+@pytest.mark.parametrize(("command", "named"), [
+    ("python teacher.py --url https://api.example.com/v1 --out t.jsonl", False), ("curl localhost:8000/v1/models", False),
+    ("python t.py --rows data/v1/rows.jsonl", False), ("python score.py --model v1", True), ("python score.py --model=v1", True),
+    ("ot eval 'opentrain/v1'", True), ("ot eval version:v1", True), ("ot eval v10", False)])
+def test_an_address_with_v1_in_it_does_not_name_the_model_v1(project, command, named):
+    run = job(project, version="v1")
+    other = job(project, "command", command=command, cost_usd=9.0)
+    assert shape(project) == [[run["id"], other["id"]] if named else [run["id"]]]
+    # a link kept from before is read again
+    kept = {"run": tr.runs(project)["runs"][0]["id"], "why": "its command uses v1"}
+    project.store.update("job", other["id"], {"run_links": [kept]})
+    assert len(shape(project)[0]) == (2 if named else 1)
+
+
+def test_a_score_is_shown_beside_the_base_its_verdict_is_about(project):
+    from opentrain.server.training_routes import _evaluations
+
+    job(project, declared={"model": "mine"})
+    job(project, base_model="org/big", declared={"model": "other"})
+    score(project, "eval_1", "org/base", 10, untrained=True)
+    score(project, "eval_2", "org/big", 36, untrained=True)
+    score(project, "eval_3", "mine", 30)
+    mine = next(m for m in _evaluations(project)[0]["models"] if m["name"] == "mine")
+    assert (mine["verdict"], mine["base"], mine["base_eval"]) == ("better", 0.25, "eval_1")

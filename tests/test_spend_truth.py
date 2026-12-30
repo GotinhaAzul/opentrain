@@ -474,3 +474,36 @@ def test_the_file_tools_never_write_what_the_limit_is_read_from(tmp_path, name):
             guard(project, owner / "runs" / name, write=True)
     guard(project, tmp_path / "work" / "runs" / name, write=True)  # the person's own file of that name
     assert name.replace(".", "\\.") in sandbox.seatbelt_profile()
+
+
+def test_a_limit_counts_running_work_nobody_priced_and_stops_it(tmp_path):
+    from opentrain.kernel.jobs import JobContext, Jobs
+    from opentrain.kernel.spend import LimitReached, open_chat_run, room, set_limit
+
+    project, sid = _project(tmp_path)
+    jobs, run_id = Jobs(project), open_chat_run(project, sid)
+    set_limit(project.state, run_id, 10.0)
+    a, b = (project.store.create("job", {"kind": "command", "session_id": sid, "title": t, "state": "running"})["id"] for t in "ab")
+    one, two = JobContext(jobs, a), JobContext(jobs, b)
+    one.cost(6.0, "metered")
+    assert not one.cancel_event.is_set() and room(project.state, run_id) == pytest.approx(4.0)
+    with pytest.raises(LimitReached):
+        _ledger(project).reserve_budget(5.0, "training", run_id)
+    two.cost(4.5, "metered")
+    assert two.cancel_event.is_set()
+    # the figure it ends at replaces what was booked on the way: nothing is counted twice
+    one.cost(6.1234, "metered", final=True)
+    assert _ledger(project).committed(run_id) == pytest.approx(10.6234)
+    assert chat_summary(project, sid)["total_usd"] == pytest.approx(10.6234)
+
+
+def test_a_limit_counts_a_run_past_its_estimate_at_what_it_has_cost(tmp_path):
+    from opentrain.kernel.spend import LimitReached, at_limit, open_chat_run, room, set_limit
+
+    project, sid = _project(tmp_path)
+    led, run_id = _ledger(project), open_chat_run(project, sid)
+    set_limit(project.state, run_id, 10.0)
+    rid = led.reserve(2.0, "a run", run_id)
+    assert at_limit(project.state, rid, 7.0) is None and room(project.state, run_id) == pytest.approx(3.0)
+    with pytest.raises(LimitReached):
+        led.reserve_budget(5.0, "another", run_id)

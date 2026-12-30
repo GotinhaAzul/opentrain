@@ -83,7 +83,7 @@ export function EvalDetail({ id }: { id: string }) {
       <div className="page-head">
         <div className="grow">
           <div className="small muted"><a href="#/evals">Evals</a> /</div>
-          <h1><span className="mono">{data.target}</span> on <a className="mono" href={`#/data/${data.dataset}`}>{data.dataset}</a></h1>
+          <h1><span className="mono">{data.target}</span> on <a className="mono" href={`#/data/${encodeURIComponent(data.dataset)}`}>{data.dataset}</a></h1>
           <p>{data.split === "heldout" ? "Held-out rows" : "Training rows"} · {ago(data.time)} · <span className="mono small">{data.id}</span></p>
         </div>
       </div>

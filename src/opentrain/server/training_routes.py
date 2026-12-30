@@ -37,7 +37,7 @@ def _evaluations(p: Any, sid: str | None = None) -> list[dict[str, Any]]:
 
     found, recs = runs(p, sid)["runs"], _records(p.state)
     recs = list(filter(chats_own(p, sid), recs)) if sid else recs
-    of_eval = {s["eval"]: (r["id"], s["verdict"]) for r in found for s in r["scores"] if s["eval"]}
+    of_eval = {s["eval"]: (r["id"], s) for r in found for s in r["scores"] if s["eval"]}
     bases = {r["base_model"] for r in found} | {None}
     tests: list[dict[str, Any]] = []
     for rec in recs:
@@ -55,8 +55,10 @@ def _evaluations(p: Any, sid: str | None = None) -> list[dict[str, Any]]:
         name = str(rec.get("version") or rec.get("target") or "")
         if any(m["name"] == name for m in t["models"]):
             continue
-        run, verdict = of_eval.get(rec["id"], (None, None))
+        run, said = of_eval.get(rec["id"], (None, {}))
         t["models"].append({"name": name, "shown": shown_name(name) or name.rstrip("/").split("/")[-1], "eval": rec["id"],
                             "value": metric.value(rec), "at": rec.get("time"), "graded": (rec.get("summary") or {}).get("graded"),
-                            "untrained": base, "run": run, "verdict": verdict})
+                            "untrained": base, "run": run, "verdict": said.get("verdict"),
+                            # what the verdict compares with: another run on the same test may have another base
+                            "base": said.get("base"), "base_eval": said.get("base_eval")})
     return [{k: v for k, v in t.items() if k not in ("rec", "mine")} for t in tests if t["mine"] or not sid]

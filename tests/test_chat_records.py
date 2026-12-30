@@ -412,13 +412,3 @@ def test_a_dataset_only_named_like_the_general_check_stays_its_chats(world):
         assert "general-check" in ds.mine()
         with pytest.raises(ValueError, match="only named like it"):
             general.ensure(world.state, None)
-
-
-def test_a_glance_reads_the_last_thing_the_agent_said_and_only_that(world):
-    from opentrain.server.app import last_said
-
-    msgs = [{"role": "assistant", "parts": [{"type": "text", "text": "first"}]},
-            {"role": "assistant", "parts": [{"type": "text", "text": "so far"}, {"type": "tool"}, {"type": "text", "text": "done: 71 of 80"}]},
-            {"role": "assistant", "parts": [{"type": "tool"}, {"type": "text", "text": " "}]},  # nothing said yet in this one
-            {"role": "user", "parts": [{"type": "text", "text": "thanks"}]}]
-    assert last_said(msgs) == "done: 71 of 80" and last_said([]) == ""

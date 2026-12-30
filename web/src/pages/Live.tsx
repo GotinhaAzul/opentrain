@@ -184,7 +184,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const asked = asks.q.length + asks.p.length + asks.perms.length;
   // A plan waiting for the person's click, first time or after a revision: Live shows it with its Approve
   // button whenever it waits, since nothing past the approved steps runs until it is approved.
-  const pendingPlan = planPending(plan);
+  const pendingPlan = planPending(plan), planned = !!plan?.approved && plan.steps.length > 0;
   const cut = !working && agent !== "waiting" && finish === "interrupted";
   // the recipe agent works in its own chat: while it designs, its real steps are this chat's status
   const designing = sessions.filter((s) => s.parent_id === sid && s.agent === "recipe")
@@ -193,7 +193,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const researching = runningResearch(mine, sid);
 
   const inTab = (tab: string) => (artifacts || []).filter((a) => a.session_id === sid && a.tab === tab);
-  const dataPages = inTab("data").sort((a, b) => written(b) - written(a)), scorePages = inTab("metrics").sort((a, b) => written(b) - written(a)), runPages = inTab("runs");
+  const dataPages = inTab("data").sort((a, b) => written(b) - written(a)), scorePages = inTab("metrics").sort((a, b) => written(b) - written(a)), runPages = inTab("runs").filter((a) => !RECORDS.includes(a.kind)).sort((a, b) => written(b) - written(a));
   const { main, recipe: filed, earlier } = livePages(artifacts, sid);
   const recipe = filed ?? (main?.kind === "recipe_design" ? main : null);
   // a failure its step already says is not said twice; a smoke run or a check that broke is not where the step stands
@@ -207,12 +207,12 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   // The newest page, in full under the work, unless something runs or waits: then that is the thing to look at and the
   // page is a line. The recipe has a page of its own, so here it is only ever a line that leads there.
   const notes = main === recipe ? null : main;
-  const newest = [notes, dataPages[0], scorePages[0]].filter((a): a is Artifact => !!a).sort((a, b) => written(b) - written(a))[0] ?? null;
+  const newest = [notes, dataPages[0], scorePages[0], runPages[0], [...pages].sort((a, b) => written(b) - written(a))[0]].filter((a): a is Artifact => !!a).sort((a, b) => written(b) - written(a))[0] ?? null;
   const lead = at.shown && ["plan", "decision", "running"].includes(at.shown) ? null : newest;
   const doc = useHeldDoc(lead, root);
   const head = useRef<HTMLHeadingElement>(null);
   const [fullPlan, setFullPlan] = useState(false);
-  const training = useTraining(sid, mine.length > 0).data;
+  const trained = useTraining(sid, mine.length > 0 || page === "training"), training = trained.data;
   const news = at.news ?? (doc.pending ? "New findings" : undefined);
   const showNew = () => {
     doc.apply();
@@ -223,14 +223,14 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   // the other pages' records, read only once there can be something in them
   const started = mine.some(isWork) || !!plan || dataPages.length > 0;
   const scored = mine.filter((j) => j.kind === "eval" || j.kind === "sample").sort((a, b) => startedAt(b) - startedAt(a));
-  const metrics = useResource<Metrics>(started ? `/api/session/${sid}/metrics` : null, { events: jobEnded, poll: 30_000 }).data;
-  const tests = useTests(sid, started) ?? [];
+  const measuredHere = useResource<Metrics>(started ? `/api/session/${sid}/metrics` : null, { events: jobEnded, poll: 30_000 }), metrics = measuredHere.data;
+  const tested = useTests(sid, started), tests = tested.data ?? [];
   const runs = training?.runs ?? [];
   const hasData = started || runs.some((x) => x.data.some((d) => d.kind === "dataset"));
   const hasScores = scorePages.length > 0 || scored.length > 0 || tests.length > 0 || !!metrics?.attempts.length;
   const latest = mine.filter((j) => ended(j) && isWork(j)).sort((a, b) => (b.time?.ended || 0) - (a.time?.ended || 0))[0];
   // every page the agent wrote here, those with a page of their own as well: Notes is where nothing is missing
-  const noted = (artifacts || []).filter((a) => a.session_id === sid && !["experiment", "canonical_plan"].includes(a.kind)).sort((a, b) => written(b) - written(a));
+  const noted = (artifacts || []).filter((a) => a.session_id === sid && !RECORDS.includes(a.kind)).sort((a, b) => written(b) - written(a));
   const best = bestRun(runs);
 
   // a page the chat points at opens here
@@ -263,9 +263,11 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   else if (cut || (working && !running.length && !asked && !pendingPlan)) status = <DoingNow sid={sid} steps={steps} working={working} cut={cut} />;
 
   const waiting = asked > 0 || pendingPlan || decisions.length > 0;
+  // there is something in Live, and none of it is of the kinds the overview is made of
+  const quiet = !waiting && !planned && !status && !running.length && !failures.length && !latest && !best && !doc.shown && !newest && !recipe;
   const overview = <>
     {news && <div className="live-new-wrap"><button className="live-new" onClick={showNew}>{news} ↑</button></div>}
-    {(asked > 0 || spot === "decision") && <Waiting page={asked ? undefined : decisions[0]} />}
+    {(asked > 0 || decisions.length > 0) && <Waiting page={asked ? undefined : decisions[0]} />}
     {plan?.approved && plan.steps.length > 0 && <PlanList sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
     {pendingPlan && <PlanView sid={sid} />}
     {status}
@@ -285,7 +287,9 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
     {doc.shown && <LiveDocument shown={doc.shown} headRef={head} behind={endedAfter(mine, written(doc.shown))} />}
     {at.shown === "recipe" && recipe && <section aria-label="Recipe"><h3 className="live-k">Recipe</h3><NoteRows notes={[recipe]} /></section>}
     {!doc.shown && newest && <section aria-label="Newest page"><h3 className="live-k">Newest page</h3><NoteRows notes={[newest]} /></section>}
-    {!any && <p className="live-empty">No activity yet.</p>}
+    {!any ? <p className="live-empty">No activity yet.</p>
+      : quiet && (noted.length ? <section aria-label="Pages"><h3 className="live-k">Pages</h3><NoteRows notes={noted.slice(0, 5)} /></section>
+        : <p className="live-empty">Nothing is running. What there is so far is in the menu.</p>)}
   </>;
 
   const items: NavItem[] = [
@@ -303,11 +307,11 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const here = items.find((x) => x.page === marked) ?? items[0];
   const back = { label: here.label, href: chatHref(sid, here.page) };
   const one = (what: ReactNode) => <Page back={back}>{what}</Page>;
-  const recipePage = (doc?: ReactNode) => <RecipePage sid={sid} runs={runs} plan={plan} doc={doc} />;
+  const recipePage = (doc?: ReactNode) => <RecipePage sid={sid} runs={runs} error={trained.error} plan={plan} doc={doc} />;
   const shown = here.page === "" ? overview
     : opened || (page === "notes" && arg) ? here.page === "recipe" ? recipePage(<Artifacts id={arg} />) : one(<Artifacts id={arg} />)
-    : here.page === "training" ? <TrainingPage sid={sid} id={arg} data={training} />
-    : here.page === "evaluations" ? arg?.startsWith("rows/") ? one(<GridPage dataset={arg.slice(5)} session={sid} />) : arg ? one(<EvalDetail id={arg} />) : <Evaluations sid={sid} tests={tests} pages={scorePages} work={scored} runs={runs} />
+    : here.page === "training" ? <TrainingPage sid={sid} id={arg} data={training} error={trained.error} />
+    : here.page === "evaluations" ? arg?.startsWith("rows/") ? one(<GridPage dataset={arg.slice(5)} session={sid} />) : arg ? one(<EvalDetail id={arg} />) : <Evaluations sid={sid} tests={tests} error={(tested.data ? null : tested.error) ?? (metrics ? null : measuredHere.error)} pages={scorePages} work={scored} runs={runs} />
     : here.page === "data" ? arg ? one(<DatasetView name={arg} />) : <ChatData sid={sid} pages={dataPages} runs={runs} />
     : here.page === "recipe" ? recipePage(recipe && <Artifacts id={recipe.id} />)
     : here.page === "notes" ? <NotesPage notes={noted} />
@@ -321,6 +325,9 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
     </div>
   );
 }
+
+/** The app's own records, not pages the agent wrote to be read. */
+const RECORDS = ["experiment", "canonical_plan"];
 
 const startedAt = (j: Job) => j.time?.started || j.time?.created || 0;
 

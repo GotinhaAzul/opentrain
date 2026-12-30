@@ -143,7 +143,7 @@ class Ledger:
         job = current_job()
         with self._locked():
             if run_id and (cap := limit(self.path.parent.parent, run_id)) is not None:
-                spent = sum(st["amount"] for st in self._states(run_id).values())
+                spent = self._spent(run_id)
                 if spent + usd > cap + 1e-9:
                     raise LimitReached(cap, spent, usd, what)
                 left = round(cap - spent, 4)
@@ -151,6 +151,12 @@ class Ledger:
                           **({"kind": kind} if kind != GPU else {}),
                           **({"job": job} if job else {}), "at": datetime.now(UTC).isoformat()})
         return rid, left
+
+    def _spent(self, run_id: str) -> float:
+        """What a chat's work has cost, for its limit: settled work at its cost, running work at its estimate or, once
+        it has cost more than that, at what it has cost so far."""
+        live = _live(self.path.parent.parent)
+        return sum(max(s["amount"], live.get(i, 0.0)) if s["open"] else s["amount"] for i, s in self._states(run_id).items())
 
     def settle(self, rid: str, usd: float, how: str | None = None) -> None:
         """``how``: how the figure is known (``cost.BILLED``, ``METERED``, ``ACCRUED``, ``QUOTE``); None for the cost
@@ -310,23 +316,28 @@ def _write_limit(state: Path, run_id: str, usd: float | None) -> None:
     tmp.replace(p)
 
 
-def live_total(state: Path, run_id: str, rid: str, usd: float) -> tuple[float, float] | None:
+def _live(state: Path) -> dict[str, float]:
+    """What running jobs last said they have cost, by reservation (``live_total``)."""
+    try:
+        return json.loads((state / "runs" / "live.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def live_total(state: Path, run_id: str, rid: str | None, usd: float) -> tuple[float, float] | None:
     """A running job's check against the person's limit, by what the chat's work has cost so far rather than
     what was left when the job started: records ``usd``, what the job holding reservation ``rid`` has cost, and
     returns ``(the chat's total, the limit)``. Settled work counts at what it cost, each running job that
-    reports here at what it has cost so far, other running work at its estimate. None with no limit."""
+    reports here at what it has cost so far, other running work at its estimate. None with no limit.
+    ``rid`` None: a job nobody priced, whose cost is in the ledger already (``JobContext.cost``)."""
     cap = limit(state, run_id)
     if cap is None:
         return None
     ledger = Ledger(state)
     path = state / "runs" / "live.json"
     with ledger._locked():
-        try:
-            live = json.loads(path.read_text())
-        except (OSError, ValueError):
-            live = {}
         states = ledger._states()
-        live = {k: v for k, v in {**live, rid: round(float(usd), 6)}.items() if states.get(k, {}).get("open")}
+        live = {k: v for k, v in {**_live(state), **({rid: round(float(usd), 6)} if rid else {})}.items() if states.get(k, {}).get("open")}
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(live))
         tmp.replace(path)
@@ -339,11 +350,11 @@ RECORDS = ("ledger.jsonl", "limits.json", "limits.tmp", "live.json", "live.tmp")
 read them, only the server writes them (``sandbox`` for the shell, ``tools.paths`` for the file tools)."""
 
 
-def at_limit(state: Path, rid: str, usd: float) -> tuple[float, float] | None:
-    """``(the chat's total, the person's limit)`` once the running job that holds reservation ``rid``, at ``usd`` so
-    far, has taken its chat to the limit; None before, and with no limit."""
-    entry = Ledger(state).entry(rid)
-    seen = live_total(state, entry["run_id"], rid, usd) if entry and entry.get("run_id") else None
+def at_limit(state: Path, rid: str | None, usd: float, run_id: str | None = None) -> tuple[float, float] | None:
+    """``(the chat's total, the person's limit)`` once the running job that holds reservation ``rid`` (or, with none,
+    works for the chat's run ``run_id``), at ``usd`` so far, has taken its chat to the limit; None before, and with no limit."""
+    run_id = (Ledger(state).entry(rid) or {}).get("run_id") if rid else run_id
+    seen = live_total(state, run_id, rid, usd) if run_id else None
     return seen if seen and seen[0] >= seen[1] - 1e-9 else None
 
 
@@ -352,7 +363,7 @@ def room(state: Path, run_id: str | None) -> float | None:
     cap = limit(state, run_id)
     if cap is None:
         return None
-    return max(0.0, round(cap - summary(state, run_id)["total_usd"], 4))
+    return max(0.0, round(cap - Ledger(state)._spent(run_id), 4))
 
 
 HOW = ("billed", "measured", "accrued", "quote")

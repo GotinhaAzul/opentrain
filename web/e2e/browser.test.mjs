@@ -707,7 +707,7 @@ test("the model picker shows what a model holds and sets how hard it thinks in t
   await p.close();
 });
 
-test("the sidebar is the open chat's menu: Live, then the conversation; the other chats are one click away", async () => {
+test("in a chat the sidebar has its menu, with every chat still listed under it, one click away", async () => {
   const s = await api(A, "POST", "/api/session", { title: "Has a page" });
   const empty = await api(A, "POST", "/api/session", { title: "Nothing yet" });
   const p = await browser.newPage({ storageState });
@@ -718,43 +718,46 @@ test("the sidebar is the open chat's menu: Live, then the conversation; the othe
   await side.getByRole("navigation", { name: "This chat" }).getByRole("link", { name: /Notes/ }).waitFor();
   const x = async (l) => (await p.locator(l).boundingBox()).x;
   assert.ok((await x(".panel-col")) < (await x(".chat-col")), "Live is beside its menu");
-  assert.equal(await side.locator(".side-group").count(), 0);
+  await side.locator(".side-group").first().waitFor();
   await p.getByRole("button", { name: "Hide Live" }).click();
   await menu.getByRole("link", { name: /Overview/ }).click(); // the menu brings Live back
   await p.locator(".panel-col").waitFor();
   await p.keyboard.press("ControlOrMeta+b"); // no sidebar: the menu is on top of Live
   await p.locator(".panel-col").getByRole("navigation", { name: "This chat" }).waitFor();
   await p.keyboard.press("ControlOrMeta+b");
-  await side.getByRole("button", { name: /Has a page/ }).click();
-  await p.getByRole("option", { name: /Nothing yet/ }).click();
+  await side.getByRole("link", { name: /Nothing yet/ }).click();
   await until(() => p.url().endsWith(empty.id));
-  await side.locator(".side-group").first().waitFor(); // nothing in Live yet: the chats stay listed
+  await side.locator(".side-group").first().waitFor(); 
   await until(async () => (await menu.count()) === 0 || !(await menu.isVisible()));
   await p.close();
 });
 
-test("switching shows what a chat is on and answers it from there, and goes back and forth with the keyboard", async () => {
-  const one = await api(A, "POST", "/api/session", { title: "First of two" }), two = await api(A, "POST", "/api/session", { title: "Second of two" });
-  const p = await browser.newPage({ storageState });
-  const sent = [];
-  await p.route(/\/api\/session\/[^/]+\/last/, (r) => r.fulfill({ json: { text: r.request().url().includes(one.id) ? "**Scored** 71 of 80." : "" } }));
-  await p.route(/\/api\/session\/[^/]+\/prompt/, (r) => { sent.push([r.request().url().includes(one.id), r.request().postDataJSON().text]); return r.fulfill({ json: {} }); });
-  await p.goto(page(A, `#/c/${one.id}`));
-  await p.locator(".composer").first().waitFor();
-  await p.goto(page(A, `#/c/${two.id}`));
-  await p.locator(".composer").first().waitFor();
-  const look = p.getByRole("region", { name: "A look at First of two" });
-  await p.keyboard.press("ControlOrMeta+k");
-  await look.getByText("Scored 71 of 80.").waitFor(); // the chat you came from, picked already
-  assert.equal(await p.getByRole("option", { name: /Second of two/ }).count(), 0);
-  await p.keyboard.press("Tab");
-  await p.keyboard.type("train it longer");
-  await p.keyboard.press("Enter");
-  await look.getByText("Sent: train it longer").waitFor();
-  assert.deepEqual(sent, [[true, "train it longer"]]);
-  assert.ok(p.url().endsWith(two.id), "still in the chat you were in");
-  await p.keyboard.press("Escape"); // back to the list
-  await p.keyboard.press("Enter");
-  await until(() => p.url().endsWith(one.id));
+test("Live: a link brings it back however often it is clicked, a dataset opens in the chat, a page that did not load says so, and a decision is never missed", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "Has scores" }), other = await api(A, "POST", "/api/session", { title: "Has the work" });
+  const p = await browser.newPage({ storageState }), now = Date.now() / 1000;
+  const art = (id, more) => ({ id, session_id: s.id, title: id, version: 1, kind: "report", links: [], summary: "", created: new Date().toISOString(), ...more });
+  let pages = [art("Run report", { tab: "runs" })];
+  await p.route("**/api/artifacts", (r) => r.fulfill({ json: pages }));
+  await p.route(/\/api\/job(\?|$)/, (r) => r.fulfill({ json: [{ id: "job_x", session_id: other.id, kind: "command", title: "Its work", state: "running", progress: null, time: { created: now, started: now } }] }));
+  await p.route(/\/api\/(evaluations|training)\?/, (r) => r.fulfill({ status: 500, json: { error: "the disk is full" } }));
+  await p.goto(page(A, `#/c/${s.id}`));
+  const live = p.locator(".panel-col");
+  await live.getByText("Run report").first().waitFor(); // its only page is one about a run
+  assert.ok((await p.locator(".busy-t").getAttribute("href")).endsWith(other.id), "to the chat the work is in");
+  await p.evaluate(() => { const a = document.createElement("a"); a.href = "#/data/rows"; a.textContent = "the rows"; a.id = "to-rows"; document.querySelector(".chat-col").append(a); });
+  for (let i = 0; i < 2; i++) {
+    await p.locator("#to-rows").click();
+    await until(() => p.url().endsWith(`/c/${s.id}/data/rows`));
+    await live.waitFor();
+    await p.getByRole("button", { name: "Hide Live" }).click();
+    await until(async () => !(await live.isVisible()));
+  }
+  pages = [art("Scores", { tab: "metrics", decision: { question: "Ship it?", options: ["Yes", "No"] }, status: "open", open: true })];
+  await p.goto(page(A, `#/c/${s.id}/training`));
+  await p.reload();
+  await live.waitFor();
+  await live.getByRole("alert").getByText(/the disk is full/).waitFor();
+  await p.goto(page(A, `#/c/${s.id}`));
+  await live.getByRole("button", { name: /Ship it\?/ }).waitFor();
   await p.close();
 });

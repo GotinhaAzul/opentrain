@@ -133,6 +133,11 @@ export function Empty({ title, children, action }: { title: string; children?: R
   );
 }
 
+/** A page whose data did not load: said as that, never as an empty page. It is asked for again on its own. */
+export function NotLoaded({ what, error }: { what: string; error: Error }) {
+  return <p role="alert" className="not-loaded"><b>Could not load {what}.</b> {error.message}</p>;
+}
+
 /** Markdown, rendered. `mine`: the person's own message (line breaks as typed, typed tags shown as text). */
 export function Markdown({ text, mine = false, cites }: { text: string; mine?: boolean; cites?: CiteRef[] }) {
   const html = useMemo(() => renderMarkdown(text, mine, cites), [text, mine, cites]);

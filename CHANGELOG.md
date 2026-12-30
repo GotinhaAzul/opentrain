@@ -35,8 +35,7 @@ The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to
 - Beside a chat, Live has pages for its training runs, evaluations, data, recipe, notes and logs, all from what that
   chat did. A chat no longer sees or changes another chat's work, except the general check, which is shared and locked.
 - Home is one question, the message box and what needs you or is running.
-- Cmd/Ctrl+K, or the chat's name, switches chats: it shows what each one is on and what its agent said last, and you
-  can reply from there.
+- In a chat the sidebar has that chat's pages on top, with every chat still listed under them.
 - What the app and the agent called a "job" is now a "run". Commands (`ot jobs`), ids and the API keep their names.
 
 ### Fireworks: free training, and coding traces
