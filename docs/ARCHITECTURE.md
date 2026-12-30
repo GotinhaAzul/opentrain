@@ -81,10 +81,7 @@ opentrain/
 
 ## The tools the agent sees
 
-One fixed set for every chat, engine and turn: 24 tools, about 11k tokens (45 KB of names, descriptions and
-schemas; it was 91 tools and 14.5k, with
-tool packs that changed the list when a skill loaded, broke the prompt cache and hid tools a playbook
-named). Two kinds:
+One fixed set for every chat, engine and turn: 24 tools, about 11k tokens. Two kinds:
 
 - **Harness tools:** `shell`, `read`, `write`, `edit`, `glob`, `grep`, `webfetch`, `todo`, `skill`, `subagent`,
   and three that talk to the person or beside the chat: `ask` (`question`, `approve` with a price, `key`),
@@ -115,8 +112,7 @@ Claude Code sees 15 tools, not 76), and `ot <verb> [action] key=value` for an ag
 `ot help <verb>`; exit 1 when the call refused or failed).
 
 The system prompt should be a map, not a manual: who the agent is, the loop above, the hard rules, how to
-ask and how to finish, and the skill index. Today it opens with that map of the tools; cutting the rest of
-its 27 KB waits for a harness eval that can show nothing it guards was lost.
+ask and how to finish, and the skill index.
 
 It is put together once per chat (`kernel/context.py`) and every step of that chat gets the same bytes, so the
 prompt cache holds: a skill, the Trainfile or the config edited mid-chat reaches the next chat. The repository's

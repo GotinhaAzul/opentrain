@@ -101,4 +101,4 @@ more data, keep-what-passes, a bigger student, a rate sweep; `recipe design` wit
 - tinker-cookbook skills/research/SKILL.md (monitoring) and skills/debug.
 - Golubev et al. (2025), arXiv:2508.03501; Agentica and Together AI, DeepSWE (2025);
   Yu et al., DAPO (2025), arXiv:2503.14476.
-- docs/RECIPES.md: the support-ticket and MedQA runs.
+- docs/RECIPES.md: the support-ticket run.
