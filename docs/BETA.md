@@ -1,8 +1,7 @@
 # OpenTrain beta: getting started
 
 OpenTrain trains a coding agent on your own repos and sessions, and ships it only when it beats the
-one you use today. This page is for beta users: what you need, what to try, where your data goes, and how to
-send feedback.
+one you use today. This page is for beta users: what you need, what to try, and how to send feedback.
 
 ## What you need
 
@@ -67,15 +66,7 @@ button ends training at its next step and keeps the adapter), or tell the agent 
 Not coding? Ask for anything else in your own words ("a small model that writes our support replies
 from these tickets", "is Haiku good enough on these questions?"), or drop a CSV on the app.
 
-## Where your data goes
-
-| What | Where it goes |
-| --- | --- |
-| Your coding agents' logs | **Uploaded to Bandr by default** (prompts, code, tool results), with keys, passwords, emails, your name and your username in paths removed on your machine first. Off with `opentrain capture off` or `OPENTRAIN_TRACE_CAPTURE=0`; details in [trace-capture.md](trace-capture.md). |
-| Commits turned into tasks | Each diff is sent to Claude, on your own Claude login, to write the request. |
-| Teacher runs | Claude Code runs inside a temporary checkout of your repo, on your login. |
-| Training examples | Uploaded, with credentials scrubbed, to **your** Modal / Tinker / RunPod account when you approve a training run. |
-| Usage telemetry | Anonymous events to PostHog (commands, tool and run outcomes in ranges, and whether a person or an automated run sent them; never prompts, code, paths or keys). Off with `opentrain telemetry off` or `DO_NOT_TRACK=1`. |
+## The Trainfile
 
 The `Trainfile` in your project says what OpenTrain may do (what may leave the
 machine, which tasks are held out); the server enforces every line. You do not need one: OpenTrain never
