@@ -1,5 +1,5 @@
 import { measured } from "./Experiment";
-import { ReactNode, RefObject, useEffect, useRef, useState } from "react";
+import { ReactNode, RefObject, useEffect, useRef, useState, useCallback } from "react";
 import { api, events, Job, Message, Permission, Proposal, Question, ServerEvent } from "../api";
 import { useApp } from "../App";
 import { ago, dur, toastError, useNow } from "../ui";
@@ -8,6 +8,7 @@ import { whyFailed } from "../why";
 import { LiveLog } from "./LiveLog";
 import { JobGraphs } from "./JobGraphs";
 import { LiveRun } from "./LiveRun";
+import { chartsFor, drawn } from "./trainCharts";
 import Artifacts, { Artifact, LiveDocument, livePages } from "./Artifacts";
 import { ChatData } from "./ChatData";
 import type { Metrics } from "./ChatMetrics";
@@ -29,7 +30,6 @@ import { ended, isWork, openFailures, Spot, spotOf, written } from "./liveOrder"
 import { planPending, PlanView, usePlan } from "./Plan";
 import { PlanList } from "./PlanList";
 import { RecipePage } from "./RecipePage";
-import { ThisRun } from "./Recipes";
 import { RecipeDesignLive } from "./RecipeLive";
 import { isResearch, ResearchLive, runningResearch } from "./Research";
 
@@ -247,6 +247,10 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
     window.addEventListener("opentrain:open-live", f);
     return () => window.removeEventListener("opentrain:open-live", f);
   }, []);
+  // which running work has graphs with values in them; one with nothing to draw has its log open instead
+  const [graphed, setGraphed] = useState<Record<string, boolean>>({});
+  const onDrawn = useCallback((id: string, any: boolean) => setGraphed((had) => (had[id] === any ? had : { ...had, [id]: any })), []);
+  const bare = (j: Job) => j.state === "running" && !j.experiment && !isResearch(j) && (drawn(j) ? graphed[j.id] === false : !chartsFor(j).length);
   const { slot } = useMenuSlot();
   const body = useRef<HTMLDivElement>(null);
   useEffect(() => { body.current?.scrollTo({ top: 0 }); }, [page, arg]);
@@ -272,13 +276,13 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
     {pendingPlan && <PlanView sid={sid} />}
     {status}
     {running.some((j) => !isResearch(j)) && <section className="live-evidence" aria-label="Current work">
-      {running.filter((j) => !isResearch(j)).map((j) => <LiveRun key={j.id} job={j} />)}
+      {running.filter((j) => !isResearch(j)).map((j) => <LiveRun key={j.id} job={j} onDrawn={onDrawn} />)}
     </section>}
     {failures.length > 0 && <section className="live-results" aria-label="Not fixed yet">
       <h3 className="live-k">{failures.length === 1 ? "Failed, not fixed yet" : `${failures.length} failed, not fixed yet`}</h3>
       {failures.map((j) => <ResultRow key={j.id} job={j} />)}
     </section>}
-    {running.length > 0 && <LiveLog jobs={mine}><ThisRun sid={sid} /></LiveLog>}
+    {running.length > 0 && <LiveLog jobs={mine} open={bare} />}
     {!running.length && latest && !failures.includes(latest) && <section className="live-results" aria-label="Latest result">
       <h3 className="live-k">Latest result</h3>
       <ResultRow job={latest} />

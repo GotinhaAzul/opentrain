@@ -36,6 +36,9 @@ The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to
   chat did. A chat no longer sees or changes another chat's work, except the general check, which is shared and locked.
 - Home is one question, the message box and what needs you or is running.
 - In a chat the sidebar has that chat's pages on top, with every chat still listed under them.
+- A graph with no values yet is not drawn. The run's log is open there instead, and a script's own progress bar is its progress.
+- Work is listed under a training run by what was recorded and by run ids, never by a model's name found in a command.
+- The spend limit counts the same total you are shown, including scripts nobody priced, while they run.
 - What the app and the agent called a "job" is now a "run". Commands (`ot jobs`), ids and the API keep their names.
 
 ### Fireworks: free training, and coding traces

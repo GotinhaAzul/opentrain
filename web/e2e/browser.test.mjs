@@ -398,10 +398,12 @@ test("a running job shows the latest update and expandable log before its recipe
     title: "An IT helpdesk model trained with LoRA on Qwen3.5-9B", version: 1, kind: "recipe_design", links: [], summary: "", created: new Date().toISOString() }] }));
   await p.goto(page(A, `#/c/${s.id}`));
   const panel = p.locator(".live-panel");
-  await panel.getByText("Loading Qwen/Qwen3.5-9B on NVIDIA L40S").waitFor({ timeout: 5000 });
+  await panel.getByRole("log").getByText(/loading Qwen\/Qwen3.5-9B/).waitFor({ timeout: 5000 }); // nothing is drawn: its log is open
   assert.deepEqual(await panel.locator(".live-disclosure .live-caption").allTextContents(), ["Activity and logs"]);
   assert.equal(await panel.getByRole("article").count(), 0, "while a job runs, the job is the thing to look at");
   if (process.env.OT_PLAN_PREVIEW) await panel.screenshot({ path: process.env.OT_PLAN_PREVIEW + "live.png" });
+  await panel.getByText("Hide logs").click();
+  await panel.getByText("Loading Qwen/Qwen3.5-9B on NVIDIA L40S").waitFor();
   await panel.getByText("View logs").click();
   assert.ok(await panel.getByRole("log").isVisible());
   await panel.getByText("Hide logs").click();
@@ -759,5 +761,30 @@ test("Live: a link brings it back however often it is clicked, a dataset opens i
   await live.getByRole("alert").getByText(/the disk is full/).waitFor();
   await p.goto(page(A, `#/c/${s.id}`));
   await live.getByRole("button", { name: /Ship it\?/ }).waitFor();
+  await p.close();
+});
+
+test("Live: a graph with no values yet is not drawn: the script's own bar and its log are there instead, until it has some", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "A script" });
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 950 } }), now = Date.now() / 1000;
+  const bar = (n) => `Processed prompts:  ${n / 5}%|███▏  | ${n}/500 [11:37<04:32,  1.98s/it, est. speed input: 341.20 toks/s]`;
+  const job = { id: "job_s", session_id: s.id, title: "Score both", kind: "command", state: "running", progress: null, detail: "", active_at: now,
+    time: { created: now - 60, started: now - 60 }, views: [{ kind: "line", title: "How many projects have been tested?", x: "t", y: "step" }] };
+  const axis = { label: "t", range: null, log: false }, graph = { kind: "graph", title: "How many projects have been tested?", panels: [], facts: [], x: { ...axis, cats: null }, y: axis, y2: null, marks: [], rows: [] };
+  let graphs = [graph];
+  await p.route("**/api/job", (r) => r.fulfill({ json: [job] }));
+  await p.route("**/api/job/job_s/graphs*", (r) => r.fulfill({ json: { rows: 0, start: 0, graphs } }));
+  await p.route("**/api/job/job_s/logs*", (r) => r.fulfill({ json: { lines: ["loading the model", bar(350), bar(355), bar(360)] } }));
+  await p.goto(page(A, `#/c/${s.id}`));
+  const live = p.locator(".live-panel"), work = live.getByRole("region", { name: "Current work" });
+  await work.getByText("Processed prompts: 360 of 500").waitFor();
+  assert.equal(await work.getByRole("progressbar").getAttribute("aria-valuenow"), "72");
+  await live.getByRole("log").getByText("loading the model").waitFor();
+  assert.equal(await live.locator(".ll-row").count(), 2, "one bar, at its latest");
+  assert.equal(await live.getByText("How many projects have been tested?").count(), 0);
+  graphs = [{ ...graph, x: { ...axis, range: [0, 60], cats: null }, y: { ...axis, label: "done", range: [0, 5] },
+    panels: [{ title: "", series: [{ name: "done", kind: "line", axis: "left", color: 0, n: 2, segs: [[[0, 1], [60, 5]]] }] }] }];
+  await work.getByText("How many projects have been tested?").waitFor({ timeout: 8000 });
+  await until(async () => !(await live.getByRole("log").isVisible()));
   await p.close();
 });

@@ -120,7 +120,7 @@ def test_the_state_line_shows_only_this_chats_spend(tmp_path):
     _ledger(project).reserve(1.0, "this chat's running run", "run_1")
     line = turn_state(project, sid)
     assert "this chat's spend $2.00 on finished work (GPU $2.00, API $0.00)" in line
-    assert "$1.00 more is the estimate of work not settled yet" in line
+    assert "$1.00 more is work not settled yet, at its estimate or what it has cost so far" in line
     assert "left" not in line and "cap" not in line  # a spend, never a limit
 
 
@@ -487,6 +487,8 @@ def test_a_limit_counts_running_work_nobody_priced_and_stops_it(tmp_path):
     one, two = JobContext(jobs, a), JobContext(jobs, b)
     one.cost(6.0, "metered")
     assert not one.cancel_event.is_set() and room(project.state, run_id) == pytest.approx(4.0)
+    now = chat_summary(project, sid)
+    assert (now["total_usd"], now["running_usd"], now["measured_usd"]) == (6.0, 6.0, 0.0), "it still runs"
     with pytest.raises(LimitReached):
         _ledger(project).reserve_budget(5.0, "training", run_id)
     two.cost(4.5, "metered")
@@ -495,6 +497,31 @@ def test_a_limit_counts_running_work_nobody_priced_and_stops_it(tmp_path):
     one.cost(6.1234, "metered", final=True)
     assert _ledger(project).committed(run_id) == pytest.approx(10.6234)
     assert chat_summary(project, sid)["total_usd"] == pytest.approx(10.6234)
+
+
+def test_a_script_that_ends_without_a_last_figure_is_settled_at_what_it_had_cost(tmp_path):
+    from opentrain.kernel.jobs import JobContext, Jobs
+
+    project, sid = _project(tmp_path)
+    jobs = Jobs(project)
+    a = project.store.create("job", {"kind": "command", "session_id": sid, "title": "a", "state": "running"})["id"]
+    JobContext(jobs, a).cost(2.0, "metered")
+    project.store.update("job", a, {"state": "succeeded"})
+    jobs._close_entry(a)
+    now = chat_summary(project, sid)
+    assert (now["total_usd"], now["running_usd"]) == (2.0, 0.0)
+
+
+def test_the_limit_counts_the_total_the_person_is_shown_a_script_never_booked_too(tmp_path):
+    from opentrain.kernel.spend import LimitReached, open_chat_run, room, set_limit
+
+    project, sid = _project(tmp_path)
+    run_id = open_chat_run(project, sid)
+    project.store.create("job", {"kind": "command", "session_id": sid, "title": "old", "state": "succeeded", "cost_usd": 14.38})
+    set_limit(project.state, run_id, 10.0)
+    assert chat_summary(project, sid)["total_usd"] == 14.38 and room(project.state, run_id) == 0.0
+    with pytest.raises(LimitReached):
+        _ledger(project).reserve_budget(5.0, "training", run_id)
 
 
 def test_a_limit_counts_a_run_past_its_estimate_at_what_it_has_cost(tmp_path):

@@ -11,7 +11,7 @@ A job is placed by what the records show, never by its title:
   full run after that step's smoke run, is the next update of an RL run, or runs inside a job (a ladder) of it.
   Going on from a *finished* run's model opens a new run, which says what it came from (``parent``).
 * it does not train: it belongs to each run whose model, trainer job or output folder it names (as its model, in
-  its inputs, or in its command). One job can score two runs' models: it belongs to both, and its cost is shared.
+  its inputs, or by its id in its command). One job can score two runs' models: it belongs to both, and its cost is shared.
 * nothing ties it to a run: it is the chat's other work, and is listed as that.
 
 Every link keeps its reason (``why``). A job's links are written on it when it ends (``stamp``, ``job["run_links"]``),
@@ -36,9 +36,8 @@ log = logging.getLogger("opentrain.training_runs")
 
 ENDED = ("succeeded", "failed", "cancelled")
 TOKEN = re.compile(r"[\w.\-]+")
-USES = "its command uses "
-NUMBERED = re.compile(r"v?\d+")
-"""The name every model gets when it is registered (v1, v2): also how an API's address, a folder or a flag is numbered."""
+RULE = 2
+"""How a job's kept links were worked out: by the records alone. Links kept by an older way are worked out again."""
 OUTPUTS = "outputs.json"
 """A file a script may write in its output folder to say what it made (``declared``)."""
 CODE = (".py", ".sh", ".yaml", ".yml", ".toml")
@@ -105,15 +104,6 @@ def own_cost(job: dict[str, Any], jobs: Any) -> float:
     return float(job.get("own_usd" if any(j.get("under") == job["id"] for j in jobs) else "cost_usd") or 0)
 
 
-def _named(name: str, command: str) -> bool:
-    """Whether a command names the model ``name``. A numbered one counts only as a whole value (``--model v1``,
-    ``opentrain/v1``, ``version:v1``), never as part of an address or a path (``https://api.example.com/v1``)."""
-    if not NUMBERED.fullmatch(name):
-        return name in {t.strip(".") for t in TOKEN.findall(command)}
-    return name.startswith("v") and bool(re.search(
-        rf"(?:^|[\s=,'\"]|(?:^|[\s=,'\"])(?:opentrain/|version:|modal://)){name}(?=$|[\s,;'\")])", command))
-
-
 def _there(p: Path) -> bool:
     """Whether a path exists; one that may not be read, or is no path, is not there (``exists`` raises before 3.14)."""
     try:
@@ -122,11 +112,16 @@ def _there(p: Path) -> bool:
         return False
 
 
+def _ids(job: dict[str, Any]) -> set[str]:
+    """The ids OpenTrain or the trainer gave the job: each names one job and nothing else."""
+    return {str(x) for x in (job.get("backend_job"), job.get("run_key"), job.get("id"), _dict(job.get("result")).get("job_id")) if x}
+
+
 def names_of(job: dict[str, Any], versions: list[dict[str, Any]]) -> set[str]:
     """The names by which other work can call what a training job made: the trainer's id for it, its output folder's
     key, and the versions made from it."""
     r = _dict(job.get("result"))
-    ids = {str(x) for x in (job.get("backend_job"), job.get("run_key"), job.get("id"), r.get("job_id")) if x}
+    ids = _ids(job)
     made = {str(x) for x in (job.get("version"), r.get("version")) if x}
     for v in versions:
         if v.get("training_job_id") in ids or _dict(v.get("origin")).get("job_id") in ids or v.get("version") in made:
@@ -144,6 +139,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
     runs: dict[str, dict[str, Any]] = {}
     by_job = {j["id"]: j for j in jobs}
     names: dict[str, str] = {}   # what a run made -> the run
+    ids: dict[str, str] = {}     # the id of a training job -> its run
     wrote: dict[str, str] = {}   # a file -> the run whose training wrote it last
     other: list[str] = []
 
@@ -154,6 +150,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
         r["jobs"].append({"id": j["id"], "trains": trains(j), "why": why})
         if trains(j):
             names.update(dict.fromkeys(names_of(j, versions), run))
+            ids.update(dict.fromkeys(_ids(j), run))
             wrote.update(dict.fromkeys(_wrote(j), run))
 
     def made(j: dict[str, Any], of: list[str]) -> None:
@@ -181,13 +178,12 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
             if m in names:
                 out.setdefault(names[m], f"works on {m}")
         for p in _read(j):
-            hit = wrote.get(p) or names.get(p) or next((names[x] for x in Path(p).parts if x in names and not NUMBERED.fullmatch(x)), None)
+            hit = wrote.get(p) or names.get(p) or next((ids[x] for x in Path(p).parts if x in ids), None)
             if hit:
                 out.setdefault(hit, f"reads {Path(p).name}, which this run wrote")
-        command = str(j.get("command") or "")
-        for t in sorted({t.strip(".") for t in TOKEN.findall(command)} & set(names)):
-            if len(t) > 1 and _named(t, command):
-                out.setdefault(names[t], f"{USES}{t}")
+        # a command is free text: only an id in it is a record of a run. A model's name there ("v1") may be anything
+        for t in sorted({t.strip(".") for t in TOKEN.findall(str(j.get("command") or ""))} & set(ids)):
+            out.setdefault(ids[t], f"its command uses {t}")
         return list(out.items())
 
     def place(j: dict[str, Any]) -> tuple[str, str, str | None]:
@@ -223,9 +219,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
     for j in sorted(jobs, key=lambda j: (_at(j), j["id"])):
         if j.get("kind") == "subagent":
             continue  # the agent's own work (a review, a search): never a step of a run
-        # a link kept from when any "v1" in a command was read as the model v1 is worked out again
-        kept = [x for x in j.get("run_links") or [] if isinstance(x, dict) and x.get("run") and not (
-            (said := str(x.get("why") or "")).startswith(USES) and not _named(said.removeprefix(USES), str(j.get("command") or "")))]
+        kept = [x for x in j.get("run_links") or [] if isinstance(x, dict) and x.get("run")] if j.get("links_rule") == RULE else []
         if kept:
             for x in kept:
                 add(x["run"], j, x.get("why") or "", x.get("parent"))
@@ -287,7 +281,7 @@ def stamp(project: Any, job_id: str) -> None:
     logged and changes nothing else."""
     try:
         j = project.store.get("job", job_id)
-        if not j or not j.get("session_id") or j.get("run_links") or j.get("kind") == "subagent":
+        if not j or not j.get("session_id") or (j.get("run_links") and j.get("links_rule") == RULE) or j.get("kind") == "subagent":
             return
         roots = _roots(project)
         chat = roots.get(j["session_id"], j["session_id"])
@@ -298,7 +292,7 @@ def stamp(project: Any, job_id: str) -> None:
         # what a script imports is read now: tomorrow the file may say something else
         used = by_script(j) if j.get("kind") == "command" and trains(j) else None
         if links or said or used:
-            project.store.update("job", job_id, {**({"run_links": links} if links else {}),
+            project.store.update("job", job_id, {**({"run_links": links, "links_rule": RULE} if links else {}),
                                                  **({"declared": said} if said else {}),
                                                  **({"trained_with": used} if used else {})})
     except Exception:  # noqa: BLE001

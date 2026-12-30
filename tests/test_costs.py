@@ -61,7 +61,8 @@ def test_more_runs_are_counted_only_from_the_chats_model_on_each_gpu(tmp_path):
     line = costs.buys_line(project, sid)
     assert line.startswith(costs.MARK)
     assert f"a training run (sft) of {M4} on L40S ≈ $0.45, 22 min" in line and "1k generated rows ≈ $0.05" in line
-    assert f"$11.76 left ≈ 26 more (sft) on L40S (runs of {M4})" in line  # not a median with the 8B run
+    # what is left is of the total the person is shown: the runs never booked cost $6.65, more than the ledger has
+    assert f"$7.35 left ≈ 16 more (sft) on L40S (runs of {M4})" in line  # not a median with the 8B run
     _pick(project, sid, "Qwen/Qwen3-1.7B")
     assert "a run of Qwen/Qwen3-1.7B: not measured here" in costs.buys_line(project, sid)
 

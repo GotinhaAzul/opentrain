@@ -58,15 +58,3 @@ export function RecipeCard({ title, part, empty }: { title: string; part?: Part;
     </section>
   );
 }
-
-/** The run at a glance, for the top of Live: both recipes side by side. */
-export function ThisRun({ sid }: { sid: string }) {
-  const r = useRecipes(sid);
-  if (!r || (!Object.keys(r.data).length && !Object.keys(r.training).length)) return null;
-  return (
-    <div className="this-run">
-      <RecipeCard title="Data recipe" part={r.data} empty="Not chosen yet." />
-      <RecipeCard title="Training recipe" part={r.training} empty="Not chosen yet." />
-    </div>
-  );
-}
