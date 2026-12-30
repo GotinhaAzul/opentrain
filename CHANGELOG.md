@@ -6,6 +6,11 @@ says so here.
 
 ## [Unreleased]
 
+- Training shows a script that reported a training loss even when the agent named no method for it. Those runs, and what
+  they cost, were missing from the page.
+- A run is joined to the work that names its folder in a command: training that goes on from it says so, and its scoring is listed under it.
+- With one training run, Training opens on it. The list comes with the second.
+
 ## [0.4.0] - 2026-12-30
 
 The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to install first.

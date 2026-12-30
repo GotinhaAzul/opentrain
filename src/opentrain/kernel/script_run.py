@@ -230,6 +230,8 @@ class ScriptRun:
                            list(clock.get("recent") or []), first[1] if first else 0)  # the count read last
         self.counts = {(self.count.phase, self.count.total): self.count} if seen.get("declared") else {}
         """The counts the job declared, by the phase and total on their lines; the one read last is last."""
+        self.phases: list[str] = list(seen.get("phases") or ([self.count.phase] if self.count.phase else []))
+        """Every phase it declared, first one first: a script that trains and then scores ends in the second."""
         self.memory: float | None = (rec.get("runtime") or {}).get("peak_memory_gb")
         self.saved: str | None = rec.get("saved_to")
         self.curve: list[list[Any]] = list(rec.get("curve") or [])
@@ -318,6 +320,8 @@ class ScriptRun:
             with self.lock:
                 if self.source != DECLARED:
                     self._restart(DECLARED)
+                if phase and phase not in self.phases:
+                    self.phases = [*self.phases, phase][-RECENT:]
                 same = [c for c in self.counts.values() if c.phase == phase]
                 was = same[-1] if same else None
                 c = self.counts.get((phase, total)) if total else was
@@ -444,7 +448,7 @@ class ScriptRun:
             if self.source:
                 patch["step_source"] = self.source
             if c.last and declared:
-                patch["steps_seen"].update(declared=True, phase=c.phase)
+                patch["steps_seen"].update(declared=True, phase=c.phase, phases=list(self.phases))
             step, total, phase = c.step, c.total, c.phase
         if not patch:
             return

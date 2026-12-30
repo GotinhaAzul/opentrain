@@ -228,6 +228,57 @@ def test_a_full_run_joins_the_smoke_run_with_its_own_settings_and_scripts_that_s
     assert shape(project) == [[s1["id"], f1["id"]], [s2["id"], f2["id"]], [a["id"]], [b["id"]]]
 
 
+LOSS = {"loss": 0.12, "curve": [[0.1, 0.3, {"step": 1}], [0.5, 0.12, {"step": 5}]], "loss_readings": 2}
+
+
+def test_a_script_that_reports_a_training_loss_is_a_run_though_no_method_was_named(project):
+    """A chat trained a router four times and its page showed only the one started with a method."""
+    old = job(project, "command", **LOSS)  # names no phase
+    both = job(project, "command", **LOSS, steps_seen={"declared": True, "phase": "eval", "phases": ["train", "eval"]})
+    job(project, "command", **LOSS, steps_seen={"declared": True, "phase": "eval", "phases": ["eval"]})
+    job(project, "command", loss=0.4, curve=[[0.0, 0.4]], loss_readings=1)  # a test's result, not a training
+    assert shape(project) == [[old["id"]], [both["id"]]]
+
+
+def test_a_phase_declared_before_the_last_one_is_kept_on_the_job(project):
+    from opentrain.kernel.script_run import ScriptRun
+
+    j = job(project, "command", "running")
+    run = ScriptRun(SimpleNamespace(jobs=SimpleNamespace(store=project.store), job_id=j["id"], progress=lambda *a, **k: None,
+                                    note=lambda **k: None, warn=lambda *a: None))
+    for step, loss in ((1, 0.5), (2, 0.4)):
+        run.declared(step, 2, "train")
+        run.line(f"loss: {loss}")
+    run.declared(1, 1, "eval")
+    run.flush()
+    saved = project.store.get("job", j["id"])
+    assert saved["steps_seen"]["phase"] == "eval" and saved["steps_seen"]["phases"] == ["train", "eval"]
+    assert tr.trains(saved)
+
+
+def test_work_that_names_a_runs_folder_in_its_command_is_tied_to_that_run(project):
+    """The commands of a real chat: v4 went on from v3's adapter, then one job scored both."""
+    cwd = str(project.directory / "router")
+    v3 = job(project, "command", workdir=cwd, output_dir=f"{cwd}/runs/v3", command="python modal_train.py v3", **LOSS)
+    v4 = job(project, "command", workdir=cwd, output_dir="runs/v4/adapter", method="sft",
+             command="python train.py --init-adapter runs/v3/v3/adapter --out runs/v4 2>&1 | grep -v x", **LOSS)
+    score = job(project, "command", workdir=cwd, command="python score.py --adapter runs/v4/adapter --out runs/v4/p.jsonl; "
+                                                         "python score.py --adapter=runs/v3/v3/adapter")
+    job(project, "command", workdir=cwd, command="ls runs runs/v33 data/runs/v3")
+    assert shape(project) == [[v3["id"], score["id"]], [v4["id"], score["id"]]]
+    runs = {r["main_job"]: r for r in tr.runs(project)["runs"]}
+    assert runs[v4["id"]]["parent"] == runs[v3["id"]]["id"]
+
+
+def test_a_second_training_into_the_same_folder_did_not_come_from_the_first(project):
+    cwd = str(project.directory)
+    for _ in range(2):
+        job(project, "command", workdir=cwd, output_dir="out", method="sft", command="python train.py --out out")
+    job(project, "command", workdir=cwd, output_dir=".", method="dpo", command="python other.py")
+    job(project, "command", workdir=cwd, command="python prep.py data/a.jsonl")  # not in "." the run's folder
+    assert [(len(r["jobs"]), r["parent"]) for r in tr.runs(project)["runs"]] == [(1, None)] * 3
+
+
 def test_a_chats_evaluations_are_its_own(project):
     from opentrain.server.training_routes import _evaluations
 
