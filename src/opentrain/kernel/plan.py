@@ -367,11 +367,6 @@ def set_plan(project: Any, sid: str, recipe: str, steps: list[dict[str, Any]], g
         else:
             project.store.create("plan", body)
     out = show(project, sid)
-    unread = [s["label"] for s in clean if len(s["label"]) > PLAIN_LABEL or _CODE.search(s["label"])]
-    if unread and isinstance(out, dict):
-        out = {**out, "names": "The person reads each step's label in a list and may not know this project's shorthand. Say what "
-                               f"the step does in a few plain words (under {PLAIN_LABEL} characters; ids, paths and settings go in "
-                               f"note), then set the plan again before they approve it: {'; '.join(unread)}"}
     ignored = sorted({k for s in steps or [] if isinstance(s, dict) for k in s} - set(STEP_FIELDS))
     if ignored and isinstance(out, dict):
         bare = [c["label"] for c, s in zip(clean, steps) if c["estimate_usd"] is None and set(s) & set(ignored)]
@@ -602,9 +597,6 @@ STEP_FIELDS = ("id", "kind", "label", "title", "note", "estimate_usd", "minutes"
                "data", "models")
 """What a step given to ``set_plan`` may hold (``title`` is read as ``label``). Anything else is named back in the
 result's ``ignored``, never dropped silently."""
-PLAIN_LABEL = 70
-_CODE = re.compile(r"[@_=\\]|\S/\S+/")
-"""What a step's label holds when it is written for the agent and not for the person: ids, settings, paths."""
 ABOUT = ("base", "version")
 TRAINS = ("train", "ladder", "prompt", "sample_version")
 MEASURES = ("eval", "sample_base")
@@ -1433,6 +1425,8 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
         own = _job(project, s) or None
         if s.get("added") and own is None and not str(s["id"]).startswith("p"):
             continue  # a run whose job never started
+        if (own or {}).get("title") and s["label"] == KINDS.get(s["kind"], "").capitalize()[:120]:
+            s = {**s, "label": own["title"][:120]}  # a step nobody named is called what its run is called
         g = by_step.get(s["id"])
         job = standing(s, g["runs"]) if g else own  # a planned step says what its runs come to, a run its own job
         last = job if s["id"] in redo else None  # its last run, which says nothing about the step any more

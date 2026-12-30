@@ -1,7 +1,9 @@
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useCallback, useEffect, useState } from "react";
 import { api, events, ExperimentAttempt, Job } from "../api";
 import { dur, money, toastError, useNow } from "../ui";
 import { whyInShort } from "../why";
+import { barOf } from "../logBar";
+import { useJobTail } from "./JobPhase";
 import { TrainCharts } from "./trainCharts";
 
 // The job running now, readable in one look: what it is, how far, what each attempt is doing this second,
@@ -58,7 +60,7 @@ const ORDER: Cell[] = ["passed", "failed", "ungraded", "verifying", "solving", "
 const cellOf = (stage: string, outcome: string): Cell =>
   (stage === "finished" ? (outcome === "passed" || outcome === "failed" ? outcome : "ungraded") : stage) as Cell;
 
-export function LiveRun({ job }: { job: Job }) {
+export function LiveRun({ job, onDrawn }: { job: Job; onDrawn?: (id: string, any: boolean) => void }) {
   const [connected, setConnected] = useState(events.connected);
   useEffect(() => events.onConnection(setConnected), []);
   const running = job.state === "running";
@@ -66,6 +68,11 @@ export function LiveRun({ job }: { job: Job }) {
   const started = job.time?.started;
   const elapsed = started ? (job.time?.ended ?? now) - started : 0;
   const exp = job.experiment;
+  const said = job.detail && job.detail !== "cancelling" ? job.detail : "";
+  // a script that declares no progress often draws a bar of its own: that is how far the part it is in has got
+  const tail = useJobTail(job, running && !exp && job.progress == null && !said, { tail: 20, every: 3000 }).lines.filter((l) => l.trim());
+  const bar = barOf(tail.at(-1));
+  const drew = useCallback((any: boolean) => onDrawn?.(job.id, any), [onDrawn, job.id]);
 
   const stop = running && <button className="btn sm ghost" disabled={job.detail === "cancelling" || !!job.stopping}
     onClick={() => api.post(`/api/job/${job.id}/cancel?keep=1`).catch(toastError)}>{job.stopping ? "Stopping at next step…" : job.detail === "cancelling" ? "Stopping…" : "Stop"}</button>;
@@ -142,15 +149,22 @@ export function LiveRun({ job }: { job: Job }) {
             <i style={{ width: `${job.progress! * 100}%` }} /></div>
           {job.progress_of && <span className="lr-pulse" style={{ gridColumn: "1 / -1" }}>of {job.detail && job.detail !== "cancelling" ? job.detail : job.progress_of}</span>}
         </div>
+      ) : bar && !said ? (
+        <div className="lr-bar-wrap">
+          <b className="lr-pct">{bar.pct}%</b>
+          <div className="lr-bar" role="progressbar" aria-label={bar.label || "This part"} aria-valuenow={bar.pct} aria-valuemin={0} aria-valuemax={100}>
+            <i style={{ width: `${bar.pct}%` }} /></div>
+          <span className="lr-pulse" style={{ gridColumn: "1 / -1" }}>{bar.label || "This part"}: {bar.done} of {bar.of}{bar.left && <span> · {bar.left} left in this part</span>}</span>
+        </div>
       ) : (
-        <p className="lr-pulse">{job.detail && job.detail !== "cancelling" ? job.detail : running ? "Started, no progress reported yet" : job.state}</p>
+        <p className="lr-pulse">{said || (!running ? job.state : tail.length ? "Running" : "Started, nothing printed yet")}</p>
       )}
       {job.counts && <div className="lr-figs">
         <div className="lr-fig good"><b>{job.counts.kept}</b><span>kept</span></div>
         <div className="lr-fig"><b>{job.counts.tried}</b><span>tried</span></div>
         <div className="lr-fig bad"><b>{Object.values(job.counts.dropped).reduce((a, b) => a + b, 0)}</b><span>dropped</span></div>
       </div>}
-      <TrainCharts job={job} only="main" />
+      <TrainCharts job={job} only="main" onDrawn={drew} />
       {job.error && <p className="lr-pulse warn">{whyInShort(job)}</p>}
       <Pulse job={job} now={now} connected={connected} />
       <Foot job={job} />

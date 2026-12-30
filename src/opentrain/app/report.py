@@ -106,13 +106,9 @@ def collect(directory: Path, *, names: bool = False) -> dict[str, Any]:
 
     ledger = read_jsonl(state / "runs" / "ledger.jsonl", tolerant=True)
     if ledger:
-        spent: dict[str, float] = {}
-        for e in ledger:  # a reservation counts at what it settled for; an open one at its estimate
-            if e.get("op") in ("reserve", "settle"):
-                spent[e["id"]] = float(e.get("usd") or 0)
-            elif e.get("op") == "release":
-                spent[e["id"]] = 0.0
-        out["spent_usd"] = round(sum(spent.values()), 2)
+        from opentrain.kernel.spend import Ledger
+
+        out["spent_usd"] = round(Ledger(state).committed(), 2)
 
     db = state / "opentrain.db"
     if db.exists():

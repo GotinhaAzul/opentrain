@@ -558,13 +558,6 @@ def test_training_that_is_on_no_step_of_the_plan_is_counted(tmp_path):
     assert [j["job_id"] for j in plan.show(p, "ses_a")["beyond"]] == ["job_t"]
 
 
-def test_a_step_named_in_shorthand_is_named_back_and_a_plain_one_is_not(tmp_path):
-    p = _project(tmp_path)
-    out = plan.set_plan(p, "ses_a", "r", [{"kind": "command", "label": "Render base / V2@100 0.75 / V2@296 0.5"},
-                                          {"kind": "eval", "label": "Score Qwen3.5-9B on good/bad pairs"}])
-    assert "V2@100" in out["names"] and "good/bad" not in out["names"]
-
-
 def test_a_score_older_than_the_last_training_says_so_and_stays_done(tmp_path):
     p = _two_commands(tmp_path)
     for n, (step, state) in enumerate((("s1", "succeeded"), ("s2", "succeeded"), ("s1", "succeeded"), ("s2", "cancelled"))):
@@ -634,3 +627,20 @@ def test_a_broken_eval_stays_failed_when_the_training_before_it_runs_again(tmp_p
     s2 = next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == "s2")
     assert (s2["state"], s2["error"]) == ("failed", "the grader broke")
     assert s2.get("behind") == ("s1" if retrain == "succeeded" else None)
+
+
+def test_a_step_nobody_named_is_called_what_its_run_is_called(tmp_path):
+    import time as _time
+
+    from opentrain.kernel.proposals import Proposals
+
+    p = _project(tmp_path)
+    p.services = {}
+    p.services["proposals"] = props = Proposals(p)
+    props.grants["ses_a"] = [{"source": "prp_000abc123456", "needs": ["job.start", "spend"], "cap_usd": 3.0,
+                              "spent_usd": 0.0, "until": _time.time() + 60}]
+    plan.set_plan(p, "ses_a", "own-model", STEPS)
+    row = plan.require(p, "ses_a", "command")
+    p.store.create("job", {"id": "job_x", "state": "running", "kind": "command", "session_id": "ses_a", "title": "Score in five languages"})
+    plan.link(p, "ses_a", row, "job_x")
+    assert next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == row)["label"] == "Score in five languages"

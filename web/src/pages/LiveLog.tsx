@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Job } from "../api";
+import { settleBars } from "../logBar";
 import { useJobTail } from "./JobPhase";
 
 // The log of the job in front of you, on the Live page itself: newest lines at the bottom, times in a quiet
 // column, passes and failures coloured, following along while you are at the bottom and holding still when
 // you scroll up to read. The whole log stays one click away.
 
-const TAIL = 200;
+const TAIL = 1000; // a progress bar can fill hundreds of lines, shown as one
 type Kind = "ok" | "bad" | "warn" | "";
 type Line = { key: number; time: string; text: string; kind: Kind };
 
@@ -28,21 +29,25 @@ function logJob(jobs: Job[]): Job | undefined {
   return [...jobs].sort((a, b) => (b.time?.ended || 0) - (a.time?.ended || 0))[0];
 }
 
-export function LiveLog({ jobs, children }: { jobs: Job[]; children: React.ReactNode }) {
+/** ``open``: whether a job has nothing drawn above, so that its log is what there is to look at. Opening or closing it by
+ *  hand holds from then on. */
+export function LiveLog({ jobs, open }: { jobs: Job[]; open: (job: Job) => boolean }) {
+  const [byHand, setByHand] = useState<boolean | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const job = jobs.find((j) => j.id === pick && j.state === "running") ?? logJob(jobs);
   const running = job?.state === "running";
   const res = useJobTail(job, true, { tail: TAIL, every: 2000 });
-  const lines = useMemo(() => res.lines.map(parse).filter((l) => l.text), [res.lines]);
+  const lines = useMemo(() => settleBars(res.lines.map(parse).filter((l) => l.text), (l) => l.text), [res.lines]);
   const body = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
 
   useEffect(() => {
     const el = body.current;
     if (el && follow) el.scrollTop = el.scrollHeight;
-  }, [lines, follow, job?.id]);
+  }, [lines, follow, job?.id, byHand]);
 
   if (!job) return null;
+  const shown = byHand ?? open(job);
   const onScroll = () => {
     const el = body.current;
     if (el) setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
@@ -53,11 +58,11 @@ export function LiveLog({ jobs, children }: { jobs: Job[]; children: React.React
   const preview = loading ? `Loading ${loading[2]} on ${loading[1]}`
     : latest?.text || job.detail || (running ? "Waiting for the first update…" : job.title);
   return (
-    <details className="live-more live-disclosure" onToggle={e => {
+    <details className="live-more live-disclosure" open={shown} onToggle={e => {
       const el = body.current;
       if (e.currentTarget.open && el && follow) el.scrollTop = el.scrollHeight;
     }}>
-      <summary>
+      <summary onClick={(e) => { e.preventDefault(); setByHand(!shown); }}>
         <span className="live-caption">Activity and logs</span>
         <span className="live-action"><span>View logs</span><span>Hide logs</span></span>
         <span className="live-preview">{preview}</span>
@@ -88,7 +93,6 @@ export function LiveLog({ jobs, children }: { jobs: Job[]; children: React.React
         ))}
       </div>
       </section>
-      {children}
       </div>
     </details>
   );

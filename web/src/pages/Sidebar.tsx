@@ -50,9 +50,7 @@ export default function Sidebar({ shown, side, route, onPick, onSearch }: {
   const { projects = [], here } = side;
   const page = route.page;
   const { filled } = useMenuSlot();
-  const focused = page === "c" && shown && filled;  // in a chat the sidebar is that chat's
-  const open = here?.recent.find((c) => c.id === side.open);
-  const others = projects.flatMap((p) => p.recent).filter((c) => c.id !== side.open && standing(c, side.seen) === "need").length;
+  const focused = page === "c" && shown && filled;  // in a chat its menu is here, over the chats
   const [adding, setAdding] = useState(false);
   const [pickNote, setPickNote] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
@@ -133,13 +131,7 @@ export default function Sidebar({ shown, side, route, onPick, onSearch }: {
           <kbd>{mac ? "⌘K" : "Ctrl K"}</kbd></button>
       </div>
 
-      {focused && <>
-        <button className="side-switch" onClick={onSearch} aria-haspopup="dialog" title={`Switch chat (${mac ? "⌘" : "Ctrl+"}K)`}>
-          <span>{open ? displayTitle(open.title, "This chat") : "This chat"}</span>{others > 0 && <i title="Another chat needs you" />}
-          <svg viewBox="0 0 10 14" width="9" height="13" aria-hidden="true"><path d="M2 5 5 2l3 3 M2 9l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg></button>
-        <div className="side-menu" ref={offerMenuSlot} />
-      </>}
-      {!focused && <>
+      {focused && <div className="side-menu" ref={offerMenuSlot} />}
       <div className="side-k">Projects
         <button className="side-act" title="Add a project" aria-label="Add a project" onClick={() => void pick()}>+</button></div>
       {adding && <AddFolder note={pickNote} onClose={() => { setAdding(false); setPickNote(null); }} />}
@@ -149,7 +141,6 @@ export default function Sidebar({ shown, side, route, onPick, onSearch }: {
           {showHidden ? "Hide these again" : `Show ${hidden.length} hidden project${hidden.length > 1 ? "s" : ""}`}</button>
       )}
       {showHidden && <div className="side-hidden">{hidden.map((p) => group(p, hidden))}</div>}
-      </>}
 
       <div className="side-foot">
         <a className="side-row" aria-current={page === "settings" ? "page" : undefined} href="#/settings" onClick={onPick}>

@@ -6,11 +6,6 @@ says so here.
 
 ## [Unreleased]
 
-- Training shows a script that reported a training loss even when the agent named no method for it. Those runs, and what
-  they cost, were missing from the page.
-- A run is joined to the work that names its folder in a command: training that goes on from it says so, and its scoring is listed under it.
-- With one training run, Training opens on it. The list comes with the second.
-
 ## [0.4.0] - 2026-12-30
 
 The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to install first.
@@ -40,8 +35,15 @@ The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to
 - Beside a chat, Live has pages for its training runs, evaluations, data, recipe, notes and logs, all from what that
   chat did. A chat no longer sees or changes another chat's work, except the general check, which is shared and locked.
 - Home is one question, the message box and what needs you or is running.
-- Cmd/Ctrl+K, or the chat's name, switches chats: it shows what each one is on and what its agent said last, and you
-  can reply from there.
+- In a chat the sidebar has that chat's pages on top, with every chat still listed under them.
+- A graph with no values yet is not drawn. The run's log is open there instead, and a script's own progress bar is its progress.
+- Work is listed under a training run by what was recorded and by run ids, never by a model's name found in a command.
+- Training shows a script whose loss was read more than once even when the agent named no method for it. Those runs, and
+  what they cost, were missing from the page.
+- Work given a file from a run's folder is joined to that run: training that goes on from it says so, and its scoring is
+  listed under it.
+- With one training run, Training opens on it. The list comes with the second.
+- The spend limit counts the same total you are shown, including scripts nobody priced, while they run.
 - What the app and the agent called a "job" is now a "run". Commands (`ot jobs`), ids and the API keep their names.
 
 ### Fireworks: free training, and coding traces

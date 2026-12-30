@@ -11,7 +11,7 @@ A job is placed by what the records show, never by its title:
   full run after that step's smoke run, is the next update of an RL run, or runs inside a job (a ladder) of it.
   Going on from a *finished* run's model opens a new run, which says what it came from (``parent``).
 * it does not train: it belongs to each run whose model, trainer job or output folder it names (as its model, in
-  its inputs, or in its command, as a name or as a path). One job can score two runs' models: it belongs to both, and its cost is shared.
+  its inputs, by its id in its command, or a file it read from the folder the run saved in). One job can score two runs' models: it belongs to both, and its cost is shared.
 * nothing ties it to a run: it is the chat's other work, and is listed as that.
 
 Every link keeps its reason (``why``). A job's links are written on it when it ends (``stamp``, ``job["run_links"]``),
@@ -37,10 +37,8 @@ log = logging.getLogger("opentrain.training_runs")
 
 ENDED = ("succeeded", "failed", "cancelled")
 TOKEN = re.compile(r"[\w.\-]+")
-WORD = re.compile(r"[^\s\"'`=;|&<>()]+")
-"""A word of a command that may be a path."""
-TRAINING = re.compile("train|tune")
-"""A phase a script declares while it trains."""
+RULE = 2
+"""How a job's kept links were worked out: by the records alone. Links kept by an older way are worked out again."""
 OUTPUTS = "outputs.json"
 """A file a script may write in its output folder to say what it made (``declared``)."""
 CODE = (".py", ".sh", ".yaml", ".yml", ".toml")
@@ -48,19 +46,12 @@ CODE = (".py", ".sh", ".yaml", ".yml", ".toml")
 
 
 def trains(job: dict[str, Any]) -> bool:
-    """The job changes a model: a trainer's job, a ladder, or a script that says its method or reports a training loss.
-    A loss is a training's when it was read more than once (one is a result) and, if the script names its phases, one
-    of them is training."""
+    """The job changes a model: a trainer's job, a ladder, or a script that says its method or whose loss was read
+    more than once (one reading is a result). What it calls its phases decides nothing."""
     if job.get("kind") in ("train", "ladder"):
         return True
-    if job.get("kind") != "command":
-        return False
-    if job.get("method"):
-        return True
-    seen = _dict(job.get("steps_seen"))
-    phases = [p for p in seen.get("phases") or [seen.get("phase")] if p]
-    return max(int(job.get("loss_readings") or 0), len(job.get("curve") or [])) > 1 and (
-        not phases or any(TRAINING.search(str(p)) for p in phases))
+    return job.get("kind") == "command" and bool(
+        job.get("method") or max(int(job.get("loss_readings") or 0), len(job.get("curve") or [])) > 1)
 
 
 def _smoke(job: dict[str, Any]) -> bool:
@@ -88,33 +79,18 @@ def _read(job: dict[str, Any]) -> list[str]:
     return [_path(p) for p in (lin.get("parent_checkpoint"), *(i.get("path") for i in lin.get("inputs") or [])) if p]
 
 
-def _full(p: Any, job: dict[str, Any]) -> str:
-    """A path as the job's command means it, from the folder it ran in; "" when that is not known."""
-    text, cwd = str(p or ""), str(job.get("workdir") or "")
-    if not text or "://" in text or not (cwd or text.startswith(("/", "~"))):
+def _folder(job: dict[str, Any]) -> str:
+    """The folder a job was told to save in, as a full path; "" when it was given none, or one that holds the folder it ran
+    in, which other work's files are in too."""
+    out, cwd = str(job.get("output_dir") or ""), str(job.get("workdir") or "")
+    if not out or "://" in out or not (cwd or out.startswith(("/", "~"))):
         return ""
-    return _path(os.path.normpath(os.path.join(cwd, os.path.expanduser(text))))
+    out = _path(os.path.normpath(os.path.join(cwd, os.path.expanduser(out))))
+    return "" if cwd and _inside(_path(os.path.normpath(cwd)), out) else out
 
 
 def _inside(p: str, folder: str) -> bool:
     return p == folder or p.startswith(folder.rstrip("/") + "/")
-
-
-def _folders(job: dict[str, Any]) -> set[str]:
-    """Where the job saves: the folder it was given and the one its command names. Never one that holds the folder it
-    ran in, which other work's files are in too."""
-    from opentrain.kernel.script_run import output_from_command
-
-    cwd = _full(job.get("workdir"), job)
-    said = (_full(p, job) for p in (job.get("output_dir"), output_from_command(job.get("command"))))
-    return {f for f in said if f and not (cwd and _inside(cwd, f))}
-
-
-def _paths_named(job: dict[str, Any]) -> list[str]:
-    """The paths in a job's command, in order, but for where it saves itself."""
-    own = _folders(job)
-    found = (_full(w, job) for w in WORD.findall(str(job.get("command") or "")) if not w.startswith("-"))
-    return [p for p in dict.fromkeys(found) if p and not any(_inside(p, f) or _inside(f, p) for f in own)]
 
 
 def _dict(x: Any) -> dict[str, Any]:
@@ -152,11 +128,16 @@ def _there(p: Path) -> bool:
         return False
 
 
+def _ids(job: dict[str, Any]) -> set[str]:
+    """The ids OpenTrain or the trainer gave the job: each names one job and nothing else."""
+    return {str(x) for x in (job.get("backend_job"), job.get("run_key"), job.get("id"), _dict(job.get("result")).get("job_id")) if x}
+
+
 def names_of(job: dict[str, Any], versions: list[dict[str, Any]]) -> set[str]:
     """The names by which other work can call what a training job made: the trainer's id for it, its output folder's
     key, and the versions made from it."""
     r = _dict(job.get("result"))
-    ids = {str(x) for x in (job.get("backend_job"), job.get("run_key"), job.get("id"), r.get("job_id")) if x}
+    ids = _ids(job)
     made = {str(x) for x in (job.get("version"), r.get("version")) if x}
     for v in versions:
         if v.get("training_job_id") in ids or _dict(v.get("origin")).get("job_id") in ids or v.get("version") in made:
@@ -174,6 +155,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
     runs: dict[str, dict[str, Any]] = {}
     by_job = {j["id"]: j for j in jobs}
     names: dict[str, str] = {}   # what a run made -> the run
+    ids: dict[str, str] = {}     # the id of a training job -> its run
     wrote: dict[str, str] = {}   # a file -> the run whose training wrote it last
     folders: dict[str, str] = {}  # a folder -> the run whose training saved in it last
     other: list[str] = []
@@ -185,8 +167,10 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
         r["jobs"].append({"id": j["id"], "trains": trains(j), "why": why})
         if trains(j):
             names.update(dict.fromkeys(names_of(j, versions), run))
+            ids.update(dict.fromkeys(_ids(j), run))
             wrote.update(dict.fromkeys(_wrote(j), run))
-            folders.update(dict.fromkeys(_folders(j), run))
+            if f := _folder(j):
+                folders[f] = run
 
     def made(j: dict[str, Any], of: list[str]) -> None:
         """A merge or an export of one run: the model it says it made is that run's."""
@@ -213,16 +197,14 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
             if m in names:
                 out.setdefault(names[m], f"works on {m}")
         for p in _read(j):
-            hit = wrote.get(p) or names.get(p) or next((names[x] for x in Path(p).parts if x in names), None)
+            hit = wrote.get(p) or names.get(p) or next((ids[x] for x in Path(p).parts if x in ids), None)
             if hit:
                 out.setdefault(hit, f"reads {Path(p).name}, which this run wrote")
-        said = {t.strip(".") for t in TOKEN.findall(str(j.get("command") or ""))}
-        for t in sorted(said & set(names)):
-            if not (t.isdigit() or len(t) < 2):
-                out.setdefault(names[t], f"its command uses {t}")
-        for p in _paths_named(j):
-            if hit := max((f for f in folders if _inside(p, f)), key=len, default=None):
-                out.setdefault(folders[hit], f"works from the folder this run saved in: {Path(p).name}")
+            elif held := max((f for f in folders if _inside(p, f)), key=len, default=None):
+                out.setdefault(folders[held], f"reads {Path(p).name}, from the folder this run saved in")
+        # a command is free text: only an id in it is a record of a run. A model's name there ("v1") may be anything
+        for t in sorted({t.strip(".") for t in TOKEN.findall(str(j.get("command") or ""))} & set(ids)):
+            out.setdefault(ids[t], f"its command uses {t}")
         return list(out.items())
 
     def place(j: dict[str, Any]) -> tuple[str, str, str | None]:
@@ -258,7 +240,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
     for j in sorted(jobs, key=lambda j: (_at(j), j["id"])):
         if j.get("kind") == "subagent":
             continue  # the agent's own work (a review, a search): never a step of a run
-        kept = [x for x in j.get("run_links") or [] if isinstance(x, dict) and x.get("run")]
+        kept = [x for x in j.get("run_links") or [] if isinstance(x, dict) and x.get("run")] if j.get("links_rule") == RULE else []
         if kept:
             for x in kept:
                 add(x["run"], j, x.get("why") or "", x.get("parent"))
@@ -320,7 +302,7 @@ def stamp(project: Any, job_id: str) -> None:
     logged and changes nothing else."""
     try:
         j = project.store.get("job", job_id)
-        if not j or not j.get("session_id") or j.get("run_links") or j.get("kind") == "subagent":
+        if not j or not j.get("session_id") or (j.get("run_links") and j.get("links_rule") == RULE) or j.get("kind") == "subagent":
             return
         roots = _roots(project)
         chat = roots.get(j["session_id"], j["session_id"])
@@ -331,7 +313,7 @@ def stamp(project: Any, job_id: str) -> None:
         # what a script imports is read now: tomorrow the file may say something else
         used = by_script(j) if j.get("kind") == "command" and trains(j) else None
         if links or said or used:
-            project.store.update("job", job_id, {**({"run_links": links} if links else {}),
+            project.store.update("job", job_id, {**({"run_links": links, "links_rule": RULE} if links else {}),
                                                  **({"declared": said} if said else {}),
                                                  **({"trained_with": used} if used else {})})
     except Exception:  # noqa: BLE001
@@ -556,7 +538,7 @@ def _count(path: str, changed: float, size: int) -> int:
 
 def _steps(job: dict[str, Any], seen: dict[str, Any], part: dict[str, Any]) -> dict[str, Any] | None:
     """How far it trained. A trainer reports only some steps, so its last report can be short of a run that did finish."""
-    if job.get("kind") != "train" and not (seen.get("declared") and TRAINING.search(str(seen.get("phase") or ""))):
+    if job.get("kind") != "train" and not (seen.get("declared") and re.search("train|tune", str(seen.get("phase") or ""))):
         return None  # a script's count is of training only when it said so: it may be rows prepared, or answers scored
     of = part.get("of") or seen.get("total")
     done = part.get("step") or (seen.get("last") or [0, None])[1]

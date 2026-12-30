@@ -354,6 +354,10 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
   useEffect(() => { document.title = chatTitle || "OpenTrain"; }, [chatTitle]);
 
   const running = jobs.filter((j) => j.state === "running");
+  // to the chat the work is in: the one on screen when it is there, else the newest
+  const chatOf = (j: Job) => j.chat_id ?? j.session_id;
+  const atWork = running.find((j) => chatOf(j) === sid) ?? [...running].sort((a, b) => (b.time?.created || 0) - (a.time?.created || 0))[0];
+  const runningHref = atWork && chatOf(atWork) ? chatHref(chatOf(atWork)!) : "#/jobs";
   const mac = /Mac|iP(hone|ad)/.test(navigator.platform || navigator.userAgent);
   const needs = [...needsYou];
   const needsHref = needs[0] ? `#/c/${encodeURIComponent(needs[0])}` : open[0] ? `#/a/${encodeURIComponent(open[0].id)}` : "#/";
@@ -403,7 +407,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
           <ProjectName root={board?.project.directory || status?.project?.directory} folder={status?.project?.folder} fallback={status?.project?.name || name} />
           {board?.dataset && <span className="ds" title="the dataset in focus">{board.dataset}</span>}
           <span className="grow" />
-          {running.length > 0 && <a className="busy-t" href={sid ? chatHref(sid) : "#/jobs"}><span className="dot busy" /> {running.length} running</a>}
+          {running.length > 0 && <a className="busy-t" href={runningHref}><span className="dot busy" /> {running.length} running</a>}
           {needs.length > 0 && <a className="needs-t" href={needsHref} title={[
             ...Object.values(plans).filter((p) => p && !p.approved && needsYou.has(p.session_id)).map((p) => `a plan to approve (${sessions.find((x) => x.id === p!.session_id)?.title || "a chat"})`),
             ...open.map((a) => a.decision?.question || a.title),
