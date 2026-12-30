@@ -14,6 +14,7 @@ The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to
 - When a trainer's package is missing, OpenTrain gives the command that adds it to the copy that is running. It always
   said `pip install`, which does nothing for a copy started with `uvx` or installed with `uv tool install`.
 - The first-run usage event also says whether the package came from PyPI, git or this machine.
+- On Linux, `opentrain stop` and `restart` recognise a busy server also when `ps` cuts long command lines.
 
 ### OpenTrain's research comes first, and the chat shows it is still running
 - Until `recipe design` files a recipe, a plan that trains and every job that trains (paid, or free on this machine
