@@ -456,3 +456,24 @@ def test_doing_better_on_practice_is_not_better_until_the_test_says_so(project):
     for i, (who, good) in enumerate((("org/base", 10), ("mine", 38))):
         score(project, f"eval_{i}", who, good, slice="practice", session_id=project.sid)
     assert tr.runs(project)["runs"][0]["score"]["verdict"] == "practice"
+
+
+def test_a_real_script_that_prints_a_loss_and_then_scores_is_a_run_and_the_next_one_continues_it(live):
+    """Through the launcher and the page's own route: no method is named, and the second starts from the first's folder."""
+    from harness import NO_GRAPH
+
+    c = live.client(live.proj)
+    (live.proj / "fit.py").write_text(
+        "import os, sys\nos.makedirs(sys.argv[1], exist_ok=True)\nopen(sys.argv[1] + '/adapter.bin', 'w').write('x')\n"
+        "for i in (1, 2, 3):\n    print(f'OPENTRAIN_METRIC step={i} total=3 phase=train loss={1 / i:.3f}', flush=True)\n"
+        "print('OPENTRAIN_METRIC step=1 total=1 phase=eval acc=0.5', flush=True)\n")
+    ids = []
+    for out, more in (("runs/a", ""), ("runs/b", " --init runs/a/adapter.bin")):
+        r = c.post("/api/outside/call", {"name": "job_command", "input": {
+            "view": NO_GRAPH, "title": out, "command": f"python3 fit.py {out}{more}", "output_dir": out}})
+        assert not r["is_error"], r["output"]
+        ids.append(r["output"].split("run ")[1].split(" ")[0])
+        done = c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": ids[-1], "timeout": 30}})
+        assert json.loads(done["output"])["state"] == "succeeded"
+    b, a = c.get("/api/training")["runs"]
+    assert [a["main_job"], b["main_job"]] == ids and b["parent"] == a["id"] and a["trend"]["of"] == "loss"
