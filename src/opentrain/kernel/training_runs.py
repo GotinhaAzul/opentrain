@@ -222,7 +222,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
                 out.setdefault(names[t], f"its command uses {t}")
         for p in _paths_named(j):
             if hit := max((f for f in folders if _inside(p, f)), key=len, default=None):
-                out.setdefault(folders[hit], f"its command uses {Path(p).name}, from the folder this run saved in")
+                out.setdefault(folders[hit], f"works from the folder this run saved in: {Path(p).name}")
         return list(out.items())
 
     def place(j: dict[str, Any]) -> tuple[str, str, str | None]:
