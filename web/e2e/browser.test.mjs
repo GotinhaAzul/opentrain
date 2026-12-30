@@ -544,6 +544,11 @@ test("steps stopped and run again say running, then done, in the list and in the
   await also.getByText("not on a step yet").waitFor();
   await also.getByText("could be: Screen the models or Score the rival").waitFor();
   await also.getByText("Install the packages").waitFor();
+  // approved in the chat, not on the plan: its steps show the same, and nothing asks for an OK that was given
+  plan.steps[1] = { ...plan.steps[1], label: "Score the rival again" };
+  Object.assign(plan, { approved: false, waiting: false });
+  await board.getByText("Score the rival again").first().waitFor({ timeout: 20000 });
+  assert.equal(await p.getByRole("button", { name: /Approve/ }).count(), 0);
   await p.close();
 });
 

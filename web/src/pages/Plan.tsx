@@ -24,7 +24,7 @@ const FINISHED = new Set(["succeeded", "failed", "cancelled"]);
 export type Station = { id: string; label: string; state: "done" | "unseen" | "failed" | "stopped" | "running" | "todo" | "skipped" };
 
 /** Whether a chat's plan waits for the person's go-ahead. */
-export const planPending = (p: Plan | null | undefined): p is Plan => !!p && !p.approved && p.steps.length > 0;
+export const planPending = (p: Plan | null | undefined): p is Plan => !!p && !p.approved && p.waiting !== false && p.steps.length > 0;
 
 /** The plan's live data for one chat: loaded, refetched on its plan and job events and, while a step runs, every
  *  few seconds (a running job's cost and log move without events). */
@@ -80,7 +80,7 @@ export function PlanView({ sid }: { sid: string }) {
     );
   }
 
-  const pending = !plan.approved;
+  const pending: boolean = planPending(plan);
   const toggle = (id: string) => setDropped((cur) => {
     const n = new Set(cur);
     if (n.has(id)) n.delete(id); else n.add(id);
@@ -117,7 +117,7 @@ export function PlanView({ sid }: { sid: string }) {
       </header>
 
       {plan.readiness && (plan.readiness.needs_you.length > 0 || plan.readiness.set_up_later.length > 0)
-        && <Setup r={plan.readiness} approved={plan.approved} />}
+        && <Setup r={plan.readiness} approved={!pending} />}
 
       <ol className="plan-card plan-steps">
         {steps.map((s, i) => (

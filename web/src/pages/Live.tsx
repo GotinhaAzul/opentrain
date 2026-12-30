@@ -184,7 +184,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const asked = asks.q.length + asks.p.length + asks.perms.length;
   // A plan waiting for the person's click, first time or after a revision: Live shows it with its Approve
   // button whenever it waits, since nothing past the approved steps runs until it is approved.
-  const pendingPlan = planPending(plan), planned = !!plan?.approved && plan.steps.length > 0;
+  const pendingPlan: boolean = planPending(plan), planned = !!plan && !pendingPlan && plan.steps.length > 0;
   const cut = !working && agent !== "waiting" && finish === "interrupted";
   // the recipe agent works in its own chat: while it designs, its real steps are this chat's status
   const designing = sessions.filter((s) => s.parent_id === sid && s.agent === "recipe")
@@ -197,7 +197,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const { main, recipe: filed, earlier } = livePages(artifacts, sid);
   const recipe = filed ?? (main?.kind === "recipe_design" ? main : null);
   // a failure its step already says is not said twice; a smoke run or a check that broke is not where the step stands
-  const onStep = new Set(plan?.approved ? plan.steps.filter((s) => !s.unfiled && !s.of && (s.state === "failed" || s.last_try === "failed")).flatMap((s) => [s.job_id, ...(s.all_runs ?? []).map((r) => r.job_id)]) : []);
+  const onStep = new Set(planned ? plan.steps.filter((s) => !s.unfiled && !s.of && (s.state === "failed" || s.last_try === "failed")).flatMap((s) => [s.job_id, ...(s.all_runs ?? []).map((r) => r.job_id)]) : []);
   const failures = openFailures(mine, plan).filter((j) => !onStep.has(j.id));
   const spot = spotOf({ planPending: pendingPlan, decisions, jobs: mine, plan, data: dataPages, scores: scorePages,
     notes: main === recipe ? null : main, recipe });
@@ -272,7 +272,7 @@ export function ChatLive({ sid, page = "", arg, pages = [], onContent, onShow }:
   const overview = <>
     {news && <div className="live-new-wrap"><button className="live-new" onClick={showNew}>{news} ↑</button></div>}
     {(asked > 0 || decisions.length > 0) && <Waiting page={asked ? undefined : decisions[0]} />}
-    {plan?.approved && plan.steps.length > 0 && <PlanList sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
+    {planned && <PlanList sid={sid} plan={plan} jobs={mine} full={fullPlan} setFull={setFullPlan} />}
     {pendingPlan && <PlanView sid={sid} />}
     {status}
     {running.some((j) => !isResearch(j)) && <section className="live-evidence" aria-label="Current work">

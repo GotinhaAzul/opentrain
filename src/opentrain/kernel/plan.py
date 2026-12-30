@@ -106,6 +106,16 @@ def finished_at(project: Any, rec: dict[str, Any]) -> float | None:
     return max((float((j.get("time") or {}).get("ended") or j.get("updated") or 0) for j in ends), default=None)
 
 
+def waiting(rec: dict[str, Any], planned: list[dict[str, Any]]) -> bool:
+    """The plan has something for the person to approve: a kept step that is neither running nor done (a run they said yes
+    to in the chat may be on it already, before the plan was approved), or one whose approval covers more than its run."""
+    if rec.get("approved"):
+        return False
+    kept = [g for g in planned if not g["step"].get("skipped")]
+    return not kept or any(g["step"].get("approves") or (standing(g["step"], g["runs"]) or {}).get("state") in (None, *ENDED_BADLY)
+                           for g in kept)
+
+
 def is_loose(s: dict[str, Any]) -> bool:
     """A row for a job that is on no planned step: it runs under the plan's approval, and which step it is for is not
     known yet (``fits``: the steps it could be). ``refile`` puts it on one. A proposal's own row (``p...``) is a step."""
@@ -952,7 +962,7 @@ def _require(project: Any, sid: str, kind: str, smoke: bool, about: str | None, 
     proposal = _approved_proposal(project, sid, kind)
     if proposal is not None and (rec is None or not rec.get("approved")):
         # the person approved this very step through `propose`: that is the go-ahead, not a second gate to pass
-        return _proposal_step(project, sid, rec, kind, proposal)
+        return _proposal_step(project, rec, root, kind, smoke, about, prefer, named, proposal)
     from opentrain.kernel import autonomy
 
     by = autonomy.approver(project, sid)  # autonomous mode or `opentrain run --yes`: nobody waits on the person
@@ -970,6 +980,10 @@ def _require(project: Any, sid: str, kind: str, smoke: bool, about: str | None, 
             raise PlanError("Not run (plan gate): the plan is not approved, and in this unattended run (`opentrain "
                             "run` without --yes) nobody can approve it. Stop here and say what the plan needs; the "
                             "person can approve it in the app or rerun with --yes")
+        elif not waiting(rec, groups(project, rec)[0]):
+            raise PlanError("Not run (plan gate): what the person said yes to in the chat was one run, and it has "
+                            "started; the plan has no other step waiting for them. To clear it: `propose` this run, or "
+                            "set the plan again with it as a step")
         else:
             raise PlanError("Not run (plan gate): the plan is waiting for the person's approval in Live; "
                             "nothing paid runs before it. To clear it: end your turn and wait for the approval (do "
@@ -987,7 +1001,7 @@ def _require(project: Any, sid: str, kind: str, smoke: bool, about: str | None, 
     if not of_kind and proposal is not None:
         # the plan has no step of this kind, but the person approved this very job through `propose`: that is
         # their go-ahead for it, shown in the plan as an added step with its cap
-        return _proposal_step(project, sid, _record(project, sid) or rec, kind, proposal)
+        return _proposal_step(project, _record(project, sid) or rec, root, kind, smoke, about, prefer, named, proposal)
     if not of_kind:
         raise PlanError(f"Not run (plan scope): the approved plan has no step of this kind ({kind}: "
                         f"{KINDS.get(kind, kind)}), so the approval does not cover it. To clear it: {again}, with "
@@ -995,18 +1009,24 @@ def _require(project: Any, sid: str, kind: str, smoke: bool, about: str | None, 
     if all(s.get("skipped") for s in of_kind):
         raise PlanError(f"Not run (plan scope): the person removed this step ({of_kind[0]['label']}) from the plan; "
                         "do not run it")
+    row, fits = _file(project, rec, root, kind, smoke, about, prefer, named)
+    return row or _add_row(project, rec, root, kind, "Smoke run (a few steps, same shape)" if smoke else KINDS[kind].capitalize(),
+                           "added after approval" if smoke else "run again after approval", smoke, about,
+                           fits=[s["id"] for s in fits])
+
+
+def _file(project: Any, rec: dict[str, Any], root: str, kind: str, smoke: bool, about: str | None,
+          prefer: str | None, named: bool) -> tuple[str, list[dict[str, Any]]]:
+    """The row for a job that may run, whatever let it (the plan's approval, or a yes in the chat): on the step the call
+    named, the step its work item ran under, or the only step it can be for. ``("", the steps it could be)`` otherwise."""
     if named and prefer:  # the call named this step: bound to it, or refused; never another step of the kind
-        return _named_step(project, rec, kind, smoke, about, root, prefer)
+        return _named_step(project, rec, kind, smoke, about, root, prefer), []
     by_id = {s["id"]: s for s in rec["steps"]}
     known = by_id.get(_root(rec["steps"], prefer)) if prefer else None  # the step its work item already ran under
     if known is not None and not known.get("skipped") and not is_loose(known):
-        return _run_of(project, rec, root, known, kind, smoke, about)
+        return _run_of(project, rec, root, known, kind, smoke, about), []
     step, fits = _place(project, rec, root, kind, smoke, about)
-    if step is not None:
-        return _run_of(project, rec, root, step, kind, smoke, about)
-    return _add_row(project, rec, root, kind, "Smoke run (a few steps, same shape)" if smoke else KINDS[kind].capitalize(),
-                    "added after approval" if smoke else "run again after approval", smoke, about,
-                    fits=[s["id"] for s in fits])
+    return ("", fits) if step is None else (_run_of(project, rec, root, step, kind, smoke, about), [])
 
 
 def _unattended(project: Any, sid: str) -> bool:
@@ -1286,7 +1306,7 @@ def refile(project: Any, sid: str, job_id: str, step_id: str) -> dict[str, Any]:
                                         else ran if ran in KINDS else "command", "smoke": False}
         kind, smoke = work["kind"], bool(work.get("smoke"))
         steps = [{k: v for k, v in s.items() if k != "job_id"} if s is old else s for s in steps
-                 if not (s is old and s.get("added") and not str(s["id"]).startswith("p"))]
+                 if not (s is old and s.get("added"))]
         project.store.update("plan", rec["id"], {"steps": steps})
         rec = {**rec, "steps": steps}
         # scoring the base is not the step that scores a trained version, whoever files it there: a check beside it
@@ -1321,7 +1341,7 @@ def filed(project: Any, sid: str, job_id: str, named: bool) -> str:
     rec = _record(project, sid)
     steps = (rec or {}).get("steps") or []
     row = next((s for s in steps if s.get("job_id") == job_id), None)
-    if row is None or not rec.get("approved"):
+    if row is None:
         return ""
     if is_loose(row):
         if not row.get("fits"):
@@ -1484,7 +1504,7 @@ def show(project: Any, sid: str, active: list[dict[str, Any]] | None = None) -> 
             "goal": rec.get("goal") or "", "change": rec.get("change") or "",
             "brief": _resolved(project, sid, rec.get("brief") or {}), "assumes": rec.get("assumes") or [],
             **({"differs": rec["differs"]} if rec.get("differs") else {}),
-            "approved": bool(rec.get("approved")), "approved_at": rec.get("approved_at"),
+            "approved": bool(rec.get("approved")), "waiting": waiting(rec, planned), "approved_at": rec.get("approved_at"),
             "approved_by": rec.get("approved_by") if rec.get("approved") else None,
             "progress": progress(steps), "others": _others(project, rec, planned, loose, active_jobs(project) if active is None else active),
             "beyond": beyond(project, rec, planned),
@@ -1586,16 +1606,20 @@ def _approved_proposal(project: Any, sid: str, kind: str) -> dict[str, Any] | No
     return None
 
 
-def _proposal_step(project: Any, sid: str, rec: dict[str, Any] | None, kind: str, grant: dict[str, Any]) -> str:
-    """A plan step for a job the person approved through a proposal: the plan shows it, marked, with its cap."""
+def _proposal_step(project: Any, rec: dict[str, Any] | None, root: str, kind: str, smoke: bool, about: str | None,
+                   prefer: str | None, named: bool, grant: dict[str, Any]) -> str:
+    """The row for a job the person approved through a proposal. Their yes says that it may run; which step it is for is
+    settled as for any job (``_file``). Only a job no step of the plan is for gets a step of its own, with its cap."""
     step_id = f"p{grant['source'][-6:]}"
-    if rec is None:
-        return step_id  # no plan to show it in: the proposal itself is the record
-    if any(s["id"] == step_id for s in rec["steps"]):
-        return step_id
-    step = {"id": step_id, "kind": kind, "label": KINDS.get(kind, kind).capitalize()[:120],
-            "note": "approved through a proposal", "estimate_usd": grant.get("cap_usd") or 0.0, "minutes": None,
-            "skipped": False, "added": True, "then": []}
+    if rec is None or any(s["id"] == step_id for s in rec["steps"]):
+        return step_id  # with no plan to show it in, the proposal itself is the record
+    row, fits = _file(project, rec, root, kind, smoke, about, prefer, named)
+    if row:
+        return row
+    label, note = KINDS.get(kind, kind).capitalize(), "approved through a proposal"
+    if fits:
+        return _add_row(project, rec, root, kind, label, note, smoke, about, fits=[s["id"] for s in fits])
+    step = {"id": step_id, "kind": kind, "label": label[:120], "note": note, "estimate_usd": grant.get("cap_usd") or 0.0,
+            "minutes": None, "skipped": False, "added": True, "then": []}
     project.store.update("plan", rec["id"], {"steps": [*rec["steps"], step]})
     return step_id
-

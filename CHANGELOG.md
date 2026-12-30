@@ -39,6 +39,8 @@ The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to
 - A graph with no values yet is not drawn. The run's log is open there instead, and a script's own progress bar is its progress.
 - Work is listed under a training run by what was recorded and by run ids, never by a model's name found in a command.
 - The spend limit counts the same total you are shown, including scripts nobody priced, while they run.
+- A run you approved in the chat takes its own step of the plan. It was added as a second step, and the plan asked you
+  to approve the same run again.
 - What the app and the agent called a "job" is now a "run". Commands (`ot jobs`), ids and the API keep their names.
 
 ### Fireworks: free training, and coding traces

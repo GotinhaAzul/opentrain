@@ -193,9 +193,13 @@ def open_work(state: Path, *, followed: bool) -> dict[str, Any]:
     outlives = "" if followed else ("AND (json_extract(j.data, '$.backend_job') IS NOT NULL OR "
                                     "(json_extract(j.data, '$.kind')='command' AND json_extract(j.data, '$.pid') IS NOT NULL)) ")
     try:
-        plans = {r[0] for r in con.execute("SELECT session_id FROM object WHERE kind='plan' "
-                                           "AND NOT coalesce(json_extract(data, '$.approved'), 0) "
-                                           "AND json_array_length(data, '$.steps') > 0")}
+        # as ``plan.waiting`` says it: a kept step that is neither running nor done, or that approves more than its run
+        plans = {r[0] for r in con.execute(
+            "SELECT p.session_id FROM object p WHERE p.kind='plan' AND NOT coalesce(json_extract(p.data, '$.approved'), 0) "
+            "AND EXISTS (SELECT 1 FROM json_each(p.data, '$.steps') s WHERE NOT coalesce(json_extract(s.value, '$.skipped'), 0) "
+            "AND NOT coalesce(json_extract(s.value, '$.added'), 0) AND (json_extract(s.value, '$.approves') IS NOT NULL "
+            "OR NOT EXISTS (SELECT 1 FROM object j WHERE j.kind='job' AND j.id=json_extract(s.value, '$.job_id') "
+            "AND coalesce(json_extract(j.data, '$.state'), 'running') NOT IN ('failed', 'cancelled'))))")}
         jobs = {chat: {"kind": kind, "title": title, "progress": progress, **({"progress_of": of} if of else {})}
                 for chat, kind, title, progress, of in con.execute(
             "SELECT coalesce(s.parent_id, j.session_id), json_extract(j.data, '$.kind'), json_extract(j.data, '$.title'), "
