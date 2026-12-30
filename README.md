@@ -23,12 +23,13 @@ On OpenTrain Bench Lite it beat Claude Code on all five tasks in our [write-up](
 [![test](https://github.com/bandr-ai/opentrain/actions/workflows/test.yml/badge.svg)](https://github.com/bandr-ai/opentrain/actions/workflows/test.yml)
 ![python](https://img.shields.io/badge/python-3.11%E2%80%933.14-blue)
 [![license](https://img.shields.io/badge/license-Apache--2.0-green)](https://github.com/bandr-ai/opentrain/blob/main/LICENSE)
+[![discord](https://img.shields.io/badge/discord-join%20us-5865F2?logo=discord&logoColor=white)](https://discord.gg/UaUsnt3sre)
 
-[Quickstart](#quickstart) · [Set up with your agent](#let-your-agent-set-it-up) · [How it works](#how-it-works) · [Results](#results) · [Write-up](https://bandr.ai/write-up/opentrain/) · [Run it locally](#train-and-run-on-your-own-machine) · [Docs](https://github.com/bandr-ai/opentrain/blob/main/docs/REFERENCE.md)
+[Quickstart](#quickstart) · [Set up with your agent](#let-your-agent-set-it-up) · [How it works](#how-it-works) · [Results](#results) · [Write-up](https://bandr.ai/write-up/opentrain/) · [Run it locally](#train-and-run-on-your-own-machine) · [Docs](https://github.com/bandr-ai/opentrain/blob/main/docs/REFERENCE.md) · [Discord](https://discord.gg/UaUsnt3sre)
 
 </div>
 
-![OpenTrain planning, training and testing a small model on a Mac: 16 of 68 support emails right before, 68 of 68 after](https://raw.githubusercontent.com/bandr-ai/opentrain/main/docs/assets/demo.gif)
+![OpenTrain teaching a small model to answer shop questions with SQL on a Mac: 6 of 80 right before, 80 of 80 after](https://raw.githubusercontent.com/bandr-ai/opentrain/main/docs/assets/demo.webp)
 
 Post-training turns an open model into *your* model. It normally takes a team: someone to read the papers, someone
 to build the data, someone to run the GPUs, someone to say whether it really got better. OpenTrain does all of it.
