@@ -7,6 +7,7 @@ import Search from "./pages/Search";
 import Sidebar from "./pages/Sidebar";
 import { useSidebar } from "./sidebarData";
 import ModelsHome from "./pages/ModelsHome";
+import { planPending } from "./pages/Plan";
 import ModelPage from "./pages/ModelPage";
 import TasksPage from "./pages/TasksPage";
 import RecipesPage from "./pages/RecipesPage";
@@ -321,7 +322,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
     ...asks.questions.map((q) => q.session_id),
     ...asks.permissions.map((p) => p.session_id),
     ...asks.proposals.map((p) => p.session_id),
-    ...Object.values(plans).filter((p): p is Plan => !!p && !p.approved && sessions.some((s) => s.id === p.session_id))
+    ...Object.values(plans).filter((p): p is Plan => planPending(p) && sessions.some((s) => s.id === p.session_id))
       .map((p) => p.session_id),
     ...open.map((a) => a.session_id || ""),
   ]), [busy, asks, open, plans, sessions]);
@@ -409,7 +410,7 @@ function Workspace({ route, top, name, sideShown: shown, toggleSide, onAuthError
           <span className="grow" />
           {running.length > 0 && <a className="busy-t" href={runningHref}><span className="dot busy" /> {running.length} running</a>}
           {needs.length > 0 && <a className="needs-t" href={needsHref} title={[
-            ...Object.values(plans).filter((p) => p && !p.approved && needsYou.has(p.session_id)).map((p) => `a plan to approve (${sessions.find((x) => x.id === p!.session_id)?.title || "a chat"})`),
+            ...Object.values(plans).filter((p) => planPending(p) && needsYou.has(p.session_id)).map((p) => `a plan to approve (${sessions.find((x) => x.id === p!.session_id)?.title || "a chat"})`),
             ...open.map((a) => a.decision?.question || a.title),
           ].join(" · ")}>{needs.length > 1 ? `${needs.length} pending chats` : "1 pending chat"}</a>}
           <span className={`conn ${connected ? "" : "off"}`} title={connected ? "connected" : "reconnecting…"}><i /></span>

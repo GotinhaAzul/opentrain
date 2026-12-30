@@ -378,6 +378,8 @@ export type Plan = {
   session_id: string;
   recipe?: string | null;
   approved: boolean;
+  /** It has something for the person to approve: not when a yes in the chat already started all of it. */
+  waiting?: boolean;
   approved_at?: number | null;
   /** Who approved it: the person, or OpenTrain itself in autonomous mode. */
   approved_by?: "person" | "autonomous" | null;
