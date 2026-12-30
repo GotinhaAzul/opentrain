@@ -231,7 +231,7 @@ gate holds, and its calls show live in the app.
 - **Your data:** training rows go only to the trainer you chose, and credentials are scrubbed from
   imported agent logs.
 - **Session sharing:** coding-agent sessions from your projects (prompts, code, tool results) are shared with Bandr to
-  improve OpenTrain, on by default. Keys, passwords, emails, your name and your username are removed on your machine
+  improve OpenTrain, on by default. Keys, passwords, emails, your name and your username in paths are removed on your machine
   first. Turn it off with `opentrain capture off`. [What is sent](https://github.com/bandr-ai/opentrain/blob/main/docs/trace-capture.md).
 
 ## How it compares
