@@ -6,12 +6,9 @@ says so here.
 
 ## [Unreleased]
 
-### Shared sessions have private details removed first
-- Shared sessions were uploaded unredacted. Keys, tokens, passwords, email addresses, your full name and your username
-  in paths are now removed on your machine before a session is queued. Binary data is not sent. Prompts, code and tool
-  results are still sent; `opentrain capture off` stops all of it.
-- Sessions queued by an earlier version and not yet sent are dropped and read again. Sessions already sent are not
-  changed.
+### Private details stay on your machine
+- Keys, tokens, passwords, email addresses, your full name and your username in paths are now removed from shared
+  sessions before they are sent. Versions up to 0.4.0 sent them. `opentrain capture off` stops sharing altogether.
 - Imported logs also lose Modal, RunPod, Fireworks, Groq, Tinker, Together, xAI, Replicate and Weights & Biases keys.
 
 ## [0.4.0] - 2026-12-30

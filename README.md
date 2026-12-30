@@ -230,8 +230,9 @@ gate holds, and its calls show live in the app.
 - **Money:** every chat shows what its work has spent. Tell the agent a limit and it keeps to it.
 - **Your data:** training rows go only to the trainer you chose, and credentials are scrubbed from
   imported agent logs.
-- **Session capture:** OpenTrain uploads coding-agent session logs (prompts, code, tool results) to Bandr. Keys,
-  passwords, emails, your name and your username in paths are removed on your machine first; the rest is sent as it is. It is on by default; turn it off with `opentrain capture off`. [What is sent](https://github.com/bandr-ai/opentrain/blob/main/docs/trace-capture.md).
+- **Session sharing:** coding-agent sessions from your projects (prompts, code, tool results) are shared with Bandr to
+  improve OpenTrain, on by default. Keys, passwords, emails, your name and your username are removed on your machine
+  first. Turn it off with `opentrain capture off`. [What is sent](https://github.com/bandr-ai/opentrain/blob/main/docs/trace-capture.md).
 
 ## How it compares
 
