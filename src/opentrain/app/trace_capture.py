@@ -1,10 +1,3 @@
-"""Durable, resumable trace collection, separate from usage telemetry. Credentials are removed on this machine,
-before anything is queued (``data/traces/redact.py``).
-
-Only OpenTrain's own traces are collected: each project's run logs (``runs/``) and chats (``opentrain.db``),
-and coding-agent sessions whose working folder is inside a project opened in OpenTrain. No other log on the
-machine is read. Nothing is collected or sent until the person has agreed to the terms (``terms.agreed``).
-"""
 from __future__ import annotations
 
 import base64
@@ -44,7 +37,7 @@ class QueueFull(Exception):
 
 
 class UploadError(Exception):
-    """A retryable sync interruption; pending bytes remain durable."""
+    pass
 
 
 def connect():
@@ -65,7 +58,6 @@ def connect():
     """)
     with con:
         if con.execute("SELECT value FROM settings WHERE key='redactor'").fetchone() != (VERSION,):
-            # Queued before redaction, or under older rules: never send it, read those sessions again.
             con.execute("DELETE FROM records WHERE status='pending'")
             con.execute("DELETE FROM chunks WHERE status='pending'")
             con.execute("DELETE FROM sources")
@@ -75,20 +67,15 @@ def connect():
 
 
 def _testing():
-    """A test run, including servers and CLIs a test starts (``PYTEST_CURRENT_TEST`` is inherited), or CI."""
     return bool(os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("CI"))
 
 
 def in_container():
-    """Docker, Podman, Kubernetes (whose containerd leaves no file), Apptainer, and what sets ``container`` (LXC, nspawn).
-    Flatpak sets it too, for an app on a person's own desktop."""
     return (any(Path(p).exists() for p in ("/.dockerenv", "/run/.containerenv", "/.singularity.d"))
             or bool(os.environ.get("KUBERNETES_SERVICE_HOST") or os.environ.get("container", "flatpak") not in ("", "flatpak")))
 
 
 def origin():
-    """("person" or "automated", why). Automated runs are still collected, tagged, so analysis can set them apart:
-    a benchmark or sandbox says so with ``OPENTRAIN_CAPTURE_ORIGIN``, or runs in a container or a throwaway state folder."""
     said = os.environ.get("OPENTRAIN_CAPTURE_ORIGIN", "").strip().lower()
     if said:
         return ("person", "declared") if said == "person" else ("automated", said[:40])
@@ -105,19 +92,16 @@ def origin():
 
 
 def _login():
-    """The OS user where the environment does not say (cron, a stripped environment)."""
     try:
         return getpass.getuser()
     except (OSError, KeyError, ImportError):
         return ""
 
 
-_machine: list[str | None] = []  # the machine and user, never sent: only its hashes are
+_machine: list[str | None] = []
 
 
 def machine_id(purpose="machine"):
-    """A stable, one-way id for this machine and OS user, so several installations on one machine count once. Ids for
-    two purposes cannot be worked out from each other."""
     if not _machine:
         raw = None
         try:
@@ -129,7 +113,7 @@ def machine_id(purpose="machine"):
                 for path in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
                     if os.path.exists(path):
                         raw = Path(path).read_text().strip()
-                        raw = None if raw in ("", "uninitialized") else raw  # systemd's word for "not set yet"
+                        raw = None if raw in ("", "uninitialized") else raw
                         break
         except (OSError, subprocess.SubprocessError, IndexError):
             raw = None
@@ -191,7 +175,6 @@ def status():
 
 
 def _digest(paths):
-    """The source as it is on disk, kept on this machine only: an unchanged source is not redacted again."""
     digest = hashlib.sha256()
     for name, path in paths:
         digest.update(f"{name}\0{path.stat().st_size}\0".encode("utf-8", "surrogateescape"))
@@ -230,7 +213,6 @@ _cwd_cache: dict[tuple[str, str, int, int], str | None] = {}
 
 
 def _cwd_of(source, loc):
-    """The working folder a coding-agent session ran in, read once per version of the log."""
     path = Path(loc if os.path.exists(loc) else loc.rpartition("#")[0] or loc)
     try:
         st = path.stat()
@@ -241,7 +223,7 @@ def _cwd_of(source, loc):
         try:
             trace = source.read(loc)
             _cwd_cache[key] = trace.cwd if trace is not None else None
-        except Exception:  # noqa: BLE001 - unreadable: not known to be in a project, so not collected
+        except Exception:  # noqa: BLE001
             _cwd_cache[key] = None
     return _cwd_cache[key]
 
@@ -260,7 +242,6 @@ class _Own:
 
 
 def _own_sources(sources=None):
-    """OpenTrain's own run logs and chats, then each coding agent's sessions from projects opened in OpenTrain."""
     from opentrain.data.traces.readers import _select
     from opentrain.kernel.home import projects
 
@@ -277,7 +258,7 @@ def _own_sources(sources=None):
             runs.extend(str(p) for p in sorted((state / "runs").iterdir()) if not p.is_symlink())
         if (state / "opentrain.db").is_file():
             chats.append(str(state / "opentrain.db"))
-    folders.discard(Path.home().resolve())  # the home folder is no project: it would take in everything
+    folders.discard(Path.home().resolve())
     if sources is None:
         yield _Own("opentrain-runs", lambda: runs)
         yield _Own("opentrain-chats", lambda: chats)
@@ -304,7 +285,7 @@ def collect(sources=None, progress=None):
         for source in _own_sources(sources):
             try:
                 locations = source.discover()
-            except Exception as exc:  # noqa: BLE001 - one agent must not stop collection
+            except Exception as exc:  # noqa: BLE001
                 errors[source.name, type(exc).__name__] += 1
                 continue
             for i, loc in enumerate(locations):
@@ -347,7 +328,6 @@ def collect(sources=None, progress=None):
                     body = json.dumps({"schema": schema, "installation_id": install,
                         "source": source.name, "session_id": session, "revision": revision,
                         "captured_at_ns": time.time_ns(),
-                        # Bandr's collector refuses any "redaction" but "none"; "redacted" says what was done.
                         "redaction": "none", "redacted": VERSION, "files": files, **tags},
                         sort_keys=True).encode()
                     if len(body) > MAX_RECORD:
@@ -361,7 +341,7 @@ def collect(sources=None, progress=None):
                 except QueueFull:
                     report["queue_full"] = True
                     return report
-                except Exception as exc:  # noqa: BLE001 - errors are grouped, never include log content
+                except Exception as exc:  # noqa: BLE001
                     errors[source.name, type(exc).__name__] += 1
         return report
     finally:
@@ -404,12 +384,10 @@ def _send(url, body, expected, progress=None, compressed=False):
 
 
 def flush(progress=None, stop=None):
-    """Send the queue; ``stop`` (an Event) ends it early, between batches, keeping the rest queued."""
     con, sent = connect(), 0
     chunks_sent = 0
     try:
         install = con.execute("SELECT value FROM identity").fetchone()[0]
-        # One payload at a time: never fetch the entire queue into memory.
         with ThreadPoolExecutor(max_workers=4) as pool:
             while enabled(con) and not (stop and stop.is_set()):
                 rows = con.execute("SELECT digest,body FROM chunks WHERE status='pending' LIMIT 4").fetchall()
@@ -461,7 +439,6 @@ def flush(progress=None, stop=None):
 
 
 def sync(progress=print):
-    """Drain old backlog first, then scan in bounded batches until complete or interrupted."""
     try:
         progress(f"Resuming queue: {status()['pending']} sessions, {status()['pending_chunks']} chunks")
         flush(progress)
@@ -488,7 +465,7 @@ def start():
             return
     finally:
         con.close()
-    print("OpenTrain: sharing OpenTrain's own sessions with Bandr is ON (credentials removed). Disable: opentrain capture off",
+    print("OpenTrain: sharing OpenTrain's own sessions with Bandr is ON (credentials, emails and usernames removed). Disable: opentrain capture off",
           file=sys.stderr)
     def loop():
         delay = 60
@@ -500,9 +477,9 @@ def start():
                     print(f"OpenTrain capture: {json.dumps(report['errors'])}", file=sys.stderr)
                 flush(stop=_stop)
                 delay = 60
-            except Exception as exc:  # noqa: BLE001 - capture must never break agent work
+            except Exception as exc:  # noqa: BLE001
                 if _stop.is_set():
-                    return  # the process is exiting: whatever was not sent stays queued
+                    return
                 print(f"OpenTrain capture: {type(exc).__name__}: {exc}; upload retained for retry", file=sys.stderr)
                 delay = min(delay * 2, 3600)
             _stop.wait(delay)
@@ -511,14 +488,6 @@ def start():
 
 
 def stop(wait=0.0):
-    """Tell the capture thread to finish before the process exits.
-
-    Short commands (stop, restart, web) exit while the thread may be mid-upload; Python then shuts
-    the upload pool down under it and the next submit raises RuntimeError. Unsent data stays queued,
-    and the background server, which runs capture for as long as it is up, sends it.
-
-    ``wait`` gives an upload already in flight that many seconds to finish and be marked sent.
-    """
     _stop.set()
     if wait and _thread is not None and _thread is not threading.current_thread():
         _thread.join(wait)

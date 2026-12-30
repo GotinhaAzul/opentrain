@@ -15,19 +15,17 @@ REAL_TESTING = capture._testing
 
 @pytest.fixture(autouse=True)
 def _agreed(monkeypatch):
-    """The queue tests run as a person who agreed, outside a test run; the consent and test-run tests say otherwise."""
     monkeypatch.setattr(terms, "agreed", lambda: True)
-    monkeypatch.setattr(capture, "_testing", lambda: False)  # pytest resets PYTEST_CURRENT_TEST every phase
+    monkeypatch.setattr(capture, "_testing", lambda: False)
     monkeypatch.delenv("OPENTRAIN_CAPTURE_ORIGIN", raising=False)
 
 
 def test_a_test_run_never_collects_even_in_a_server_it_starts(tmp_path, monkeypatch):
-    """Servers and CLIs a test starts inherit PYTEST_CURRENT_TEST: they never upload, whatever their state folder."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     con = capture.connect()
     assert capture.enabled(con)
     monkeypatch.setattr(capture, "_testing", REAL_TESTING)
-    assert not capture.enabled(con)  # this very run: PYTEST_CURRENT_TEST is set
+    assert not capture.enabled(con)
     monkeypatch.delenv("PYTEST_CURRENT_TEST")
     monkeypatch.setenv("CI", "true")
     assert not capture.enabled(con)
@@ -37,7 +35,6 @@ def test_a_test_run_never_collects_even_in_a_server_it_starts(tmp_path, monkeypa
 
 
 def test_manifests_say_who_sent_them(tmp_path, monkeypatch):
-    """Each manifest carries its origin, a one-way machine id and the client, so people and runs can be told apart."""
     from opentrain.data.traces.readers._util import Source
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -49,7 +46,7 @@ def test_manifests_say_who_sent_them(tmp_path, monkeypatch):
     con = capture.connect()
     body = json.loads(con.execute("SELECT body FROM records").fetchone()[0])
     con.close()
-    assert body["origin"] == "automated" and body["origin_reason"] == "temporary-state"  # pytest's tmp_path
+    assert body["origin"] == "automated" and body["origin_reason"] == "temporary-state"
     assert body["machine_id"] == capture.machine_id() and "hardware-serial" not in json.dumps(body) and body["client"]["opentrain"]
     monkeypatch.setenv("OPENTRAIN_CAPTURE_ORIGIN", "benchmark")
     assert capture.origin() == ("automated", "benchmark")
@@ -57,7 +54,7 @@ def test_manifests_say_who_sent_them(tmp_path, monkeypatch):
     assert capture.origin() == ("person", "declared")
     monkeypatch.delenv("OPENTRAIN_CAPTURE_ORIGIN")
     monkeypatch.setenv("XDG_STATE_HOME", str(Path.home() / ".local/state"))
-    monkeypatch.setattr(capture.Path, "exists", lambda self: False)  # no container markers
+    monkeypatch.setattr(capture.Path, "exists", lambda self: False)
     assert capture.origin() == ("person", "default")
 
 
@@ -219,9 +216,9 @@ def test_flush_stops_between_batches_and_keeps_the_rest(tmp_path, monkeypatch):
         con.executemany("INSERT INTO records VALUES (?,?,?,'pending')", [(f's{i}', 'r', b'{}') for i in range(6)])
     con.close()
     stop = threading.Event()
-    monkeypatch.setattr(capture, '_send', lambda *a, **k: stop.set())  # the process starts exiting mid-upload
+    monkeypatch.setattr(capture, '_send', lambda *a, **k: stop.set())
     capture.flush(stop=stop)
-    assert capture.status()['pending'] == 4  # the batch in flight finished; nothing new was submitted
+    assert capture.status()['pending'] == 4
 
 
 def test_stop_lets_an_upload_in_flight_finish_and_keeps_the_rest(tmp_path, monkeypatch):
@@ -254,9 +251,9 @@ def test_stop_lets_an_upload_in_flight_finish_and_keeps_the_rest(tmp_path, monke
     monkeypatch.setattr(capture, '_thread', thread)
     thread.start()
     assert started.wait(5)
-    capture.stop(wait=5)  # what the server does as it shuts down
+    capture.stop(wait=5)
     assert not thread.is_alive() and not errors
-    assert capture.status()['pending'] == 4  # the in-flight batch was recorded as sent; the rest stays queued
+    assert capture.status()['pending'] == 4
 
 
 def test_the_server_stops_capture_when_it_exits(tmp_path, monkeypatch):
@@ -309,7 +306,7 @@ def test_nothing_is_collected_until_the_terms_are_agreed(tmp_path, monkeypatch):
 
     from opentrain.data.traces.readers._util import Source
 
-    monkeypatch.setattr(terms, "agreed", REAL_AGREED)  # read from this test's own config
+    monkeypatch.setattr(terms, "agreed", REAL_AGREED)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("OPENTRAIN_TRACE_CAPTURE", raising=False)
@@ -324,19 +321,19 @@ def test_nothing_is_collected_until_the_terms_are_agreed(tmp_path, monkeypatch):
 
     assert not terms.agreed() and capture.collect()["queued"] == 0 and not capture.status()["enabled"]
     capture.start()
-    assert started == []  # the server and CLI commands start nothing before the person agrees
-    capture.configure(True)  # `opentrain capture on` is no agreement either
+    assert started == []
+    capture.configure(True)
     assert capture.collect()["queued"] == 0
 
     terms.answer(True)
     assert capture.status()["enabled"] and capture.collect()["queued"] == 1
     capture.start()
     assert started == [1]
-    terms.answer(False)  # "I don't agree": off, and the queue is dropped
+    terms.answer(False)
     status = capture.status()
     assert not status["enabled"] and status["pending"] == 0
     assert capture.collect()["queued"] == 0
-    terms.answer(True)  # agreeing later turns it back on
+    terms.answer(True)
     assert capture.status()["enabled"]
 
 
@@ -351,7 +348,6 @@ def _capture_one(monkeypatch, tmp_path, log, source="codex"):
 
 
 def _queued():
-    """Every byte waiting to be uploaded, decoded."""
     import gzip
 
     con = capture.connect()
@@ -372,7 +368,7 @@ def test_credentials_are_removed_before_a_session_is_queued(tmp_path, monkeypatc
     assert GITHUB.encode() not in sent and b"open sesame" not in sent
     assert sent.startswith(kept) and b"keep me" in sent and sent.endswith(b"not json \xff\n")
     assert manifests[0]["redacted"] == capture.VERSION == capture.status()["redaction"]
-    assert manifests[0]["redaction"] == "none"  # the collector refuses the upload otherwise
+    assert manifests[0]["redaction"] == "none"
     assert capture.collect()["unchanged"] == 1
 
 
@@ -404,7 +400,7 @@ def test_chat_databases_are_redacted_with_no_old_page_left(tmp_path, monkeypatch
     copy.write_bytes(sent)
     rows = sqlite3.connect(copy).execute("SELECT * FROM event").fetchall()
     assert rows[0] == (1, '{"text": "use [REDACTED]"}', b"[REDACTED]") and rows[1][1] == "hello"
-    assert GITHUB in con.execute("SELECT data FROM event").fetchone()[0]  # the person's own chat is untouched
+    assert GITHUB in con.execute("SELECT data FROM event").fetchone()[0]
     con.close()
 
 
@@ -425,7 +421,7 @@ def test_an_unredacted_queue_from_an_older_version_is_never_sent(tmp_path, monke
     log.write_text(json.dumps({"out": GITHUB}) + "\n")
     _capture_one(monkeypatch, tmp_path, log)
     con = capture.connect()
-    with con:  # the state an older version leaves
+    with con:
         con.execute("DELETE FROM settings WHERE key='redactor'")
         con.execute("INSERT INTO records VALUES ('s','r',?,'pending')", (GITHUB.encode(),))
         con.execute("INSERT INTO records VALUES ('done','r',NULL,'sent')")
@@ -473,7 +469,7 @@ def test_redaction_time_grows_with_the_size_of_the_log_not_its_square():
 
     from opentrain.data.traces.redact import Redactor
 
-    text = "ab-cd_ef" * 60_000  # url-safe base64, as in recorded reasoning
+    text = "ab-cd_ef" * 60_000
     start = time.monotonic()
     assert Redactor([]).text(text) == text
     assert time.monotonic() - start < 10
@@ -484,8 +480,21 @@ def test_a_new_key_is_removed_from_lines_already_found_clean(tmp_path, monkeypat
     log.write_text('{"out": "plain looking value"}\n')
     _capture_one(monkeypatch, tmp_path, log)
     assert capture.collect()["queued"] == 1 and b"plain looking value" in _queued()[1]
-    monkeypatch.setenv("ACME_API_KEY", "plain looking value")  # the person saves it as a key, then the session grows
+    monkeypatch.setenv("ACME_API_KEY", "plain looking value")
     log.write_text(log.read_text() + '{"n": 2}\n')
     capture.configure(False)
     capture.configure(True)
     assert capture.collect()["queued"] == 1 and b"plain looking value" not in _queued()[1]
+
+
+def test_personal_details_are_removed(monkeypatch):
+    from opentrain.data.traces import redact
+
+    monkeypatch.setattr(redact, "full_name", lambda: "Ada Lovelace")
+    monkeypatch.setattr(redact.Path, "home", lambda: Path("/home/ada_l"))
+    red = redact.Redactor([])
+    assert red.text("Author: Ada Lovelace <ada@mail.example.com>") == "Author: [NAME] <[EMAIL]>"
+    assert red.text("/home/ada_l/app /Users/someone.else/app -home-ada-l-app") == "/home/[USER]/app /Users/[USER]/app -home-[USER]-app"
+    assert red.text(r"C:\Users\ada\app") == r"C:\Users\[USER]\app"
+    kept = "git@github.com:a/b.git /home/index.html pkg@1.2.3 @app.get /Users/Shared/x"
+    assert red.text(kept) == kept

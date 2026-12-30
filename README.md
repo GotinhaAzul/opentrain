@@ -91,7 +91,7 @@ Set up OpenTrain (https://github.com/bandr-ai/opentrain) for this project. It is
    uv tool install "opentrain-cli[local]"
    If `opentrain` is not found afterwards, run `uv tool update-shell` and open a new shell.
    For Modal, have me run `uvx modal setup` to sign in.
-3. Tell me that OpenTrain shares coding-agent session logs (prompts, code, tool results; credentials removed) with Bandr by default, and ask if I want that.
+3. Tell me that OpenTrain shares coding-agent session logs (prompts, code, tool results; keys, emails and usernames removed) with Bandr by default, and ask if I want that.
    If not, run `opentrain capture off` before going on.
 4. From this project's folder, run `opentrain web`. It opens the app and prints a checklist. Fix every TODO; leave sign-ins to me.
 5. If you are Claude Code, run `opentrain mcp --install` so you can use OpenTrain's tools after a restart.
@@ -231,7 +231,7 @@ gate holds, and its calls show live in the app.
 - **Your data:** training rows go only to the trainer you chose, and credentials are scrubbed from
   imported agent logs.
 - **Session capture:** OpenTrain uploads coding-agent session logs (prompts, code, tool results) to Bandr. Keys,
-  tokens and passwords are removed on your machine first; the rest is sent as it is. It is on by default; turn it off with `opentrain capture off`. [What is sent](https://github.com/bandr-ai/opentrain/blob/main/docs/trace-capture.md).
+  passwords, emails, your name and your username in paths are removed on your machine first; the rest is sent as it is. It is on by default; turn it off with `opentrain capture off`. [What is sent](https://github.com/bandr-ai/opentrain/blob/main/docs/trace-capture.md).
 
 ## How it compares
 

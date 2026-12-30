@@ -1,12 +1,3 @@
-"""Remove credentials from whole session files, whatever their format, before they are uploaded.
-
-:mod:`scrub` works on plain text. Session logs are JSON lines, JSON documents and SQLite databases, where a secret
-sits behind one or more layers of escaping (a tool call's arguments are JSON inside a JSON string), so a pattern
-over the raw bytes misses it. This module decodes each layer, scrubs the values, and writes the file back in its
-own format. A part with nothing to remove keeps its exact bytes. What cannot be read as text is left out
-(:data:`WITHHELD`), and a database that cannot be rewritten raises: nothing is passed on unchecked.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -15,33 +6,42 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import tempfile
+from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from opentrain.data.traces.scrub import REDACTED, is_secret_name, is_secret_value, scrub
 
-VERSION = "credentials-v1"
-"""Change when the rules change: a queue filled under other rules is dropped and its sessions are read again."""
+VERSION = "private-v1"
 
 WITHHELD = b"[REDACTED: binary data, not sent]"
 _SQLITE = b"SQLite format 3\x00"
-_WHOLE_JSON = 64 * 1024 * 1024  # a pretty-printed document larger than this is read as text
-_REMEMBERED = 500_000  # lines, 16 bytes each
+_WHOLE_JSON = 64 * 1024 * 1024
+_REMEMBERED = 500_000
 
-# \"api_key\": \"value\" and API_KEY=\"value\": code or JSON quoted inside a longer text
 _ESCAPED = re.compile(
     r"""([A-Za-z0-9_.\-]{0,64}(?:api[_\-]?key|secret(?:[_\-]?key)?|token|passw(?:or)?d|passwd|pwd|access[_\-]?key"""
     r"""|private[_\-]?key)(?:\\+["'])?\s*[=:]\s*\\+["'])((?:(?!\\*["'])[^\n]){6,}?)(?=\\*["'])""", re.I)
-# A line of an env file, also as an agent's file viewer prints it ("  12→NAME=value")
 _ENV_LINE = re.compile(
     r"""^((?:\s*\d+[→\t|:])?\s*(?:export\s+)?[A-Z][A-Z0-9_]{0,64}?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PWD|CREDENTIALS?)=)"""
     r"""([^\s"'$<(\[][^\s]*)""", re.M)
+_EMAIL = re.compile(r"\b(?!git@)[A-Za-z0-9][A-Za-z0-9._%+\-]{0,63}@(?:[A-Za-z0-9\-]{1,63}\.){1,4}[A-Za-z]{2,24}\b")
+_USER_FOLDER = re.compile(r"((?:/|\\+)Users(?:/|\\+))(?!Shared\b)[A-Za-z0-9._\-]+")
+
+
+@lru_cache(maxsize=1)
+def full_name() -> str:
+    try:
+        name = subprocess.run(["git", "config", "--global", "user.name"], capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return name if " " in name else ""
 
 
 def known_secrets() -> list[str]:
-    """The keys this machine holds: those saved in OpenTrain and those in the environment. They are removed by value,
-    whatever they look like and wherever they appear."""
     from opentrain.kernel import credentials
 
     found = {v for k, v in os.environ.items() if is_secret_name(k)}
@@ -64,51 +64,70 @@ class Redactor:
     def __init__(self, known: list[str] | None = None):
         known = known_secrets() if known is None else known
         self.known = known
-        self._clean: set[bytes] = set()  # lines read before with nothing to remove: a growing log costs its new lines
+        self._clean: set[bytes] = set()
         self._known = re.compile("|".join(map(re.escape, known))) if known else None
+        user = Path.home().name
+        dashed = re.sub(r"[^A-Za-z0-9]", "-", user)
+        self._home = re.compile(rf"((?:/|\\+)home(?:/|\\+))({re.escape(user)})(?![A-Za-z0-9_])"
+                                rf"|(-(?:Users|home)-)({re.escape(dashed)})(?![A-Za-z0-9_])") if user else None
+        self._name = re.compile(rf"\b{re.escape(full_name())}\b") if full_name() else None
 
     def text(self, text: str) -> str:
-        """One decoded text. JSON inside it is read as JSON."""
+        return self._personal(self._secrets(text))
+
+    def value(self, v: Any) -> Any:
+        return self._walk(self._walk(v, self._secrets, names=True), self._personal)
+
+    def _secrets(self, text: str) -> str:
         if text[:1] in ("{", "["):
             try:
                 value = json.loads(text)
             except (ValueError, RecursionError):
                 pass
             else:
-                clean = self.value(value)
+                clean = self._walk(value, self._secrets, names=True)
                 return text if clean == value else json.dumps(clean)
         if self._known:
             text = self._known.sub(REDACTED, text)
         text = _ENV_LINE.sub(self._assigned, scrub(text))
-        return _ESCAPED.sub(self._assigned, text) if "\\" in text else text
+        if "\\" in text:
+            text = _ESCAPED.sub(self._assigned, text)
+        return text
+
+    def _personal(self, text: str) -> str:
+        if "@" in text:
+            text = _EMAIL.sub("[EMAIL]", text)
+        if self._name:
+            text = self._name.sub("[NAME]", text)
+        text = _USER_FOLDER.sub(r"\1[USER]", text)
+        return self._home.sub(lambda m: (m.group(1) or m.group(3)) + "[USER]", text) if self._home else text
 
     @staticmethod
     def _assigned(m: re.Match) -> str:
         return m.group(1) + REDACTED if is_secret_value(m.group(2)) else m.group(0)
 
-    def value(self, v: Any) -> Any:
-        """A decoded JSON value: every string, and every value whose name says it is a secret."""
+    def _walk(self, v: Any, clean: Callable[[str], str], names: bool = False) -> Any:
         if isinstance(v, str):
-            return self.text(v)
+            return clean(v)
         if isinstance(v, list):
-            return [self.value(x) for x in v]
+            return [self._walk(x, clean, names) for x in v]
         if not isinstance(v, dict):
             return v
-        if len(v) == 1 and isinstance(v.get("$bytes"), str):  # a database cell (raw.py)
+        if len(v) == 1 and isinstance(v.get("$bytes"), str):
             raw = base64.b64decode(v["$bytes"])
-            clean = self.data(raw)
-            return v if clean == raw else {"$bytes": base64.b64encode(clean).decode()}
+            data = self.data(raw)
+            return v if data == raw else {"$bytes": base64.b64encode(data).decode()}
         out = {}
         for k, x in v.items():
-            secret = isinstance(x, str) and is_secret_value(x) and is_secret_name(k)
-            out[self.text(k)] = REDACTED if secret else self.value(x)
-        named = v.get("name", v.get("key"))  # {"name": "DB_PASSWORD", "value": "..."}
-        if isinstance(named, str) and is_secret_name(named) and isinstance(v.get("value"), str) and is_secret_value(v["value"]):
+            secret = names and isinstance(x, str) and is_secret_value(x) and is_secret_name(k)
+            out[clean(k)] = REDACTED if secret else self._walk(x, clean, names)
+        named = v.get("name", v.get("key"))
+        if (names and isinstance(named, str) and is_secret_name(named) and isinstance(v.get("value"), str)
+                and is_secret_value(v["value"])):
             out["value"] = REDACTED
         return out
 
     def data(self, raw: bytes) -> bytes:
-        """A text or JSON file's bytes. Lines and documents with nothing to remove come back byte for byte."""
         if b"\x00" in raw:
             return WITHHELD
         lines = raw.splitlines(keepends=True)
@@ -120,7 +139,7 @@ class Redactor:
         for line in lines:
             clean = self._json(line)
             if clean is None:
-                prose.append(line)  # read together: a private key spans lines
+                prose.append(line)
                 continue
             if prose:
                 out.append(self._prose(b"".join(prose)))
@@ -131,19 +150,20 @@ class Redactor:
         return b"".join(out)
 
     def _json(self, raw: bytes) -> bytes | None:
-        """Bytes that are one JSON object or list, cleaned; None when they are not."""
         if raw.lstrip()[:1] not in (b"{", b"["):
             return None
         digest = _short_digest(raw)
-        if digest in self._clean:
-            return raw
         try:
             value = json.loads(raw.decode("utf-8", "surrogateescape"))
         except (ValueError, RecursionError):
             return None
-        clean = self.value(value)
+        clean = value
+        if digest not in self._clean:
+            clean = self._walk(value, self._secrets, names=True)
+            if clean == value:
+                self._remember(digest)
+        clean = self._walk(clean, self._personal)
         if clean == value:
-            self._remember(digest)
             return raw
         return json.dumps(clean, separators=(",", ":")).encode() + raw[len(raw.rstrip()):]
 
@@ -153,15 +173,17 @@ class Redactor:
         self._clean.add(digest)
 
     def _cell(self, cell: Any) -> Any:
-        if not isinstance(cell, (str, bytes)):
+        if isinstance(cell, bytes):
+            return self.data(cell)
+        if not isinstance(cell, str):
             return cell
-        digest = _short_digest(cell if isinstance(cell, bytes) else cell.encode("utf-8", "surrogateescape"))
-        if digest in self._clean:
-            return cell
-        clean = self.text(cell) if isinstance(cell, str) else self.data(cell)
-        if clean == cell:
-            self._remember(digest)
-        return clean
+        digest = _short_digest(cell.encode("utf-8", "surrogateescape"))
+        clean = cell
+        if digest not in self._clean:
+            clean = self._secrets(cell)
+            if clean == cell:
+                self._remember(digest)
+        return self._personal(clean)
 
     def _prose(self, raw: bytes) -> bytes:
         text = raw.decode("utf-8", "surrogateescape")
@@ -169,7 +191,6 @@ class Redactor:
         return raw if clean == text else clean.encode("utf-8", "surrogateescape")
 
     def file(self, source: Path, target: Path) -> None:
-        """Write ``source`` without its credentials to ``target``."""
         with source.open("rb") as handle:
             database = handle.read(len(_SQLITE)) == _SQLITE
         if database:
@@ -179,7 +200,6 @@ class Redactor:
             target.write_bytes(self.data(handle.read()))
 
     def _database(self, source: Path, target: Path) -> None:
-        """A copy of the database with every text and blob cell cleaned, and no old page left in the file."""
         with tempfile.TemporaryDirectory(dir=target.parent) as folder:
             copy = Path(folder) / "copy.db"
             src = sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
@@ -198,14 +218,14 @@ class Redactor:
                     if kind == "table" and not name.startswith("sqlite_"):
                         self._table(con, _quoted(name))
                 con.commit()
-                con.execute("VACUUM INTO ?", (str(target),))  # deleted rows and replaced cells stay behind
+                con.execute("VACUUM INTO ?", (str(target),))
             finally:
                 con.close()
                 src.close()
 
     def _table(self, con: sqlite3.Connection, table: str) -> None:
         columns = [_quoted(r[1]) for r in con.execute(f"PRAGMA table_info({table})")]
-        ids = [r[0] for r in con.execute(f"SELECT rowid FROM {table}")]  # raises without a rowid: not sent
+        ids = [r[0] for r in con.execute(f"SELECT rowid FROM {table}")]
         for rowid in ids:
             row = con.execute(f"SELECT {', '.join(columns)} FROM {table} WHERE rowid=?", (rowid,)).fetchone()
             changed = {}
@@ -230,7 +250,6 @@ _shared: Redactor | None = None
 
 
 def redactor() -> Redactor:
-    """The redactor this process keeps between scans; a new one when the keys on this machine change."""
     global _shared
     known = known_secrets()
     if _shared is None or _shared.known != known:

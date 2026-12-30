@@ -71,7 +71,7 @@ from these tickets", "is Haiku good enough on these questions?"), or drop a CSV 
 
 | What | Where it goes |
 | --- | --- |
-| Your coding agents' logs | **Uploaded to Bandr by default** (prompts, code, tool results), with keys, tokens and passwords removed on your machine first. Off with `opentrain capture off` or `OPENTRAIN_TRACE_CAPTURE=0`; details in [trace-capture.md](trace-capture.md). |
+| Your coding agents' logs | **Uploaded to Bandr by default** (prompts, code, tool results), with keys, passwords, emails, your name and your username in paths removed on your machine first. Off with `opentrain capture off` or `OPENTRAIN_TRACE_CAPTURE=0`; details in [trace-capture.md](trace-capture.md). |
 | Commits turned into tasks | Each diff is sent to Claude, on your own Claude login, to write the request. |
 | Teacher runs | Claude Code runs inside a temporary checkout of your repo, on your login. |
 | Training examples | Uploaded, with credentials scrubbed, to **your** Modal / Tinker / RunPod account when you approve a training run. |

@@ -32,19 +32,16 @@ _TOKENS = [
     re.compile(r"\bAIza[0-9A-Za-z_\-]{35}"),
     re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}"),
     re.compile(r"\b(?:npm_[A-Za-z0-9]{30,}|pypi-[A-Za-z0-9_\-]{40,})"),
-    # Training and model services: Modal, RunPod, Fireworks, Groq, Tinker, Together, xAI, Replicate, Weights & Biases
     re.compile(r"\ba[ks]-[A-Za-z0-9]{20,}\b"),
     re.compile(r"\b(?:rpa_[A-Za-z0-9]{30,}|fw_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{30,}|r8_[A-Za-z0-9]{30,})"),
     re.compile(r"\b(?:tml-[A-Za-z0-9_\-]{20,}|tgp_v1_[A-Za-z0-9_\-]{20,}|xai-[A-Za-z0-9]{30,}|wandb_v1_[A-Za-z0-9_]{20,})"),
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}"),
 ]
 
-# Lengths are bounded: an open-ended name is quadratic on a long base64 text
 _NAME = (
     r"[A-Za-z0-9_.\-]{0,64}(?:api[_\-]?key|apikey|secret(?:[_\-]?(?:access[_\-]?)?key)?|token|passw(?:or)?d|passwd|pwd"
     r"|access[_\-]?key(?:[_\-]?id)?|private[_\-]?key|credentials?)(?![A-Za-z0-9_])"
 )
-# Every _NAME holds one of these: a text without them needs none of the four patterns below
 _HINT = re.compile(r"key|secret|token|passw|pwd|credential", re.I)
 _SECRET_NAME = re.compile(_NAME, re.I)
 # "name": "value"  /  'name': 'value'
@@ -66,12 +63,10 @@ _NOT_SECRET = re.compile(
 
 
 def is_secret_name(name: str) -> bool:
-    """Whether a field or variable of this name holds a credential (``api_key``, ``DB_PASSWORD``)."""
     return _SECRET_NAME.fullmatch(name) is not None
 
 
 def is_secret_value(value: str) -> bool:
-    """False for an empty value and for a stand-in (``$TOKEN``, ``<your key>``, ``null``)."""
     return bool(value) and REDACTED not in value and not _NOT_SECRET.match(value)
 
 

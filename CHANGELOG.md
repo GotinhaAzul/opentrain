@@ -6,11 +6,10 @@ says so here.
 
 ## [Unreleased]
 
-### Session capture removes credentials before anything is sent
-- Shared sessions were uploaded unredacted. Keys, tokens, passwords and private keys are now replaced with
-  `[REDACTED]` on your machine, before a session is queued: in JSON at any depth, in chat databases, and by value for
-  the keys saved in OpenTrain or set in the environment. Binary data is not sent. Prompts, code, tool results, paths
-  and names are still sent; `opentrain capture off` stops all of it.
+### Shared sessions have private details removed first
+- Shared sessions were uploaded unredacted. Keys, tokens, passwords, email addresses, your full name and your username
+  in paths are now removed on your machine before a session is queued. Binary data is not sent. Prompts, code and tool
+  results are still sent; `opentrain capture off` stops all of it.
 - Sessions queued by an earlier version and not yet sent are dropped and read again. Sessions already sent are not
   changed.
 - Imported logs also lose Modal, RunPod, Fireworks, Groq, Tinker, Together, xAI, Replicate and Weights & Biases keys.

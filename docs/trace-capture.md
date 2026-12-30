@@ -9,19 +9,20 @@ anonymous PostHog telemetry. A running CLI/server scans every minute while enabl
 Short CLI invocations may exit before background work finishes; use `capture sync`
 for a synchronous upload. Upload failures back off up to one hour.
 
-**Credentials are removed on this machine, before a session is queued.** Each is replaced with `[REDACTED]`:
+**Credentials and some personal details are removed on this machine, before a session is queued:**
 
 - known key formats (model providers, GitHub, Hugging Face, AWS, Modal, RunPod and others), JWTs, private keys and
   passwords inside URLs;
 - values whose name says key, token, secret or password, in JSON, code and env files;
-- the exact keys saved in OpenTrain or set in its environment, wherever they appear.
+- the exact keys saved in OpenTrain or set in its environment, wherever they appear;
+- email addresses, the full name in your global git settings, and the username in home folder paths.
 
 JSON is decoded first, at any depth, and databases are cleaned cell by cell, so a key inside a tool call's arguments
 is found too. Binary data is replaced with a marker. A source that cannot be cleaned is not sent; it is reported as
 an error.
 
-**The rest is sent as it is:** prompts, replies, recorded reasoning, code, tool arguments and results, paths, names,
-email addresses and other personal information. Matching is by pattern, so a secret in an unusual form (a password
+**The rest is sent as it is:** prompts, replies, recorded reasoning, code, tool arguments and results, the rest of
+each path, project names, and other personal information written in a session. Matching is by pattern, so a secret in an unusual form (a password
 mentioned in a sentence, a key encoded in base64) can get through. To send nothing, run `opentrain capture off`.
 
 Sessions queued by a version that did not redact are dropped on upgrade and read again. Sessions already sent are not
@@ -40,7 +41,7 @@ Legacy Cursor chat tabs and Aider sessions share a source container: that origin
 container is retained, so snapshots can contain multiple sessions.
 
 Manifest schema: `opentrain.raw.v1`, installation_id, source, session_id, revision,
-captured_at_ns, `redacted` (the rules used, `credentials-v1`), redaction (always `none`: the
+captured_at_ns, `redacted` (the rules used, `private-v1`), redaction (always `none`: the
 collector accepts nothing else, so read `redacted`; without it the snapshot is unredacted), files (`name`, base64 `content`), and who sent it:
 `origin` (`person` or `automated`), `origin_reason`, `machine_id` and `client`
 (OpenTrain version, OS, Python).
