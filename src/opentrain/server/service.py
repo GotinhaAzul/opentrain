@@ -143,6 +143,18 @@ def ours(reg: Registration) -> bool:
 
 def wait_gone(pid: int, timeout: float) -> bool:
     """True once process ``pid`` has exited (or ``timeout`` passed: False)."""
+    if sys.platform == "win32":  # os.kill(pid, 0) sends Ctrl+C there
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return True
+        try:
+            return kernel.WaitForSingleObject(ctypes.c_void_p(handle), int(timeout * 1000)) == 0
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -189,8 +201,12 @@ def start_detached(lock_wait: float = 90.0) -> None:
     if sys.platform.startswith("linux") and _start_with_systemd(argv, log):
         return
     with open(log, "ab") as out:
+        env, flags = server_env(), 0
+        if sys.platform == "win32":  # no console of its own or the caller's, and UTF-8 files as everywhere else
+            env.setdefault("PYTHONUTF8", "1")
+            flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         subprocess.Popen(argv, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True,
-                         cwd=str(Path.home()), env=server_env())
+                         cwd=str(Path.home()), env=env, creationflags=flags)
 
 
 def _start_with_launchd(argv: list[str], log: Path) -> bool:

@@ -22,7 +22,6 @@ for money: a run past its estimate is reported and keeps going. Settlements alwa
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import math
 import sqlite3
@@ -34,6 +33,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from opentrain import jsonl
+from opentrain.kernel.filelock import lock, unlock
 from opentrain.kernel.tool import ToolError
 
 GPU, API = "gpu", "api"
@@ -125,11 +125,11 @@ class Ledger:
     def _locked(self):
         """The engine and the MCP server may write at once; a read and its append are one step."""
         with open(self.path.with_suffix(".lock"), "a") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+            lock(fh)
             try:
                 yield
             finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+                unlock(fh)
 
     def reserve(self, usd: float, what: str, run_id: str | None = None, kind: str = GPU) -> str:
         return self.reserve_budget(usd, what, run_id, kind)[0]

@@ -69,7 +69,7 @@ def _identity(path: str) -> str | None:
 def store_lock(state: Path) -> Iterator[None]:
     """One writer at a time for the task stores and the split, across threads and processes (two
     mining jobs, the evaluator), so a task is never half-added or moved while the split runs."""
-    import fcntl
+    from opentrain.kernel.filelock import lock, unlock
 
     key = str(state.resolve())
     held = getattr(_held, "states", None)
@@ -85,13 +85,13 @@ def store_lock(state: Path) -> Iterator[None]:
     state.mkdir(parents=True, exist_ok=True)
     # flock is per open file, so it also keeps two threads of this process apart; one lock per project
     with open(state / ".tasks.lock", "w") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+        lock(fh)
         held[key] = 1
         try:
             yield
         finally:
             held[key] = 0
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            unlock(fh)
 
 
 _held = threading.local()

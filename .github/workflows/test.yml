@@ -66,6 +66,26 @@ jobs:
       - run: uvx twine check --strict dist/*
       - run: scripts/smoke_wheel.sh dist/*.whl
 
+  windows:
+    # The app starts, answers, restarts and stops on Windows.
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      OPENTRAIN_TELEMETRY: "0"
+      OPENTRAIN_TRACE_CAPTURE: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.14
+      - run: uv run python scripts/smoke_server.py
+      - if: failure()
+        shell: bash
+        run: cat ~/.local/state/opentrain/server.log
+
   web:
     # The web app: types, lint, and a rebuild from source that must match the bundle committed under
     # src/opentrain/web/app (the wheel ships that bundle without rebuilding it).

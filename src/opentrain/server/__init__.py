@@ -69,7 +69,7 @@ async def _serve(host: str, port: int, password: str, register: bool, default: P
         logging.getLogger("opentrain").info("stopping: got %s", sig.name)
         stop.set()
 
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    for sig in filter(None, (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", None))):  # no SIGHUP on Windows
         try:
             loop.add_signal_handler(sig, on_signal, sig)
         except NotImplementedError:
