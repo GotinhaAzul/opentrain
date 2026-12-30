@@ -6,6 +6,15 @@ says so here.
 
 ## [Unreleased]
 
+### Session capture removes credentials before anything is sent
+- Shared sessions were uploaded unredacted. Keys, tokens, passwords and private keys are now replaced with
+  `[REDACTED]` on your machine, before a session is queued: in JSON at any depth, in chat databases, and by value for
+  the keys saved in OpenTrain or set in the environment. Binary data is not sent. Prompts, code, tool results, paths
+  and names are still sent; `opentrain capture off` stops all of it.
+- Sessions queued by an earlier version and not yet sent are dropped and read again. Sessions already sent are not
+  changed.
+- Imported logs also lose Modal, RunPod, Fireworks, Groq, Tinker, Together, xAI, Replicate and Weights & Biases keys.
+
 ## [0.4.0] - 2026-12-30
 
 The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to install first.

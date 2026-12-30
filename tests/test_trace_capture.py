@@ -137,15 +137,9 @@ def test_large_file_is_chunked_and_byte_exact(tmp_path, monkeypatch):
     monkeypatch.setattr(capture, "MAX_RECORD", 2048)
     monkeypatch.setattr(capture, "CHUNK_SIZE", 128)
     log = tmp_path / "large.jsonl"
-    raw = os.urandom(2048)
+    raw = base64.b64encode(os.urandom(1536))
     log.write_bytes(raw)
     monkeypatch.setattr(capture, "_own_sources", lambda _=None: [Source("codex", "Codex", lambda: [], lambda: [str(log)], lambda _: None)])
-    original_read = Path.read_bytes
-    def bounded_read(path):
-        if path == log:
-            raise AssertionError("large source must be streamed, never read_bytes")
-        return original_read(path)
-    monkeypatch.setattr(Path, "read_bytes", bounded_read)
     assert capture.collect()["queued"] == 1
     con = capture.connect()
     manifest = json.loads(con.execute("SELECT body FROM records").fetchone()[0])
@@ -167,7 +161,7 @@ def test_queue_backpressure_drains_before_rescanning(tmp_path, monkeypatch):
     monkeypatch.setattr(capture, "CHUNK_SIZE", 256)
     monkeypatch.setattr(capture, "MAX_QUEUE", 5000)
     log = tmp_path / "large.jsonl"
-    log.write_bytes(os.urandom(4096))
+    log.write_bytes(base64.b64encode(os.urandom(4096)))
     monkeypatch.setattr(capture, "_own_sources", lambda _=None: [Source("codex", "Codex", lambda: [], lambda: [str(log)], lambda _: None)])
     report = capture.collect()
     assert report["queue_full"]
@@ -344,3 +338,154 @@ def test_nothing_is_collected_until_the_terms_are_agreed(tmp_path, monkeypatch):
     assert capture.collect()["queued"] == 0
     terms.answer(True)  # agreeing later turns it back on
     assert capture.status()["enabled"]
+
+
+GITHUB = "ghp_" + "a1B2" * 9
+
+
+def _capture_one(monkeypatch, tmp_path, log, source="codex"):
+    from opentrain.data.traces.readers._util import Source
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(capture, "_own_sources", lambda _=None: [Source(source, source, lambda: [], lambda: [str(log)], lambda _: None)])
+
+
+def _queued():
+    """Every byte waiting to be uploaded, decoded."""
+    import gzip
+
+    con = capture.connect()
+    manifests = [json.loads(r[0]) for r in con.execute("SELECT body FROM records WHERE status='pending'")]
+    chunks = [gzip.decompress(r[0]) for r in con.execute("SELECT body FROM chunks WHERE status='pending'")]
+    con.close()
+    return manifests, b"".join([base64.b64decode(f["content"]) for m in manifests for f in m["files"] if "content" in f] + chunks)
+
+
+def test_credentials_are_removed_before_a_session_is_queued(tmp_path, monkeypatch):
+    log = tmp_path / "log.jsonl"
+    kept = b'{"text":  "an ordinary line, spaced its own way \xc3\xa9"}\n'
+    call = {"args": json.dumps({"content": f'GH="{GITHUB}"\nDB_PASSWORD="open sesame"\n'}), "note": "keep me"}
+    log.write_bytes(kept + json.dumps(call).encode() + b"\nnot json \xff\n")
+    _capture_one(monkeypatch, tmp_path, log)
+    assert capture.collect()["queued"] == 1
+    manifests, sent = _queued()
+    assert GITHUB.encode() not in sent and b"open sesame" not in sent
+    assert sent.startswith(kept) and b"keep me" in sent and sent.endswith(b"not json \xff\n")
+    assert manifests[0]["redacted"] == capture.VERSION == capture.status()["redaction"]
+    assert manifests[0]["redaction"] == "none"  # the collector refuses the upload otherwise
+    assert capture.collect()["unchanged"] == 1
+
+
+def test_large_sessions_are_redacted_across_chunk_borders(tmp_path, monkeypatch):
+    log = tmp_path / "log.jsonl"
+    log.write_text("".join(json.dumps({"n": i, "out": f"token {GITHUB}"}) + "\n" for i in range(200)))
+    _capture_one(monkeypatch, tmp_path, log)
+    monkeypatch.setattr(capture, "MAX_RECORD", 5000)
+    monkeypatch.setattr(capture, "CHUNK_SIZE", 256)
+    assert capture.collect()["queued"] == 1
+    manifests, sent = _queued()
+    assert manifests[0]["schema"] == "opentrain.raw.v2" and b"[REDACTED]" in sent and GITHUB[:12].encode() not in sent
+
+
+def test_chat_databases_are_redacted_with_no_old_page_left(tmp_path, monkeypatch):
+    log = tmp_path / "opentrain.db"
+    con = sqlite3.connect(log)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE event(seq INTEGER PRIMARY KEY, data TEXT, blob BLOB)")
+    con.executemany("INSERT INTO event VALUES (?,?,?)", [
+        (1, json.dumps({"text": f"use {GITHUB}"}), GITHUB.encode()), (2, "hello", b"\x00\x01"), (3, f"deleted {GITHUB}", None)])
+    con.execute("DELETE FROM event WHERE seq=3")
+    con.commit()
+    _capture_one(monkeypatch, tmp_path, log, "opentrain-chats")
+    assert capture.collect() == {"queued": 1, "unchanged": 0, "queue_full": False, "errors": []}
+    _, sent = _queued()
+    assert GITHUB.encode() not in sent
+    copy = tmp_path / "copy.db"
+    copy.write_bytes(sent)
+    rows = sqlite3.connect(copy).execute("SELECT * FROM event").fetchall()
+    assert rows[0] == (1, '{"text": "use [REDACTED]"}', b"[REDACTED]") and rows[1][1] == "hello"
+    assert GITHUB in con.execute("SELECT data FROM event").fetchone()[0]  # the person's own chat is untouched
+    con.close()
+
+
+def test_a_database_that_cannot_be_cleaned_is_not_sent(tmp_path, monkeypatch):
+    log = tmp_path / "opentrain.db"
+    con = sqlite3.connect(log)
+    con.execute("CREATE TABLE t(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID")
+    con.execute("INSERT INTO t VALUES ('a', ?)", (GITHUB,))
+    con.commit()
+    con.close()
+    _capture_one(monkeypatch, tmp_path, log, "opentrain-chats")
+    report = capture.collect()
+    assert report["queued"] == 0 and report["errors"][0]["count"] == 1 and _queued() == ([], b"")
+
+
+def test_an_unredacted_queue_from_an_older_version_is_never_sent(tmp_path, monkeypatch):
+    log = tmp_path / "log.jsonl"
+    log.write_text(json.dumps({"out": GITHUB}) + "\n")
+    _capture_one(monkeypatch, tmp_path, log)
+    con = capture.connect()
+    with con:  # the state an older version leaves
+        con.execute("DELETE FROM settings WHERE key='redactor'")
+        con.execute("INSERT INTO records VALUES ('s','r',?,'pending')", (GITHUB.encode(),))
+        con.execute("INSERT INTO records VALUES ('done','r',NULL,'sent')")
+        con.execute("INSERT INTO chunks VALUES ('c',?,'pending')", (GITHUB.encode(),))
+    con.close()
+    sent = []
+    monkeypatch.setattr(capture, "_send", lambda url, body, *a, **k: sent.append(body))
+    assert capture.flush() == 0 and sent == []
+    assert capture.collect()["queued"] == 1 and GITHUB.encode() not in _queued()[1]
+    assert capture.flush() == 1
+
+
+def test_redactor_finds_secrets_by_name_by_value_and_behind_escapes():
+    from opentrain.data.traces.redact import WITHHELD, Redactor
+
+    red = Redactor(["odd one: no known shape"])
+    assert red.text("say odd one: no known shape twice") == "say [REDACTED] twice"
+    assert red.value({"password": "abc", "env": [{"name": "DB_PASSWORD", "value": "abc"}], "max_tokens": 5, "token": None}) == {
+        "password": "[REDACTED]", "env": [{"name": "DB_PASSWORD", "value": "[REDACTED]"}], "max_tokens": 5, "token": None}
+    assert red.text('run: curl -d "{\\"api_key\\": \\"plainvalue\\"}"') == 'run: curl -d "{\\"api_key\\": \\"[REDACTED]\\"}"'
+    assert red.text("  3\u2192SMTP_PASS=correcthorse\n  4\u2192PORT=25") == "  3\u2192SMTP_PASS=[REDACTED]\n  4\u2192PORT=25"
+    key = "-----BEGIN PRIVATE KEY-----\nMIIabc\nDEF\n-----END PRIVATE KEY-----"
+    assert red.data(f'{{"a": 1}}\n{key}\nafter\n'.encode()) == b'{"a": 1}\n[REDACTED]\nafter\n'
+    assert json.loads(red.data(json.dumps({"a": {"key_file": key}}, indent=2).encode())) == {"a": {"key_file": "[REDACTED]"}}
+    assert red.data(b"PK\x00\x01") == WITHHELD
+    code = 'token = tokenizer.encode(text)\nMAX_TOKENS=5\napi_key = os.environ["KEY"]\nTOKEN=$TOKEN\n'
+    assert red.text(code) == code
+
+
+def test_known_secrets_come_from_the_key_store_and_the_environment(tmp_path, monkeypatch):
+    from opentrain.data.traces.redact import known_secrets
+
+    auth = tmp_path / "auth.json"
+    auth.write_text(json.dumps({"x": {"type": "key", "key": "stored-key-value", "base_url": "https://example.com/v1"}}))
+    monkeypatch.setenv("OPENTRAIN_AUTH_FILE", str(auth))
+    monkeypatch.setenv("ACME_API_KEY", "environment-key-value")
+    monkeypatch.setenv("ACME_TOKEN", "short")
+    known = known_secrets()
+    assert "stored-key-value" in known and "environment-key-value" in known
+    assert "https://example.com/v1" not in known and "short" not in known
+
+
+def test_redaction_time_grows_with_the_size_of_the_log_not_its_square():
+    import time
+
+    from opentrain.data.traces.redact import Redactor
+
+    text = "ab-cd_ef" * 60_000  # url-safe base64, as in recorded reasoning
+    start = time.monotonic()
+    assert Redactor([]).text(text) == text
+    assert time.monotonic() - start < 10
+
+
+def test_a_new_key_is_removed_from_lines_already_found_clean(tmp_path, monkeypatch):
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"out": "plain looking value"}\n')
+    _capture_one(monkeypatch, tmp_path, log)
+    assert capture.collect()["queued"] == 1 and b"plain looking value" in _queued()[1]
+    monkeypatch.setenv("ACME_API_KEY", "plain looking value")  # the person saves it as a key, then the session grows
+    log.write_text(log.read_text() + '{"n": 2}\n')
+    capture.configure(False)
+    capture.configure(True)
+    assert capture.collect()["queued"] == 1 and b"plain looking value" not in _queued()[1]

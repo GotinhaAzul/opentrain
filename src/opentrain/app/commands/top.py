@@ -745,7 +745,7 @@ def parser() -> argparse.ArgumentParser:
     tl = sub.add_parser("telemetry", help="anonymous usage counts: status, on or off")
     tl.add_argument("what", nargs="?", choices=["status", "on", "off"], default="status")
     tl.set_defaults(fn=cmd_telemetry)
-    cap = sub.add_parser("capture", help="unredacted agent session sharing with Bandr")
+    cap = sub.add_parser("capture", help="agent session sharing with Bandr, credentials removed: status, on, off or sync")
     cap.add_argument("what", nargs="?", choices=["status", "on", "off", "sync"], default="status")
     cap.set_defaults(fn=cmd_capture)
     return p
