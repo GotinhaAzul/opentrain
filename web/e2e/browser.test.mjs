@@ -317,6 +317,35 @@ test("a chat's training runs open beside it, each with its own link, and nothing
   await p.close();
 });
 
+test("one training run opens at once; a second one makes it a list, and the first keeps its own link", async () => {
+  const s = await api(A, "POST", "/api/session", { title: "Only one run" });
+  const bare = { ...RUN, chat: s.id, state: "trained", score: null, scores: [], own_scores: [], models: [], jobs: [] };
+  let runs = [bare];
+  const p = await browser.newPage({ storageState, viewport: { width: 1440, height: 950 } });
+  await p.route("**/api/training*", (r) => r.fulfill({ json: { runs, other: [], at: 0 } }));
+  await p.route("**/api/job", (r) => r.fulfill({ json: [{ id: "j1", session_id: s.id, title: "train it", kind: "train", state: "succeeded", time: { started: 1, ended: 3601 } }] }));
+  await p.goto(page(A, `#/c/${s.id}`));
+  const live = p.locator(".live-panel");
+  await p.getByRole("navigation", { name: "This chat" }).getByRole("link", { name: /Training/ }).click();
+  await live.getByRole("heading", { name: "Qwen on helpdesk" }).waitFor();
+  await live.getByRole("navigation", { name: "This run" }).waitFor();
+  assert.match(p.url(), /\/training$/); // in place, so Back still leaves
+  assert.equal(await live.locator(".pf-back").count(), 0, "there is no list to go back to");
+  await live.getByRole("button", { name: "Ask the agent to record it" }).click();
+  await until(async () => /"Qwen on helpdesk" \(run_1\)/.test(await p.locator("#composer").innerText()));
+  await p.goBack();
+  await p.waitForURL(new RegExp(`#/c/${s.id}$`));
+  runs = [{ ...bare, id: "run_2", title: "A second try" }, bare];
+  await p.goto(page(A, `#/c/${s.id}/training`));
+  await p.reload();
+  const rows = live.locator(".tr-list .tr-row");
+  await rows.nth(1).waitFor();
+  assert.equal(await live.locator(".tr-verdict").count(), 0, "no run has a verdict, so none leaves a gap");
+  await rows.nth(1).click();
+  await live.locator(".pf-back").waitFor();
+  await p.close();
+});
+
 test("Settings: the project's rules as a form (no model picker), saved to the Trainfile, connections by purpose", async () => {
   const p = await browser.newPage({ storageState });
   const errors = [];

@@ -39,6 +39,11 @@ The first version on PyPI: `uvx opentrain-cli web` opens the app with nothing to
 - In a chat the sidebar has that chat's pages on top, with every chat still listed under them.
 - A graph with no values yet is not drawn. The run's log is open there instead, and a script's own progress bar is its progress.
 - Work is listed under a training run by what was recorded and by run ids, never by a model's name found in a command.
+- Training shows a script whose loss was read more than once even when the agent named no method for it. Those runs, and
+  what they cost, were missing from the page.
+- Work given a file from a run's folder is joined to that run: training that goes on from it says so, and its scoring is
+  listed under it.
+- With one training run, Training opens on it. The list comes with the second.
 - The spend limit counts the same total you are shown, including scripts nobody priced, while they run.
 - A run you approved in the chat takes its own step of the plan. It was added as a second step, and the plan asked you
   to approve the same run again.

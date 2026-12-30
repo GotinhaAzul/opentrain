@@ -228,6 +228,42 @@ def test_a_full_run_joins_the_smoke_run_with_its_own_settings_and_scripts_that_s
     assert shape(project) == [[s1["id"], f1["id"]], [s2["id"], f2["id"]], [a["id"]], [b["id"]]]
 
 
+LOSS = {"loss": 0.12, "curve": [[0.1, 0.3, {"step": 1}], [0.5, 0.12, {"step": 5}]], "loss_readings": 2}
+
+
+@pytest.mark.parametrize("phase", [None, "sft", "grpo", "epoch", "train"])
+def test_a_script_that_reports_a_loss_over_and_over_is_a_run_whatever_it_calls_its_phase(project, phase):
+    """A chat trained a router four times and its page showed only the one started with a method."""
+    old = job(project, "command", **LOSS, **({"steps_seen": {"declared": True, "phase": phase}} if phase else {}))
+    job(project, "command", loss=0.4, curve=[[0.0, 0.4]], loss_readings=1, steps_seen={"declared": True, "phase": "pretrained-eval"})
+    assert shape(project) == [[old["id"]]]
+
+
+def test_work_that_read_a_file_from_a_runs_folder_is_tied_to_that_run(project):
+    """The files a job was given are the record. A command that only mentions the folder (to list or copy it) is not one."""
+    cwd = str(project.directory / "router")
+
+    def read(*paths):
+        return {"lineage": {"inputs": [{"path": f"{cwd}/{p}"} for p in paths]}}
+
+    v3 = job(project, "command", workdir=cwd, output_dir=f"{cwd}/runs/v3", command="python modal_train.py v3", **LOSS)
+    v4 = job(project, "command", workdir=cwd, output_dir="runs/v4", method="sft", **read("runs/v3/adapter/a.bin"), **LOSS)
+    score = job(project, "command", workdir=cwd, command="python score.py", **read("runs/v4/a.bin", "runs/v3/adapter/a.bin"))
+    job(project, "command", workdir=cwd, command="ls runs/v3; cp -r runs/v4 /tmp/x", **read("runs/v33/a.bin", "rows.jsonl"))
+    assert shape(project) == [[v3["id"], score["id"]], [v4["id"], score["id"]]]
+    runs = {r["main_job"]: r for r in tr.runs(project)["runs"]}
+    assert runs[v4["id"]]["parent"] == runs[v3["id"]]["id"]
+
+
+def test_a_second_training_into_the_same_folder_did_not_come_from_the_first(project):
+    cwd = str(project.directory)
+    for _ in range(2):
+        job(project, "command", workdir=cwd, output_dir="out", method="sft", command="python train.py --out out")
+    job(project, "command", workdir=cwd, output_dir=".", method="dpo", command="python other.py")
+    job(project, "command", workdir=cwd, lineage={"inputs": [{"path": f"{cwd}/data/a.jsonl"}]})  # not in "." the run's folder
+    assert [(len(r["jobs"]), r["parent"]) for r in tr.runs(project)["runs"]] == [(1, None)] * 3
+
+
 def test_a_chats_evaluations_are_its_own(project):
     from opentrain.server.training_routes import _evaluations
 
@@ -405,6 +441,27 @@ def test_doing_better_on_practice_is_not_better_until_the_test_says_so(project):
     for i, (who, good) in enumerate((("org/base", 10), ("mine", 38))):
         score(project, f"eval_{i}", who, good, slice="practice", session_id=project.sid)
     assert tr.runs(project)["runs"][0]["score"]["verdict"] == "practice"
+
+
+def test_a_real_script_that_prints_a_loss_and_then_scores_is_a_run_and_the_next_one_continues_it(live):
+    """Through the launcher and the page's own route: no method is named, and the second was given the first's file."""
+    from harness import NO_GRAPH
+
+    c = live.client(live.proj)
+    (live.proj / "fit.py").write_text(
+        "import os, sys\nos.makedirs(sys.argv[1], exist_ok=True)\nopen(sys.argv[1] + '/adapter.bin', 'w').write('x')\n"
+        "for i in (1, 2, 3):\n    print(f'OPENTRAIN_METRIC step={i} total=3 phase=train loss={1 / i:.3f}', flush=True)\n"
+        "print('OPENTRAIN_METRIC step=1 total=1 phase=eval acc=0.5', flush=True)\n")
+    ids = []
+    for out, reads in (("runs/a", []), ("runs/b", ["runs/a/adapter.bin"])):
+        r = c.post("/api/outside/call", {"name": "job_command", "input": {
+            "view": NO_GRAPH, "title": out, "command": f"python3 fit.py {out}", "output_dir": out, "inputs": reads}})
+        assert not r["is_error"], r["output"]
+        ids.append(r["output"].split("run ")[1].split(" ")[0])
+        done = c.post("/api/outside/call", {"name": "job_wait", "input": {"job_id": ids[-1], "timeout": 30}})
+        assert json.loads(done["output"])["state"] == "succeeded"
+    b, a = c.get("/api/training")["runs"]
+    assert [a["main_job"], b["main_job"]] == ids and b["parent"] == a["id"] and a["trend"]["of"] == "loss"
 
 
 @pytest.mark.parametrize("command", [

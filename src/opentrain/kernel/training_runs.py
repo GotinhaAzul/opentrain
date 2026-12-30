@@ -11,7 +11,7 @@ A job is placed by what the records show, never by its title:
   full run after that step's smoke run, is the next update of an RL run, or runs inside a job (a ladder) of it.
   Going on from a *finished* run's model opens a new run, which says what it came from (``parent``).
 * it does not train: it belongs to each run whose model, trainer job or output folder it names (as its model, in
-  its inputs, or by its id in its command). One job can score two runs' models: it belongs to both, and its cost is shared.
+  its inputs, by its id in its command, or a file it read from the folder the run saved in). One job can score two runs' models: it belongs to both, and its cost is shared.
 * nothing ties it to a run: it is the chat's other work, and is listed as that.
 
 Every link keeps its reason (``why``). A job's links are written on it when it ends (``stamp``, ``job["run_links"]``),
@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
 import time
 from functools import lru_cache
@@ -45,11 +46,12 @@ CODE = (".py", ".sh", ".yaml", ".yml", ".toml")
 
 
 def trains(job: dict[str, Any]) -> bool:
-    """The job changes a model: a trainer's job, a ladder, or a script that says its method or reports a training loss."""
+    """The job changes a model: a trainer's job, a ladder, or a script that says its method or whose loss was read
+    more than once (one reading is a result). What it calls its phases decides nothing."""
     if job.get("kind") in ("train", "ladder"):
         return True
     return job.get("kind") == "command" and bool(
-        job.get("method") or (job.get("loss") is not None and job.get("step_phase") == "train"))
+        job.get("method") or max(int(job.get("loss_readings") or 0), len(job.get("curve") or [])) > 1)
 
 
 def _smoke(job: dict[str, Any]) -> bool:
@@ -75,6 +77,20 @@ def _wrote(job: dict[str, Any]) -> set[str]:
 def _read(job: dict[str, Any]) -> list[str]:
     lin = job.get("lineage") or {}
     return [_path(p) for p in (lin.get("parent_checkpoint"), *(i.get("path") for i in lin.get("inputs") or [])) if p]
+
+
+def _folder(job: dict[str, Any]) -> str:
+    """The folder a job was told to save in, as a full path; "" when it was given none, or one that holds the folder it ran
+    in, which other work's files are in too."""
+    out, cwd = str(job.get("output_dir") or ""), str(job.get("workdir") or "")
+    if not out or "://" in out or not (cwd or out.startswith(("/", "~"))):
+        return ""
+    out = _path(os.path.normpath(os.path.join(cwd, os.path.expanduser(out))))
+    return "" if cwd and _inside(_path(os.path.normpath(cwd)), out) else out
+
+
+def _inside(p: str, folder: str) -> bool:
+    return p == folder or p.startswith(folder.rstrip("/") + "/")
 
 
 def _dict(x: Any) -> dict[str, Any]:
@@ -141,6 +157,7 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
     names: dict[str, str] = {}   # what a run made -> the run
     ids: dict[str, str] = {}     # the id of a training job -> its run
     wrote: dict[str, str] = {}   # a file -> the run whose training wrote it last
+    folders: dict[str, str] = {}  # a folder -> the run whose training saved in it last
     other: list[str] = []
 
     def add(run: str, j: dict[str, Any], why: str, parent: str | None = None) -> None:
@@ -152,6 +169,8 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
             names.update(dict.fromkeys(names_of(j, versions), run))
             ids.update(dict.fromkeys(_ids(j), run))
             wrote.update(dict.fromkeys(_wrote(j), run))
+            if f := _folder(j):
+                folders[f] = run
 
     def made(j: dict[str, Any], of: list[str]) -> None:
         """A merge or an export of one run: the model it says it made is that run's."""
@@ -181,6 +200,8 @@ def group(jobs: list[dict[str, Any]], versions: list[dict[str, Any]] | None = No
             hit = wrote.get(p) or names.get(p) or next((ids[x] for x in Path(p).parts if x in ids), None)
             if hit:
                 out.setdefault(hit, f"reads {Path(p).name}, which this run wrote")
+            elif held := max((f for f in folders if _inside(p, f)), key=len, default=None):
+                out.setdefault(folders[held], f"reads {Path(p).name}, from the folder this run saved in")
         # a command is free text: only an id in it is a record of a run. A model's name there ("v1") may be anything
         for t in sorted({t.strip(".") for t in TOKEN.findall(str(j.get("command") or ""))} & set(ids)):
             out.setdefault(ids[t], f"its command uses {t}")

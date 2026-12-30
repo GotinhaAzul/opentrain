@@ -31,6 +31,7 @@ export default function TrainingPage({ sid, id, data, error }: { sid: string; id
     return run ? <RunPage key={which} run={run} all={runs} tab={tab} />
       : <Page title="No such training run" back={{ label: "Training", href: chatHref(sid, "training") }}><p className="rv-muted">It may have been removed.</p></Page>;
   }
+  if (runs.length === 1) return <RunPage key={runs[0].id} run={runs[0]} all={runs} />;  // nothing to choose from: the list would be a click for nothing
   const unscored = runs.filter((r) => r.state === "trained" && !r.own_scores.length && !r.stopped_early).length;
   const with_ = [...new Set(runs.filter((r) => r.framework?.by === "opentrain").map((r) => r.framework!.name))];
   const cost = runs.reduce((a, r) => a + r.cost_usd, 0);
@@ -40,12 +41,15 @@ export default function TrainingPage({ sid, id, data, error }: { sid: string; id
       {runs.length > 3 && <Chips label="Which runs" at={show} pick={setShow} of={SHOWS.map(([k, test]) => [k, runs.filter(test).length])} />}
       {runs.length > 0 && <RunList runs={runs.filter(SHOWS.find(([k]) => k === show)![1])} among={runs} />}
       {unscored > 0 && <p className="pf-tell">{unscored === runs.length ? "No run here has a recorded score" : `${unscored} finished without a recorded score`}, so nothing says whether {unscored === 1 ? "it" : "they"} helped.{" "}
-        <button className="link-ish" onClick={() => fillComposer(
-          "Record what each finished training run in this chat scored: write outputs.json beside its results, with the model, the metric, the base's score on the same test, and which way is better. Use only numbers already in its logs or results, and say which runs were never scored.")}>
-          Ask the agent to record them</button></p>}
+        <AskScores /></p>}
     </Page>
   );
 }
+
+/** Puts the request in the message box; the person sends it. `run`: for that run only. */
+const AskScores = ({ run }: { run?: TrainingRun }) => <button className="link-ish" onClick={() => fillComposer(
+  `Record what ${run ? `the training run "${run.title}" (${run.id})` : "each finished training run in this chat"} scored: write outputs.json beside its results, with the model, the metric, the base's score on the same test, and which way is better. Use only numbers already in its logs or results, and say ${run ? "so if it was" : "which runs were"} never scored.`)}>
+  Ask the agent to record {run ? "it" : "them"}</button>;
 
 const PLACES: Record<string, string> = { modal: "Modal", runpod: "RunPod", local: "this computer" };
 /** Where its GPU was, when that is a place and not a note the script left ("tinker free model"). */
@@ -77,7 +81,7 @@ function RunPage({ run: r, all, tab }: { run: TrainingRun; all: TrainingRun[]; t
   const [name, which] = (tab || "").split(":"); // `logs:<job>`: that piece of work's log
   const at = tabs.some((t) => t.id === name) ? name : "";
   return (
-    <Page title={r.title} pill={<Pill state={state}>{word}</Pill>} back={{ label: "Training", href: chatHref(r.chat, "training") }}
+    <Page title={r.title} pill={<Pill state={state}>{word}</Pill>} back={all.length > 1 ? { label: "Training", href: chatHref(r.chat, "training") } : undefined}
       under={<><Copy text={r.id}><code>{r.id}</code></Copy>
         <Facts facts={[
           { icon: "model", label: "Model", value: r.base_model?.split("/").pop(), title: r.base_model || "" },
@@ -122,7 +126,7 @@ function Overview({ run: r, all, job, charts }: { run: TrainingRun; all: Trainin
       trained?.started && trained.ended ? { label: "Training time", value: dur(trained.ended - trained.started) } : null,
       { label: "Cost", value: money(r.cost_usd), of: r.cost_estimated ? "partly estimated" : undefined },
     ]} />
-    {!r.scores.length && !r.own_scores.length && r.state === "trained" && !r.stopped_early && <p className="pf-tell">No score was recorded for this run, so nothing says whether it helped.</p>}
+    {!r.scores.length && !r.own_scores.length && r.state === "trained" && !r.stopped_early && <p className="pf-tell">No score was recorded for this run, so nothing says whether it helped. <AskScores run={r} /></p>}
     {(r.scores.length > 0 || r.own_scores.length > 0) && <section><h2>Scores</h2>
       <div className="rv-card tr-list">
         {r.scores.map((x, i) => { const body = <>

@@ -12,9 +12,12 @@ import { Spark } from "./kit";
 
 // Rows of the platform beside a chat: training runs, pieces of work, and the pages the agent wrote.
 
+/** Finished with no score: its row says nothing, since the page says once that nothing was scored. */
+const unsaid = (run: TrainingRun) => run.state === "trained" && verdictOf(run).tone === "none";
+
 export function VerdictTag({ run }: { run: TrainingRun }) {
   const v = verdictOf(run);
-  if (run.state === "trained" && v.tone === "none") return <span className="tr-verdict" />;  // the page says once that nothing was scored
+  if (unsaid(run)) return <span className="tr-verdict" />;
   return <span className={`tr-verdict is-${v.tone}`}>{v.text}</span>;
 }
 
@@ -34,10 +37,11 @@ export const how = (r: TrainingRun) => [METHOD[r.method || ""] || r.method || "T
 /** What the word on the right cannot say when it is about the score: that the training did not get to its end. */
 const cutShort = (r: TrainingRun) => (!r.score && !r.own_scores.length) || isLive(r) ? "" : r.stopped_early ? "stopped early" : r.state === "failed" ? "training failed" : r.state === "stopped" ? "training was stopped" : "";
 
-export function RunRow({ run, among = [] }: { run: TrainingRun; among?: TrainingRun[] }) {
+/** `plain`: no row of its list has a verdict, so the titles get that column's room. */
+export function RunRow({ run, among = [], plain }: { run: TrainingRun; among?: TrainingRun[]; plain?: boolean }) {
   const model = modelOf(run), differs = apart(run, among), t = run.trend;
   return (
-    <a className="tr-row is-run" href={runHref(run)}>
+    <a className={`tr-row is-run${plain ? " is-plain" : ""}`} href={runHref(run)}>
       <span className="tr-what">
         <strong title={run.title}>{run.title}</strong>
         <small>{[how(run), cutShort(run), differs, model && `made ${model}`, isLive(run) ? "running now" : ago(run.ended || run.started)].filter(Boolean).join(" · ")}</small>
@@ -45,13 +49,13 @@ export function RunRow({ run, among = [] }: { run: TrainingRun; among?: Training
         <ScoreLine run={run} />
       </span>
       {t ? <Spark points={t.points} label={`${t.of} from ${+t.first.toPrecision(3)} to ${+t.last.toPrecision(3)}`} /> : <span className="kt-spark" />}
-      <VerdictTag run={run} />
+      {!plain && <VerdictTag run={run} />}
       <span className="tr-cost">{money(run.cost_usd)}</span>
     </a>
   );
 }
 
-export const RunList = ({ runs, among = runs }: { runs: TrainingRun[]; among?: TrainingRun[] }) => <div className="rv-card tr-list">{runs.map((r) => <RunRow key={r.id} run={r} among={among} />)}</div>;
+export const RunList = ({ runs, among = runs }: { runs: TrainingRun[]; among?: TrainingRun[] }) => <div className="rv-card tr-list">{runs.map((r) => <RunRow key={r.id} run={r} among={among} plain={runs.every(unsaid)} />)}</div>;
 
 /** Pieces of work, one line each; a line opens its log. `runOf`: the training run each was for, when it was for one. */
 export function WorkRows({ work, runOf }: { work: Job[]; runOf?: Map<string, string> }) {
