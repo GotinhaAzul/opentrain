@@ -270,14 +270,24 @@ class JobContext:
         (``failures.overruns``); the job goes on, unless its chat's work is now at the limit the person set: then it
         stops. ``final``: the job is ending, so no "still running" alert and nothing to stop."""
         self.jobs.store.update("job", self.job_id, {"cost_usd": round(float(usd), 4), "cost_source": source})
+        from opentrain.kernel.failures import overruns
+        from opentrain.kernel.spend import METERED, Ledger, at_limit, open_chat_run
+
+        project, j = self.jobs.project, self.jobs.get(self.job_id)
+        ledger, rid = Ledger(project.state), j.get("reservation") or j.get("holds")
+        if not rid and usd > 0 and j.get("kind") == "command":
+            # nobody priced it, so nothing was reserved: an entry stays open at what it has cost so far, under the key
+            # its last figure and its bill replace (``cost.book``), so the limit counts it while it runs
+            key, what = f"bill:{self.job_id}", str(j.get("title") or self.job_id)
+            run_id = j.get("run_id") or open_chat_run(project, j.get("session_id"))
+            rid = None if final else ledger.opened(key, what, run_id, self.job_id)
+            if rid is None:  # at its end, or settled before (a restart): the figure itself
+                ledger.correct(key, round(float(usd), 4), what, run_id, how=METERED if source == METERED else None)
         if final:
             return
-        from opentrain.kernel.failures import overruns
-        from opentrain.kernel.spend import at_limit
-
-        j = self.jobs.get(self.job_id)
-        rid = j.get("reservation") or j.get("holds")
-        if rid and not self.cancel_event.is_set() and (seen := at_limit(self.jobs.project.state, rid, usd)):
+        if rid:
+            ledger.so_far(rid, usd)
+        if rid and not self.cancel_event.is_set() and (seen := at_limit(project.state, rid, usd)):
             self.stop(f"stopped at the ${seen[1]:.2f} spend limit the person set (${seen[0]:.2f} across this chat's "
                       f"work, this run ${float(usd):.2f})")
             return
@@ -698,6 +708,7 @@ class Jobs:
                 except Exception:  # noqa: BLE001 - a result that cannot be stored never leaves its job running
                     log.exception("the result of job %s could not be stored", job["id"])
                     self.store.update("job", job["id"], end)
+                self._close_entry(job["id"])
                 stamp(self.project, job["id"])
                 summary = None
                 if summarize and state == "succeeded":
@@ -713,6 +724,16 @@ class Jobs:
         threading.Thread(target=work, name=f"run {job['id']}", daemon=True).start()
         threading.Thread(target=watch, name=f"watch {job['id']}", daemon=True).start()
         return job
+
+    def _close_entry(self, job_id: str) -> None:
+        """The entry of a script nobody priced is open while it runs (``JobContext.cost``), and no longer."""
+        try:
+            from opentrain.kernel.spend import Ledger
+
+            if self.get(job_id).get("kind") == "command":
+                Ledger(self.project.state).close(f"bill:{job_id}")
+        except Exception:  # noqa: BLE001 - the end is recorded and told either way
+            log.exception("could not settle what job %s cost", job_id)
 
     def _watch_local(self, job_id: str) -> None:
         """A running local job going wrong without failing: quiet for too long, a NaN loss in its log, cost past

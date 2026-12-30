@@ -153,7 +153,7 @@ function asItWent(pts: Pts, at: (p: Pt) => number): Pts {
   return out;
 }
 
-function chartsFor(j: Job, where: "live" | "metrics" = "metrics"): Spec[] {
+export function chartsFor(j: Job, where: "live" | "metrics" = "metrics"): Spec[] {
   const have = seriesOf(j);
   const c = choiceOf(j as Job & JobCharts, have);
   const m = methodOf(j);
@@ -177,13 +177,13 @@ function chartsFor(j: Job, where: "live" | "metrics" = "metrics"): Spec[] {
   }).filter((s) => s.points.length > 1 || (s.second?.points.length ?? 0) > 0);
 }
 
-const drawn = (j: Job) => (j.views?.length ? j.views : null);
+export const drawn = (j: Job) => (j.views?.length ? j.views : null);
 
-/** Whether the job has anything to draw. */
+/** Whether the job has charts of its own, or graphs designed for it (which may still wait for their first values). */
 export const hasCharts = (j: Job) => drawn(j)?.some((v) => v.kind !== "none") ?? chartsFor(j).length > 0;
 
-export function TrainCharts({ job, only }: { job: Job; only?: "main" }) {
-  return drawn(job) ? <JobGraphs job={job} /> : <OwnCharts job={job} only={only} />;
+export function TrainCharts({ job, only, onDrawn }: { job: Job; only?: "main"; onDrawn?: (any: boolean) => void }) {
+  return drawn(job) ? <JobGraphs job={job} onDrawn={onDrawn} /> : <OwnCharts job={job} only={only} />;
 }
 
 function OwnCharts({ job, only }: { job: Job; only?: "main" }) {

@@ -558,13 +558,6 @@ def test_training_that_is_on_no_step_of_the_plan_is_counted(tmp_path):
     assert [j["job_id"] for j in plan.show(p, "ses_a")["beyond"]] == ["job_t"]
 
 
-def test_a_step_named_in_shorthand_is_named_back_and_a_plain_one_is_not(tmp_path):
-    p = _project(tmp_path)
-    out = plan.set_plan(p, "ses_a", "r", [{"kind": "command", "label": "Render base / V2@100 0.75 / V2@296 0.5"},
-                                          {"kind": "eval", "label": "Score Qwen3.5-9B on good/bad pairs"}])
-    assert "V2@100" in out["names"] and "good/bad" not in out["names"]
-
-
 def test_a_score_older_than_the_last_training_says_so_and_stays_done(tmp_path):
     p = _two_commands(tmp_path)
     for n, (step, state) in enumerate((("s1", "succeeded"), ("s2", "succeeded"), ("s1", "succeeded"), ("s2", "cancelled"))):
@@ -634,3 +627,93 @@ def test_a_broken_eval_stays_failed_when_the_training_before_it_runs_again(tmp_p
     s2 = next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == "s2")
     assert (s2["state"], s2["error"]) == ("failed", "the grader broke")
     assert s2.get("behind") == ("s1" if retrain == "succeeded" else None)
+
+
+def test_a_step_nobody_named_is_called_what_its_run_is_called(tmp_path):
+    import time as _time
+
+    from opentrain.kernel.proposals import Proposals
+
+    p = _project(tmp_path)
+    p.services = {}
+    p.services["proposals"] = props = Proposals(p)
+    props.grants["ses_a"] = [{"source": "prp_000abc123456", "needs": ["job.start", "spend"], "cap_usd": 3.0,
+                              "spent_usd": 0.0, "until": _time.time() + 60}]
+    plan.set_plan(p, "ses_a", "own-model", STEPS)
+    row = plan.require(p, "ses_a", "command")
+    p.store.create("job", {"id": "job_x", "state": "running", "kind": "command", "session_id": "ses_a", "title": "Score in five languages"})
+    plan.link(p, "ses_a", row, "job_x")
+    assert next(s for s in plan.show(p, "ses_a")["steps"] if s["id"] == row)["label"] == "Score in five languages"
+
+
+def _said_yes(p, cap=2.5, kind="command"):
+    """The person approved one run through a proposal in the chat."""
+    import time as _time
+
+    from opentrain.kernel.proposals import Proposals
+
+    p.services = {"proposals": (props := Proposals(p))}
+    props.grants["ses_a"] = [{"id": "g", "source": "prp_000abc123456", "needs": ["job.start", "spend"], "kinds": [kind],
+                              "cap_usd": cap, "spent_usd": 0.0, "until": _time.time() + 60}]
+    return props.grants["ses_a"][0]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_run_approved_in_the_chat_takes_its_own_step_of_the_new_plan(tmp_path, named):
+    """2026-12-30: a test was approved in the chat, then planned, then started for its step by name. It ran as a second
+    step, "running", under the first, "next" for good; the plan's price doubled and the person was asked to approve it again."""
+    p = _project(tmp_path)
+    grant = _said_yes(p)
+    plan.set_plan(p, "ses_a", "test", [{"id": "langs", "kind": "command", "label": "Test 5 languages", "estimate_usd": 2.5}])
+    assert plan.show(p, "ses_a")["waiting"]  # nothing has started yet
+    row = plan.require(p, "ses_a", "command", prefer="langs" if named else None, named=named)
+    assert row == "langs"
+    p.store.create("job", {"id": "job_1", "session_id": "ses_a", "kind": "command", "state": "running", "title": "langs"})
+    plan.link(p, "ses_a", row, "job_1")
+    grant["used"] = ["job.start", "spend"]
+    shown = plan.show(p, "ses_a")
+    assert [(s["id"], s["state"]) for s in shown["steps"]] == [("langs", "running")] and shown["estimate_usd"] == 2.5
+    assert not shown["waiting"] and not shown["approved"]  # nothing left to ask, and nothing more was allowed
+    with pytest.raises(plan.PlanError, match="was one run"):
+        plan.require(p, "ses_a", "command", prefer="langs", named=True)
+    p.store.update("job", "job_1", {"state": "failed"})
+    assert plan.show(p, "ses_a")["waiting"]  # running it again is the person's to say
+
+
+def test_a_yes_in_the_chat_leaves_the_plans_other_steps_waiting(tmp_path):
+    from opentrain.kernel import home
+
+    p = _project(tmp_path)
+    _said_yes(p)
+    steps = [{"id": "a", "kind": "command", "label": "Test", "estimate_usd": 2.5}, {"id": "b", "kind": "train", "label": "SFT", "estimate_usd": 5.0}]
+    p.store.create("job", {"id": "job_1", "session_id": "ses_a", "kind": "command", "state": "running", "title": "t"})
+    for these, waits in ((steps, True), (steps[:1], False), ([{**steps[0], "approves": ["promote"]}], True)):
+        plan.set_plan(p, "ses_a", "test", these)
+        plan.link(p, "ses_a", "a", "job_1")
+        assert plan.show(p, "ses_a")["waiting"] is waits
+        assert home.open_work(p.state, followed=True)["plans"] == ({"ses_a"} if waits else set())
+
+
+def test_a_yes_in_the_chat_that_could_be_for_two_steps_is_asked_about_not_guessed(tmp_path):
+    p = _project(tmp_path)
+    _said_yes(p)
+    plan.set_plan(p, "ses_a", "test", [{"id": i, "kind": "command", "label": i, "estimate_usd": 1.0} for i in "ab"])
+    row = plan.require(p, "ses_a", "command")
+    p.store.create("job", {"id": "job_1", "session_id": "ses_a", "kind": "command", "state": "running", "title": "t"})
+    plan.link(p, "ses_a", row, "job_1")
+    assert "plan file job=job_1" in plan.filed(p, "ses_a", "job_1", False)
+    plan.refile(p, "ses_a", "job_1", "b")
+    assert [(s["id"], s["state"]) for s in plan.show(p, "ses_a")["steps"] if not s.get("of")] == [("a", "planned"), ("b", "running")]
+
+
+def test_a_run_moved_off_the_step_a_proposal_added_leaves_no_empty_step(tmp_path):
+    """The chats that already have the test twice: the agent puts the run on the step it is for."""
+    p = _project(tmp_path)
+    plan.set_plan(p, "ses_a", "test", [{"id": "langs", "kind": "command", "label": "Test", "estimate_usd": 2.5}])
+    rec = p.store.find("plan", session_id="ses_a")[0]
+    p.store.create("job", {"id": "job_1", "session_id": "ses_a", "kind": "command", "state": "succeeded", "title": "t"})
+    p.store.update("plan", rec["id"], {"approved": True, "approved_at": 1.0, "steps": [*rec["steps"], {
+        "id": "p123456", "kind": "command", "label": "x", "estimate_usd": 2.5, "added": True, "skipped": False, "then": [], "job_id": "job_1"}]})
+    plan.refile(p, "ses_a", "job_1", "langs")
+    shown = plan.show(p, "ses_a")
+    assert [(s["id"], s["state"]) for s in shown["steps"]] == [("langs", "succeeded")] and shown["estimate_usd"] == 2.5

@@ -91,6 +91,8 @@ def _num(x: str) -> float | None:
 
 
 def _gb(value: float, unit: str | None) -> float:
+    if not unit and value > 1e6:  # no memory is a million GB: a bare number this large is bytes
+        return round(value / 2**30, 3)
     return round(value / 1024, 3) if (unit or "").lower() in ("mb", "mib") else value
 
 

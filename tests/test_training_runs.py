@@ -366,7 +366,7 @@ def test_scoring_a_merged_model_stays_on_its_run_after_the_merge_is_recorded(pro
     a = job(project)
     m = job(project, "command", command=f"merge {a['backend_job']}", declared={"model": "merged-v2"})
     tr.stamp(project, m["id"])
-    s = job(project, "command", command="score merged-v2")
+    s = job(project, "command", command="score.sh", model="merged-v2")
     assert shape(project) == [[a["id"], m["id"], s["id"]]]
 
 
@@ -405,3 +405,40 @@ def test_doing_better_on_practice_is_not_better_until_the_test_says_so(project):
     for i, (who, good) in enumerate((("org/base", 10), ("mine", 38))):
         score(project, f"eval_{i}", who, good, slice="practice", session_id=project.sid)
     assert tr.runs(project)["runs"][0]["score"]["verdict"] == "practice"
+
+
+@pytest.mark.parametrize("command", [
+    "python t.py --url https://api.example.com/v1", "git checkout v1", "python t.py --prompt v1", "python t.py --api-version v1",
+    "python t.py --rows data/v1/rows.jsonl", "python score.py --model v1"])
+def test_a_name_in_a_command_is_no_record_of_a_run_and_an_id_is(project, command):
+    run = job(project, version="v1")
+    other = job(project, "command", command=command, cost_usd=9.0)
+    assert shape(project) == [[run["id"]]]
+    project.store.update("job", other["id"], {"command": f"{command} --from {run['backend_job']}"})
+    assert shape(project) == [[run["id"], other["id"]]]
+
+
+def test_links_kept_by_the_old_rule_are_worked_out_again_a_parent_too(project):
+    a = job(project, version="v1", base_model="org/a")
+    first = tr.runs(project)["runs"][0]["id"]
+    b = job(project, "command", method="grpo", command="python g.py --teacher https://api.example.com/v1")
+    c = job(project, "command", command="curl https://api.example.com/v1/models")
+    project.store.update("job", b["id"], {"run_links": [{"run": "run_old", "why": "started this run", "parent": first}]})
+    project.store.update("job", c["id"], {"run_links": [{"run": first, "why": "its command uses v1"}]})
+    assert sorted(shape(project)) == sorted([[a["id"]], [b["id"]]])
+    mine = next(r for r in tr.runs(project)["runs"] if r["main_job"] == b["id"])
+    assert mine["parent"] is None and mine["base_model"] != "org/a"
+    tr.stamp(project, b["id"])  # and are kept from then on by the new one
+    assert "parent" not in project.store.get("job", b["id"])["run_links"][0]
+
+
+def test_a_score_is_shown_beside_the_base_its_verdict_is_about(project):
+    from opentrain.server.training_routes import _evaluations
+
+    job(project, declared={"model": "mine"})
+    job(project, base_model="org/big", declared={"model": "other"})
+    score(project, "eval_1", "org/base", 10, untrained=True)
+    score(project, "eval_2", "org/big", 36, untrained=True)
+    score(project, "eval_3", "mine", 30)
+    mine = next(m for m in _evaluations(project)[0]["models"] if m["name"] == "mine")
+    assert (mine["verdict"], mine["base"], mine["base_eval"]) == ("better", 0.25, "eval_1")

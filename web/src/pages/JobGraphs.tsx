@@ -37,8 +37,11 @@ function say(v: Cell | undefined, field = ""): string {
   return String(+v.toPrecision(4));
 }
 
-/** Every graph of the job, two side by side where there is room unless one asks for the full width. */
-export function JobGraphs({ job }: { job: Job }) {
+/** Whether a graph has anything to draw yet: one waiting for its first values is not shown. */
+const hasValues = (g: Graph) => (g.kind === "table" ? !!g.cells?.length : g.kind !== "none" && !!(g.y.range || g.y2?.range) && g.panels.some((p) => p.series.length > 0));
+
+/** Every graph of the job that has values, two side by side where there is room unless one asks for the full width. */
+export function JobGraphs({ job, onDrawn }: { job: Job; onDrawn?: (any: boolean) => void }) {
   const running = job.state === "running";
   const { data, error } = useResource<Drawn>(`/api/job/${encodeURIComponent(job.id)}/graphs`, {
     // while it runs the poll keeps up with its rows; its end and any redraw after it come as events
@@ -46,8 +49,10 @@ export function JobGraphs({ job }: { job: Job }) {
     poll: running ? 4000 : false,
   });
   const [opened, setOpened] = useState<Opened[]>([]); // files opened from any of the graphs, the newest first
+  const any = data?.graphs.some(hasValues);
+  useEffect(() => { if (any !== undefined || error) onDrawn?.(!!any); }, [any, error, onDrawn]);
   if (!data) return error ? <p className="lr-pulse warn">The graphs could not be drawn: {error.message}</p> : null;
-  const graphs = data.graphs.filter((g) => g.kind !== "none");
+  const graphs = data.graphs.filter(hasValues);
   const files: Files = { opened, open: (o) => setOpened((had) => {
     const next = { ...o, color: o.color || colourOf(graphs, o.file), turn: Math.max(0, ...had.map((x) => x.turn)) + 1 };
     return had.some((x) => sameFile(x.file, o.file)) ? had.map((x) => (sameFile(x.file, o.file) ? { ...x, turn: next.turn } : x)) : [next, ...had].slice(0, 8);
@@ -93,7 +98,7 @@ function GraphView({ g, files }: { g: Graph; files: Files }) {
       )}
       {g.kind === "table" ? <Rows g={g} files={files} /> : (
         <div className={`jg-panels n${Math.min(3, g.panels.length)}`}>
-          {g.panels.map((p) => <PanelView key={p.title} g={g} p={p} dim={dim} files={files} />)}
+          {g.panels.filter((p) => p.series.length > 0).map((p) => <PanelView key={p.title} g={g} p={p} dim={dim} files={files} />)}
         </div>
       )}
       {g.made_of && <p className="chart-note">{g.made_of[0].toUpperCase() + g.made_of.slice(1)}.</p>}
@@ -103,12 +108,11 @@ function GraphView({ g, files }: { g: Graph; files: Files }) {
 }
 
 function Rows({ g, files }: { g: Graph; files: Files }) {
-  if (!g.cells?.length) return <p className="jg-none">No rows yet.</p>;
-  const cols = g.columns!, opens = !!g.files?.some(Boolean);
+  const cells = g.cells ?? [], cols = g.columns ?? [], opens = !!g.files?.some(Boolean);
   return (
     <div className="jg-table"><table className="table">
       <thead><tr>{opens && <th aria-label="Open" />}{cols.map((c) => <th key={c}>{c.replace(/_/g, " ")}</th>)}</tr></thead>
-      <tbody>{g.cells.map((row, i) => {
+      <tbody>{cells.map((row, i) => {
         const file = g.files?.[i], on = file && files.opened.some((o) => sameFile(o.file, file));
         const said = row.map((v, k) => (cols[k] === g.open ? "" : typeof v === "number" ? `${cols[k].replace(/_/g, " ")} ${say(v, cols[k])}` : say(v))).filter(Boolean);
         const open = () => file && files.open({ file, name: said[0] || short(file[1]), about: said.slice(1, 5).join(" · ") || short(file[1]) });
@@ -244,7 +248,7 @@ function PanelView({ g, p, dim, files }: { g: Graph; p: Panel; dim: (s: Series) 
     <div className="jg-panel">
       {p.title && <div className="jg-panel-t">{p.title}</div>}
       <div ref={box} className="chart-box" style={{ height: H }}>
-        {empty ? <p className="jg-none">Nothing to draw yet.</p> : w > 0 && (
+        {!empty && w > 0 && (
           <svg width={w} height={H} onPointerMove={(e) => setHit(near(e))} onPointerLeave={() => setHit(null)}
             onClick={(e) => { const h = near(e), f = fileOf(h); if (h && f) files.open(openedFrom(h, f)); }} style={fileOf(hit) ? { cursor: "pointer" } : undefined}
             tabIndex={hits.some(fileOf) ? 0 : undefined} onMouseDown={(e) => e.preventDefault()} onKeyDown={keys} onBlur={() => setHit(null)} role={hits.some(fileOf) ? "application" : "img"}

@@ -25,10 +25,12 @@ import contextlib
 import fcntl
 import json
 import math
+import sqlite3
 import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from opentrain import jsonl
@@ -69,7 +71,7 @@ class Ledger:
             fh.write(json.dumps(entry) + "\n")
 
     def committed(self, run_id: str | None = None, kind: str | None = None) -> float:
-        """Settled spend plus open entries (work still running, at its estimate). ``run_id``: one chat's run;
+        """Settled spend plus open entries (work still running, at its estimate, or at what it has cost once that is more). ``run_id``: one chat's run;
         None: the whole project. ``kind``: GPU, API, or None for both."""
         return round(sum(s["amount"] for s in self._states(run_id, kind).values()), 6)
 
@@ -114,6 +116,9 @@ class Ledger:
                     state[e["id"]] = {**state[e["id"]], "how": BILLED}
                 elif e["op"] == "release" and state[e["id"]]["open"]:  # spent money is never given back
                     state[e["id"]] = {**state[e["id"]], "amount": 0.0, "open": False}
+        for i, usd in _live(self.path.parent.parent).items():
+            if i in state and state[i]["open"]:  # past its estimate, running work counts at what it has cost
+                state[i].update(so_far=usd, amount=max(state[i]["amount"], usd))
         return state if run_id is None else {i: s for i, s in state.items() if s["run"] == run_id}
 
     @contextlib.contextmanager
@@ -143,7 +148,7 @@ class Ledger:
         job = current_job()
         with self._locked():
             if run_id and (cap := limit(self.path.parent.parent, run_id)) is not None:
-                spent = sum(st["amount"] for st in self._states(run_id).values())
+                spent = self._spent(run_id)
                 if spent + usd > cap + 1e-9:
                     raise LimitReached(cap, spent, usd, what)
                 left = round(cap - spent, 4)
@@ -151,6 +156,42 @@ class Ledger:
                           **({"kind": kind} if kind != GPU else {}),
                           **({"job": job} if job else {}), "at": datetime.now(UTC).isoformat()})
         return rid, left
+
+    def _spent(self, run_id: str, so_far: bool = False) -> float:
+        """What a chat has spent, for its limit: the very total the person is shown (``chat_summary``). ``so_far``: work
+        still running that says what it costs counts at that, also below its estimate."""
+        states = self._states(run_id)
+        if so_far:
+            states = {i: {**s, "amount": s["so_far"]} if s["open"] and s.get("so_far") is not None else s for i, s in states.items()}
+        return _chat_figures(self, states, _jobs_under(self.path.parent.parent, run_id))["total_usd"]
+
+    def opened(self, key: str, what: str, run_id: str | None, job: str) -> str | None:
+        """The open entry of a running job nobody priced, made on the first call: what it costs is noted on it as it goes
+        (``so_far``), and its last figure settles it (``correct``). None once it is settled."""
+        with self._locked():
+            held = next((i for i, s in self._states().items() if s.get("key") == key), None)
+            if held is None:
+                held = uuid.uuid4().hex[:12]
+                self._append({"op": "reserve", "id": held, "usd": 0.0, "what": what, "run_id": run_id, "key": key,
+                              "job": job, "at": datetime.now(UTC).isoformat()})
+            return held if self._states()[held]["open"] else None
+
+    def so_far(self, rid: str, usd: float) -> None:
+        """Note what the running work that holds ``rid`` has cost: it counts at that once it is more than its estimate."""
+        path = self.path.parent / "live.json"
+        with self._locked():
+            states = self._states()
+            live = {**_live(path.parent.parent), rid: round(float(usd), 6)}
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({k: v for k, v in live.items() if states.get(k, {}).get("open")}))
+            tmp.replace(path)
+
+    def close(self, key: str) -> None:
+        """The work under ``key`` has ended: its entry, when still open, is settled at what it had cost."""
+        with self._locked():
+            for rid, s in self._states().items():
+                if s["open"] and s.get("key") == key:
+                    self._settle(rid, s["amount"])
 
     def settle(self, rid: str, usd: float, how: str | None = None) -> None:
         """``how``: how the figure is known (``cost.BILLED``, ``METERED``, ``ACCRUED``, ``QUOTE``); None for the cost
@@ -310,28 +351,23 @@ def _write_limit(state: Path, run_id: str, usd: float | None) -> None:
     tmp.replace(p)
 
 
+def _live(state: Path) -> dict[str, float]:
+    """What running jobs last said they have cost, by reservation (``Ledger.so_far``)."""
+    try:
+        return json.loads((state / "runs" / "live.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
 def live_total(state: Path, run_id: str, rid: str, usd: float) -> tuple[float, float] | None:
     """A running job's check against the person's limit, by what the chat's work has cost so far rather than
-    what was left when the job started: records ``usd``, what the job holding reservation ``rid`` has cost, and
+    what was left when the job started: notes ``usd``, what the job holding reservation ``rid`` has cost, and
     returns ``(the chat's total, the limit)``. Settled work counts at what it cost, each running job that
     reports here at what it has cost so far, other running work at its estimate. None with no limit."""
-    cap = limit(state, run_id)
-    if cap is None:
-        return None
     ledger = Ledger(state)
-    path = state / "runs" / "live.json"
-    with ledger._locked():
-        try:
-            live = json.loads(path.read_text())
-        except (OSError, ValueError):
-            live = {}
-        states = ledger._states()
-        live = {k: v for k, v in {**live, rid: round(float(usd), 6)}.items() if states.get(k, {}).get("open")}
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(live))
-        tmp.replace(path)
-        total = sum(live.get(k, s["amount"]) if s["open"] else s["amount"] for k, s in ledger._states(run_id).items())
-    return round(total, 4), cap
+    ledger.so_far(rid, usd)
+    cap = limit(state, run_id)
+    return None if cap is None else (round(ledger._spent(run_id, so_far=True), 4), cap)
 
 
 RECORDS = ("ledger.jsonl", "limits.json", "limits.tmp", "live.json", "live.tmp")
@@ -348,11 +384,11 @@ def at_limit(state: Path, rid: str, usd: float) -> tuple[float, float] | None:
 
 
 def room(state: Path, run_id: str | None) -> float | None:
-    """Dollars left under the chat's limit (settled plus running at estimate), or None with no limit."""
+    """Dollars left under the chat's limit (``Ledger._spent``), or None with no limit."""
     cap = limit(state, run_id)
     if cap is None:
         return None
-    return max(0.0, round(cap - summary(state, run_id)["total_usd"], 4))
+    return max(0.0, round(cap - Ledger(state)._spent(run_id), 4))
 
 
 HOW = ("billed", "measured", "accrued", "quote")
@@ -361,9 +397,12 @@ HOW = ("billed", "measured", "accrued", "quote")
 
 def summary(state: Path, run_id: str | None) -> dict[str, float]:
     """What a chat (``run_id``) or, with None, the whole project has spent: GPU and API dollars and ``total``
-    (settled plus running work at its estimate), ``running`` (the estimates of work not yet settled;
+    (settled plus running work), ``running`` (work not yet settled, at its estimate or, once that is more, at what it has cost;
     ``running_api``: of it, API), and finished work as ``billed``, ``measured``, ``accrued`` and ``quote`` (``Ledger.totals``)."""
     return _figures(Ledger(state).totals(run_id))
+
+
+_NOTHING = {k: dict.fromkeys(("committed", "reserved", *HOW), 0.0) for k in (GPU, API)}
 
 
 def _figures(t: dict[str, dict[str, float]]) -> dict[str, float]:
@@ -374,18 +413,54 @@ def _figures(t: dict[str, dict[str, float]]) -> dict[str, float]:
             **{f"{h}_usd": round(t[GPU][h] + t[API][h], 4) for h in HOW}}
 
 
-def chat_summary(project: Any, session_id: str | None) -> dict[str, float]:
-    """``summary`` for one chat, with what its jobs cost that its entries do not hold; zeros before anything cost. A script
-    started with no price holds no reservation, so its cost is on the job alone until it is booked. And the whole is never
-    less than its jobs' own costs: an eval's entries can be settled below what the provider billed for it."""
-    zero = {k: 0.0 for k in ("gpu_usd", "api_usd", "total_usd", "running_usd", "running_api_usd", *(f"{h}_usd" for h in HOW))}
-    if not session_id:
-        return zero
-    from opentrain.kernel.training_runs import _chat_jobs, _roots, own_cost
+def _jobs(store: Any, session_id: str) -> list[dict[str, Any]]:
+    """The jobs of a whole chat: its own and its subagents'."""
+    from opentrain.kernel.training_runs import _roots
 
-    ledger, run_id, roots = Ledger(project.state), chat_run_id(project, session_id), _roots(project)
+    roots = _roots(SimpleNamespace(store=store))
+    chat = roots.get(session_id, session_id)
+    return [j for s in {chat, *(s for s, r in roots.items() if r == chat)} for j in store.find("job", session_id=s)]
+
+
+class _Records:
+    """A project's records, read from its file: the limit is also held to by processes that have no server."""
+
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
+
+    def find(self, kind: str, session_id: str | None = None) -> list[dict[str, Any]]:
+        where, args = ("", [kind]) if session_id is None else (" AND session_id=?", [kind, session_id])
+        return [json.loads(d) for (d,) in self.db.execute(f"SELECT data FROM object WHERE kind=?{where}", args)]
+
+
+def _jobs_under(state: Path, run_id: str) -> list[dict[str, Any]]:
+    """The jobs of the chat that spends under ``run_id``."""
+    path = state / "opentrain.db"
+    if not path.exists():
+        return []
+    with contextlib.closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)) as db:
+        records = _Records(db)
+        chat = next((s["id"] for s in records.find("session") if (s.get("metadata") or {}).get("run_id") == run_id), None)
+        return _jobs(records, chat) if chat else []
+
+
+def chat_summary(project: Any, session_id: str | None) -> dict[str, float]:
+    """``summary`` for one chat, with what its jobs cost that its entries do not hold (``_chat_figures``); zeros before
+    anything cost. The person's limit counts the same total."""
+    if not session_id:
+        return _figures(_NOTHING)
+    ledger, run_id = Ledger(project.state), chat_run_id(project, session_id)
     states = ledger._states(run_id) if run_id else {}  # one read: a bill that lands meanwhile is in all of it or in none
-    out = _figures(ledger.totals(states=states)) if run_id else zero
+    return _chat_figures(ledger, states, _jobs(project.store, session_id))
+
+
+def _chat_figures(ledger: Ledger, states: dict[str, dict], jobs: list[dict[str, Any]]) -> dict[str, float]:
+    """A chat's spend by its ledger entries and its jobs. A script started with no price holds no reservation, so a cost
+    from before such scripts were booked is on the job alone. And the whole is never less than its jobs' own costs: an
+    eval's entries can be settled below what the provider billed for it."""
+    from opentrain.kernel.training_runs import own_cost
+
+    out = _figures(ledger.totals(states=states))
     held: dict[str, float] = {}
     for st in states.values():
         if who := st.get("job") or str(st.get("key") or "").removeprefix("bill:"):
@@ -395,7 +470,6 @@ def chat_summary(project: Any, session_id: str | None) -> dict[str, float]:
         for k in ("gpu_usd", "total_usd", said):
             out[k] = round(out[k] + usd, 4)
 
-    jobs = _chat_jobs(project, roots.get(session_id, session_id), roots)
     for j in jobs:
         if j.get("kind") == "command" and not j.get("reservation"):
             usd = float(j.get("cost_usd") or 0) - held.get(j["id"], 0.0)
@@ -417,7 +491,7 @@ def spend_text(project: Any, session_id: str | None = None) -> str:
 
 def work_line(s: dict[str, float], head: str) -> str:
     """``summary`` in words: finished work billed, measured and accrued (not yet billed), and apart from it the
-    estimate of work still open: an estimate is never part of the figure called spend."""
+    figure of work still open: an estimate is never part of the figure called spend."""
     open_usd, open_api = s.get("running_usd") or 0.0, s.get("running_api_usd") or 0.0
     gpu, api = s["gpu_usd"] - (open_usd - open_api), s["api_usd"] - open_api
     out = (f"{head} ${gpu + api:.2f} on finished work (GPU ${gpu:.2f}, API ${api:.2f}): billed "
@@ -425,7 +499,7 @@ def work_line(s: dict[str, float], head: str) -> str:
     if s.get("quote_usd"):
         out += f", held at a quote with no rate to measure it by ${s['quote_usd']:.2f}"
     if open_usd:
-        out += f"; ${open_usd:.2f} more is the estimate of work not settled yet"
+        out += f"; ${open_usd:.2f} more is work not settled yet, at its estimate or what it has cost so far"
     return out
 
 

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { Plan } from "../api";
 import { frameworkFact, isLive, plural, runHref, scoreText, metricName, settingName, settingText, type TrainingRun, bestRun } from "../training";
-import { shortDate } from "../ui";
+import { NotLoaded, shortDate } from "../ui";
 import { METHOD } from "./Climb";
 import { Facts, Pill } from "./kit";
 import { type Recipes, useRecipes } from "./Recipes";
@@ -59,13 +59,14 @@ function nextOf(plan: Plan | null | undefined, now?: TrainingRun) {
     .filter(([, was, will]) => will && was !== will);
 }
 
-export function RecipePage({ sid, runs, plan, doc }: { sid: string; runs: TrainingRun[]; plan?: Plan | null; doc?: ReactNode }) {
+export function RecipePage({ sid, runs, error, plan, doc }: { sid: string; runs: TrainingRun[]; error?: Error | null; plan?: Plan | null; doc?: ReactNode }) {
   const recipes = useRecipes(sid), filed: Recipes["training"] | undefined = recipes?.training;
   const filedAt = Math.max(0, ...(recipes?.history ?? []).filter((h) => h.part === "training" && h.by === "agent").map((h) => h.time));
   // an attempt that made nothing (it failed, or was stopped before it saved a model) is not what the chat trains with
   const made = (r: TrainingRun) => !!r.stopped_early || !!r.score || (r.script && r.models.length > 0) || r.jobs.some((j) => j.trains && !j.smoke && j.state === "succeeded");
   const real = runs.filter((r) => isLive(r) || r.state === "trained" || r.state === "scored" || made(r));
   const now = real[0], tried = now ? runs.slice(0, runs.indexOf(now)) : [];
+  if (!now && !doc && error) return <Page title="Recipe"><NotLoaded what="the recipe" error={error} /></Page>;
   if (!now && !doc) return <Page title="Recipe"><p className="rv-muted">No recipe yet.</p></Page>;
   const stages = stagesOf(real, plan), next = nextOf(plan, now);
   const ahead = !!now?.started && filedAt > now.started; // written after the newest run: what comes next, not where it began

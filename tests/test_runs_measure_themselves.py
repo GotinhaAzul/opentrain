@@ -640,3 +640,10 @@ def test_a_launch_hands_the_worker_what_fit_before_unless_the_batch_was_set():
     assert "runtime_hint" not in _with_hints(TrainSpec(base_model="org/Some-4B", data=Path("x"), method="rl"), b).extra
     longer = TrainSpec(base_model="org/Some-4B", data=Path("x"), method="sft", epochs=2, max_tokens=32768)
     assert "runtime_hint" not in _with_hints(longer, b).extra  # another shape: probed, not assumed
+
+
+def test_memory_printed_as_bare_bytes_is_not_read_as_gigabytes():
+    from opentrain.kernel.script_run import parse
+
+    assert parse("peak_memory: 15060560221")["memory_gb"] == 14.026
+    assert parse("peak_memory: 31.5 GB")["memory_gb"] == 31.5

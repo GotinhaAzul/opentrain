@@ -1213,7 +1213,6 @@ body { letter-spacing: -0.005em; }
 .link-ish { border: 0; background: none; padding: 0; cursor: pointer; text-decoration: underline; }
 
 /* ---------------------------------------------------------------- a run's recipes, and pages inside tabs */
-.this-run { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
 .recipe-name { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; margin: -2px 0 4px; }
 .recipe-why { margin: 0 0 8px; font-size: var(--fs-s); }
 .recipe-kv { grid-template-columns: 130px 1fr; font-size: var(--fs-s); margin: 4px 0; }

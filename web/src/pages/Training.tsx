@@ -3,7 +3,7 @@ import type { Job } from "../api";
 import { useApp } from "../App";
 import { chatHref } from "../place";
 import { changes, frameworkFact, frameworkText, gpuText, isLive, metricName, plural, RunJob, runHref, scoreText, settingName, settingText, type Training, TrainingRun } from "../training";
-import { dur, money, shortDate } from "../ui";
+import { dur, money, NotLoaded, shortDate } from "../ui";
 import { useResource } from "../useResource";
 import { METHOD } from "./Climb";
 import { fillComposer } from "./Composer";
@@ -20,8 +20,9 @@ const SHOWS: [string, (r: TrainingRun) => boolean][] = [
   ["All", () => true], ["Running", isLive], ["Better", (r) => r.score?.verdict === "better"], ["Scored", (r) => !!r.score || r.own_scores.length > 0],
   ["Stopped early", (r) => !!r.stopped_early], ["Failed", (r) => r.state === "failed"]];
 
-export default function TrainingPage({ sid, id, data }: { sid: string; id?: string; data?: Training }) {
+export default function TrainingPage({ sid, id, data, error }: { sid: string; id?: string; data?: Training; error?: Error | null }) {
   const [show, setShow] = useState("All");
+  if (!data && error) return <Page title="Training"><NotLoaded what="the training runs" error={error} /></Page>;
   if (!data) return <Page title="Training"><p role="status" className="rv-muted">Loading…</p></Page>;
   const { runs } = data;
   if (id) {
