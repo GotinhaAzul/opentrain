@@ -96,15 +96,15 @@ def _path() -> Path:
 def locked(path: Path) -> Iterator[None]:
     """One writer at a time for a small state file, across threads and processes (two servers on one
     machine): flock is per open file, so it keeps two threads of one process apart too."""
-    import fcntl
+    from opentrain.kernel.filelock import lock, unlock
 
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(path.name + ".lock"), "w") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
+        lock(fh)
         try:
             yield
         finally:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            unlock(fh)
 
 
 def registry() -> dict[str, dict[str, Any]]:

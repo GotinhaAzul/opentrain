@@ -521,12 +521,12 @@ def _cached_build(name: str, product: str, build: Callable[[Path], str | None], 
     """``<cache>/<name>/<product>``, built once by ``build(home)`` (None on success, else its log) across
     threads and processes. A failed build is remembered for an hour, so each new box does not repeat a long
     failing install; ``(path, "")`` or ``(None, why)``."""
-    import fcntl
+    from opentrain.kernel.filelock import lock
 
     home = ENV_CACHE / name
     ENV_CACHE.mkdir(parents=True, exist_ok=True)
     with _env_locks.setdefault(name, threading.Lock()), open(ENV_CACHE / f"{name}.lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+        lock(lk)
         if (home / ".ok").exists() and (valid is None or valid(home / product)):
             return home / product, ""
         failed = home / ".failed"

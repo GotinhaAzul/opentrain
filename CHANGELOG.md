@@ -6,6 +6,9 @@ says so here.
 
 ## [Unreleased]
 
+### Windows
+- `opentrain web` starts on Windows, and `stop` and `restart` work there.
+
 ### Private details stay on your machine
 - Keys, tokens, passwords, email addresses, your full name and your username in paths are removed from shared sessions
   before they are sent.
