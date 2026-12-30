@@ -387,24 +387,10 @@ threads are read through the Arctic Shift archive and X posts through FxTwitter,
 readers; pages that refuse a plain request, and PDFs, through Jina Reader. Optional free keys raise rate limits:
 `OPENALEX_API_KEY`, `S2_API_KEY`.
 
-## Where this is going
-
-The first goal is one proven coding model: a model trained on one real repo, checked on its sealed tasks,
-that beats what you use today on cost per solved task with nothing regressing. To get there:
-
-1. **More and better tasks from your work.** Split long sessions into one task per commit, and mine the
-   repos' history, so every task asks for exactly what its reference did.
-2. **Find the environments, not only the data.** For RL, the agent finds coding environments and task
-   collections (Harbor-format tasks, public RL environment hubs), wraps the best fit as a `reward()`, and
-   checks it on controls before any run uses it. Today it asks you for an environment.
-3. **The recipe that works for coding agents.** Measured runs of SFT on Claude's verified runs, then
-   rejection sampling and RL on your tasks, published in docs/RECIPES.md.
-
 ## Run end to end
 
 | Part | Run |
 | --- | --- |
-| The agent, from a use case with no data | `opentrain run --yes` with a $3 cap: found MedQA on Hugging Face, built the grader (and caught its own broken one), baselined Qwen3.5-4B on Modal, trained twice and kept the base, which neither version beat; $0.32 (docs/RECIPES.md) |
 | Modal training and serving | Qwen2.5-0.5B on 54 rows, 28 steps on an L40S in 30 s for $0.02; 42% → 100% (docs/RECIPES.md) |
 | Rejection sampling, on-policy distillation, RL on Modal | GSM8K with Qwen2.5-0.5B on an L40S, about $0.10 each; RL with a `python` reward too |
 | Claude Code over MCP (`opentrain mcp`) | Claude Code evaluated, trained, waited and promoted through the tools; turned a policy document into eval and training rows, judged, and baselined Haiku and Sonnet |
