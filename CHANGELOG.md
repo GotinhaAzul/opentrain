@@ -6,6 +6,8 @@ says so here.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-31
+
 ### Windows
 - `opentrain web` starts on Windows, and `stop` and `restart` work there.
 
@@ -94,5 +96,6 @@ The first release for beta users.
 - `opentrain report`: counts only, to send with feedback.
 - Logins other tools keep (Modal, Hugging Face, Kaggle, RunPod, Fireworks) are used as they are.
 
-[Unreleased]: https://github.com/bandr-ai/opentrain/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/bandr-ai/opentrain/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/bandr-ai/opentrain/releases/tag/v0.4.1
 [0.4.0]: https://github.com/bandr-ai/opentrain/releases/tag/v0.4.0
