@@ -67,7 +67,7 @@ def _engine_model(ctx: ToolContext) -> str:
 
 # ---------------------------------------------------------------------- what a job costs, and its plan step
 
-FREE_LOCAL = ("scripted", "fake", "ollama", "lmstudio")
+FREE_LOCAL = ("scripted", "fake", "local", "ollama", "lmstudio")
 """Providers that cost no dollars besides the agent logins (``engines.agents.AGENTS``, on plan limits): local
 servers and tests."""
 
@@ -2959,7 +2959,8 @@ def tools() -> list[Tool]:
           "each answer. Score versions on the same tasks with the same settings, or the comparison means nothing; ungraded attempts (infrastructure) are not the model failing. "
           "An open model on Modal (modal/<id>, a version trained there or registered with ship register) answers "
           "every row in one batch on a Modal GPU (vLLM loaded once); batched=false sends rows to its server one "
-          "request each instead. A server that stops answering fails the run at k/n rows instead of hanging. "
+          "request each instead. local/<hugging face id> is the untrained model on this machine; its server, and that of a "
+          "version trained here, starts for the eval and stops after it. A server that stops answering fails the run at k/n rows instead of hanging. "
           "On a frozen test (`eval freeze`): split=practice (the default) returns each row's score and answer; "
           "split=final scores your pick (model, more in picks) and the base once, and that is the reported result. "
           "A model OpenTrain does not answer: predictions= a JSONL of {id, answer} (any JSON answer; a missing row "

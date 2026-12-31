@@ -40,6 +40,7 @@ value too: arithmetic on the rows' own values, beside the whole-set number.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -480,6 +481,10 @@ def run(state: Path, directory: Path, dataset: str, target: str, *, split: str =
     t0 = time.time()
     workers = concurrency(target, state)
     pool = ThreadPoolExecutor(max_workers=workers)
+    from opentrain.kernel.progress import Cancelled
+    from opentrain.serve import local
+
+    here = contextlib.ExitStack()
     why: str | None = None
     try:
         if plan:
@@ -490,7 +495,13 @@ def run(state: Path, directory: Path, dataset: str, target: str, *, split: str =
             futs, why = _batched(target, plan, rows, convs, inference, pool, one, st, meter,
                                  deadline=deadline, why_stop=why_stop, sampling=decoding["params"], gpus=serve_gpus)
         else:
-            deadline = t0 + deadline_seconds(len(rows), workers, max_tokens)
+            try:
+                here.enter_context(local.scoring(state, target, inference.get("thinking"), cancelled))
+            except local.LocalError as exc:
+                if cancelled and cancelled():
+                    raise Cancelled(f"the eval of {target} on {dataset} was cancelled before it started") from None
+                raise CompletionError(f"{target} did not start on this machine: {exc}") from None
+            deadline = time.time() + deadline_seconds(len(rows), workers, max_tokens)  # its rows, not a download
             try:
                 prepare(target, state)  # once for the job: a hung server is found here, not by every row
             except ServerDown as exc:
@@ -499,11 +510,11 @@ def run(state: Path, directory: Path, dataset: str, target: str, *, split: str =
             futs = [] if down else [pool.submit(carry(one), r, ask) for r in rows]
         why = why or watch(futs, deadline, None if plan else stall_seconds(max_tokens))
     finally:
+        with contextlib.suppress(local.LocalError):  # one that will not stop must not lose the answers it gave
+            here.close()  # a server started here for this eval stops with it
         st["over"] = True  # rows still running when the eval stops are not waited for; their spend still settles
         pool.shutdown(wait=False, cancel_futures=True)
     if why == "cancelled" or (why is None and any(f.result().get("error") == "cancelled" for f in futs)):
-        from opentrain.kernel.progress import Cancelled
-
         raise Cancelled(f"the eval of {target} on {dataset} was cancelled; a part-run is not kept as a result")
     if down:
         raise CompletionError(f"{down[0][:600]}. The eval stopped instead of waiting on every row; read the "
