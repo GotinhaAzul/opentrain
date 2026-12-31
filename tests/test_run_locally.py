@@ -690,3 +690,22 @@ def test_an_untrained_model_here_answers_only_while_it_is_scored(project, server
     with pytest.raises(complete.CompletionError, match="run an eval of it"):
         complete.complete(target, ask, state=project)
     assert usd_estimate(project, target, 100) == 0.0
+
+
+def test_stopping_a_server_this_process_started_leaves_nothing_behind():
+    import subprocess
+
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+    assert local._kill_group(proc.pid)  # its exit is not collected yet: macOS then refuses the next signal
+    assert proc.wait(timeout=5) != 0
+
+
+def test_an_mlx_server_is_asked_no_more_at_once_than_it_queues(project, monkeypatch):
+    from opentrain.evals import datasets
+
+    monkeypatch.delenv("OPENTRAIN_EVAL_CONCURRENCY", raising=False)
+    v = Registry(project).add(run_id=None, base_model="Qwen/Qwen3.5-0.8B", backend="local", checkpoint="/tmp/ad").version
+    monkeypatch.setattr(local, "default_runtime", lambda: "mlx")
+    assert {datasets.concurrency(t, project) for t in ("local/Qwen/Qwen3.5-0.8B", v)} == {4}
+    monkeypatch.setattr(local, "default_runtime", lambda: "vllm")
+    assert datasets.concurrency(v, project) == datasets.DEFAULT_CONCURRENCY

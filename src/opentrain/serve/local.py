@@ -28,6 +28,7 @@ asked with the thinking setting the version was trained with, and its address is
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import platform
@@ -407,12 +408,12 @@ def _kill_group(pid: int, grace: float = 10.0) -> bool:
     while time.time() - t0 < grace:
         try:
             os.killpg(pid, 0)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # macOS: not permitted once only unreaped children are left
             return True
         time.sleep(0.2)
     try:
         os.killpg(pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         pass
     return True
 
@@ -611,7 +612,13 @@ def _serve_base(state: Path, base: str, thinking: bool | None, cancelled: Callab
     except BaseException:
         _kill_group(proc.pid)
         raise
-    return {"base_url": base_url, "stop": lambda: _kill_group(proc.pid)}
+
+    def stop_it() -> None:
+        _kill_group(proc.pid)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)  # reaped: this process stays up long after the eval
+
+    return {"base_url": base_url, "stop": stop_it}
 
 
 def _start_for(state: Path, target: str, thinking: bool | None,
