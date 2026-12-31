@@ -69,7 +69,19 @@ def _engine_model(ctx: ToolContext) -> str:
 
 FREE_LOCAL = ("scripted", "fake", "local", "ollama", "lmstudio")
 """Providers that cost no dollars besides the agent logins (``engines.agents.AGENTS``, on plan limits): local
-servers and tests."""
+servers and tests. ``vllm`` joins them when its address is this machine (``_served_here``)."""
+
+
+def _served_here(provider: str) -> bool:
+    """A ``vllm`` server on this machine: it answers for nothing. One at another address may bill for its GPU."""
+    from urllib.parse import urlsplit
+
+    from opentrain.kernel.engines import OPENAI_COMPATIBLE, custom_providers
+
+    if provider != "vllm":
+        return False
+    url = (custom_providers().get(provider) or {}).get("base_url") or OPENAI_COMPATIBLE[provider][2]
+    return urlsplit(url).hostname in ("127.0.0.1", "localhost", "::1")
 
 
 def usd_estimate(state: Path, target: str, rows: int, max_tokens: int = 2048, prompt_tokens: int = 800,
@@ -98,7 +110,7 @@ def usd_estimate(state: Path, target: str, rows: int, max_tokens: int = 2048, pr
     from opentrain.kernel.engines.agents import AGENTS
 
     provider, _, mid = (target or "").partition("/")
-    if provider in AGENTS or provider in FREE_LOCAL:
+    if provider in AGENTS or provider in FREE_LOCAL or _served_here(provider):
         return 0.0
     if provider in ("modal", "runpod", "tinker"):
         return _hosted_usd(provider, mid, rows, max_tokens, prompt_tokens, gpus)
